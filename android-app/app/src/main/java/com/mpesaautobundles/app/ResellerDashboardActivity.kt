@@ -152,8 +152,24 @@ root.addView(createBottomNavigation())
                 salesIndicator = makeText("CHECKING", 11f, green, true)
         header.addView(salesIndicator)
 
-        header.addView(makeText("♧", 27f, green, true))
-
+        val notificationButton = makeText(
+    "🔔", 27f, green, true
+).apply {
+    gravity = Gravity.CENTER
+    setPadding(8, 8, 8, 8)
+    isClickable = true
+    isFocusable = true
+    setOnClickListener {
+        val intent = Intent(
+            this@ResellerDashboardActivity,
+            DashboardSectionActivity::class.java
+        )
+        intent.putExtra("section", "Notifications")
+        intent.putExtra("role", "reseller")
+        startActivity(intent)
+    }
+}
+header.addView(notificationButton)
         return header
     }
 
