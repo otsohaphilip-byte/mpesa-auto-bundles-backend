@@ -74,6 +74,14 @@ async function installOperations(
       read_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+        CREATE TABLE IF NOT EXISTS admin_notifications (
+      id BIGSERIAL PRIMARY KEY,
+      title VARCHAR(150) NOT NULL,
+      message TEXT NOT NULL,
+      notification_type VARCHAR(30) DEFAULT 'system',
+      read_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
 
     ALTER TABLE offers
       ADD COLUMN IF NOT EXISTS daily_start_time TIME;
