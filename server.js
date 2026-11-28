@@ -440,6 +440,11 @@ ALTER TABLE resellers
 
     ALTER TABLE delivery_jobs
       ADD COLUMN IF NOT EXISTS job_reference VARCHAR(100) UNIQUE;
+          ALTER TABLE delivery_jobs
+      ADD COLUMN IF NOT EXISTS billing_mode VARCHAR(20)
+      CHECK (
+        billing_mode IN ('token', 'subscription', 'admin_free')
+      );
     CREATE INDEX IF NOT EXISTS idx_delivery_jobs_gateway
       ON delivery_jobs(gateway_role, reseller_id, admin_phone, status);
       
