@@ -316,7 +316,7 @@ class DashboardSectionActivity : Activity() {
                     setOnClickListener {
                         val phone = phoneInput.text.toString().trim()
 
-                        if (!phone.matches(Regex("^0[17]\\\\d{8}$"))) {
+                        if (!phone.matches(Regex("^0[17]\\d{8}$"))) {
                             phoneInput.error =
                                 "Enter a valid number, e.g. 0712345678"
                             return@setOnClickListener
