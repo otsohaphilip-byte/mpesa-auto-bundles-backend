@@ -684,6 +684,42 @@ app.get(
         ]
       );
 
+            const weeklyChart = await pool.query(
+        `SELECT
+           TO_CHAR(days.day_start, 'Dy') AS day,
+           COALESCE(
+             SUM(d.amount) FILTER (WHERE d.status = 'success'),
+             0
+           ) AS sales,
+           COALESCE(
+             SUM(
+               GREATEST(
+                 COALESCE(o.bingwa_price, o.price, d.amount)
+                 - COALESCE(o.safaricom_price, o.price, d.amount),
+                 0
+               )
+             ) FILTER (WHERE d.status = 'success'),
+             0
+           ) AS commission
+         FROM generate_series(
+           date_trunc('week', NOW() AT TIME ZONE 'Africa/Nairobi'),
+           date_trunc('week', NOW() AT TIME ZONE 'Africa/Nairobi')
+             + INTERVAL '6 days',
+           INTERVAL '1 day'
+         ) AS days(day_start)
+         LEFT JOIN delivery_jobs d
+           ON d.created_at >= days.day_start AT TIME ZONE 'Africa/Nairobi'
+           AND d.created_at < (days.day_start + INTERVAL '1 day')
+             AT TIME ZONE 'Africa/Nairobi'
+           AND ($1 = 'admin' OR d.reseller_id = $2)
+         LEFT JOIN offers o ON o.id = d.offer_id
+         GROUP BY days.day_start
+         ORDER BY days.day_start`,
+        [
+          req.user.role,
+          req.user.resellerId || null
+        ]
+      );
       res.json({
         status: "OK",
         analytics: result.rows[0]
