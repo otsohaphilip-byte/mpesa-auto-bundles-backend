@@ -383,6 +383,52 @@ class DashboardSectionActivity : Activity() {
                                     dark,
                                     true
                                 ))
+                                                                val refreshButton = Button(this@DashboardSectionActivity).apply {
+                                    text = "Check Status"
+                                    textSize = 16f
+                                }
+
+                                refreshButton.setOnClickListener {
+                                    refreshButton.isEnabled = false
+
+                                    runRequest {
+                                        val statusResponse = request(
+                                            "/api/quick-sell/$jobId"
+                                        )
+
+                                        val currentJob =
+                                            statusResponse.optJSONObject("job")
+                                                ?: JSONObject()
+
+                                        val currentStatus =
+                                            currentJob.optString("status", "queued")
+
+                                        val message = when (currentStatus) {
+                                            "queued" ->
+                                                "Waiting for gateway to collect delivery..."
+                                            "claimed" ->
+                                                "Gateway received the delivery request..."
+                                            "running" ->
+                                                "Sending the selected offer..."
+                                            "success" ->
+                                                "Successful — gateway confirmed delivery."
+                                            "failed" ->
+                                                "Failed — ${currentJob.optString("last_error", "Delivery was not successful.")}"
+                                            "uncertain" ->
+                                                "Uncertain — delivery needs checking. Do not retry yet."
+                                            else ->
+                                                "Delivery status: $currentStatus"
+                                        }
+
+                                        runOnUiThread {
+                                            loading.visibility = View.GONE
+                                            statusText.text = message
+                                            refreshButton.isEnabled = true
+                                        }
+                                    }
+                                }
+
+                                resultCard.addView(refreshButton)
                                 content.addView(resultCard)
                             }
 
