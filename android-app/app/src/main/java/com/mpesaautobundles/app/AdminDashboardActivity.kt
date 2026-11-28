@@ -32,6 +32,7 @@ class AdminDashboardActivity : AppCompatActivity() {
 
     private lateinit var contentLayout: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var weeklyGraph: LinearLayout
         private lateinit var salesIndicator: TextView
     private lateinit var adminGatewayStatus: TextView
     private lateinit var todaySalesValue: TextView
