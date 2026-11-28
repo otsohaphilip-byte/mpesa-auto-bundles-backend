@@ -232,6 +232,67 @@ async function installOperations(
       }
     }
   );
+    // Admin notification history
+  app.get(
+    "/api/admin/notifications",
+    authenticateToken,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const result = await pool.query(
+          `SELECT id, title, message, notification_type,
+                  read_at, created_at
+           FROM admin_notifications
+           ORDER BY created_at DESC
+           LIMIT 100`
+        );
+
+        res.json({
+          status: "OK",
+          notifications: result.rows
+        });
+      } catch (error) {
+        console.error("Admin notifications error:", error);
+        res.status(500).json({
+          status: "ERROR",
+          message: "Could not load admin notifications."
+        });
+      }
+    }
+  );
+
+  // Mark one admin notification as read
+  app.patch(
+    "/api/admin/notifications/:id/read",
+    authenticateToken,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const result = await pool.query(
+          `UPDATE admin_notifications
+           SET read_at = NOW()
+           WHERE id = $1
+           RETURNING id`,
+          [req.params.id]
+        );
+
+        if (!result.rows.length) {
+          return res.status(404).json({
+            status: "ERROR",
+            message: "Notification not found."
+          });
+        }
+
+        res.json({ status: "OK" });
+      } catch (error) {
+        console.error("Mark admin notification error:", error);
+        res.status(500).json({
+          status: "ERROR",
+          message: "Could not update notification."
+        });
+      }
+    }
+  );
 
   console.log("Operations module initialized.");
 }
