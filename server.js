@@ -1722,6 +1722,11 @@ app.get(
 
       console.error("Load offers error:", error);
       sendError(res, 500, "Could not load offers.");
+          } finally {
+      client.release();
+    }
+  }
+);
       // QUICK SELL - CREATE MANUAL DELIVERY JOB
 
 app.post(
