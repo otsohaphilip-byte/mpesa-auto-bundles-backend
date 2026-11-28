@@ -29,6 +29,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
     private val ussdSessionInProgress = AtomicBoolean(false)
     private val pendingSyncInProgress = AtomicBoolean(false)
     private val pendingAirtimeSmsSyncInProgress = AtomicBoolean(false)
+    private val airtimeBalanceCheckInProgress = AtomicBoolean(false)
 
     @Volatile
     private var reportingJobId: String? = null
