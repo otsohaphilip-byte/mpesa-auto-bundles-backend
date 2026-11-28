@@ -619,8 +619,7 @@ class DashboardSectionActivity : Activity() {
                 statusText.text =
                     "${offers.length()} offers found"
                 content.removeAllViews()
-                                if (role == "reseller") {
-                                                    val addOfferButton = Button(this).apply {
+                                                val addOfferButton = Button(this).apply {
                     text = if (role == "admin") {
                         "+ Add Platform Offer"
                     } else {
@@ -643,7 +642,6 @@ class DashboardSectionActivity : Activity() {
                 for (i in 0 until offers.length()) {
                     addOfferCard(offers.getJSONObject(i))
                 }
-    }
     
     private fun showAddOfferDialog() {
         runRequest {
