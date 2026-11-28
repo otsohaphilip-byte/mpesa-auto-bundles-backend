@@ -1858,14 +1858,32 @@ app.post(
 
       await client.query("BEGIN");
 
-      if (isAdmin) {
+            if (isAdmin) {
+        const platformStatus = await client.query(
+          `SELECT sales_paused
+           FROM platform_settings
+           WHERE id = 1
+           FOR UPDATE`
+        );
+
+        if (
+          platformStatus.rowCount === 0 ||
+          platformStatus.rows[0].sales_paused
+        ) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            403,
+            "Platform sales are paused. Resume sales before creating a Quick Sell."
+          );
+        }
+
         const gateway = await client.query(
           `SELECT phone
            FROM admin_ussd_devices
            WHERE admin_phone = $1`,
           [req.user.phone]
         );
-
         if (gateway.rowCount === 0) {
           await client.query("ROLLBACK");
           return sendError(
