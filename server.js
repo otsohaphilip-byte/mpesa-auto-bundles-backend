@@ -3019,16 +3019,29 @@ app.post("/api/mpesa/confirmation", async (req, res) => {
         });
       }
     } else {
-      const resellerResult = await client.query(
-        `SELECT id
+            const resellerResult = await client.query(
+        `SELECT id, sales_paused
          FROM resellers
          WHERE buy_goods_till = $1
-         LIMIT 1`,
+         LIMIT 1
+         FOR UPDATE`,
         [till]
       );
 
       if (resellerResult.rowCount === 0) {
         await markUnmatched("Receiving Till is not registered.");
+        await client.query("COMMIT");
+
+        return res.json({
+          ResultCode: 0,
+          ResultDesc: "Confirmation received"
+        });
+      }
+
+      if (resellerResult.rows[0].sales_paused) {
+        await markUnmatched(
+          "Reseller sales are paused. Payment requires manual review."
+        );
         await client.query("COMMIT");
 
         return res.json({
