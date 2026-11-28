@@ -75,8 +75,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
                     LocalDeliveryDatabase(this@BundleAutomationAccessibilityService)
                         .getActiveDelivery()
 
-                if (
-                                  if (
+                                if (
                     !jobPollingInProgress.get() &&
                     !ussdSessionInProgress.get() &&
                     activeTransferId == 0L &&
@@ -108,7 +107,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
                             }
                         }
                     }
-                                  }  
+                                }
             } catch (e: Exception) {
                 Log.e(
                     TAG,
