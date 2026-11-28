@@ -259,10 +259,24 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
 
                 if (token.isBlank()) return@Thread
 
-                connection = openPost(endpoint, token)
+                                connection = openPost(endpoint, token)
+
+                val balancePreferences = getSharedPreferences(
+                    "gateway_balance_requests",
+                    MODE_PRIVATE
+                )
+
+                val payload = JSONObject()
+
+                if (balancePreferences.contains("balance")) {
+                    payload.put(
+                        "airtime_balance",
+                        balancePreferences.getFloat("balance", 0f).toDouble()
+                    )
+                }
 
                 connection.outputStream.use {
-                    it.write("{}".toByteArray(Charsets.UTF_8))
+                    it.write(payload.toString().toByteArray(Charsets.UTF_8))
                 }
 
                 Log.i(
