@@ -645,7 +645,6 @@ class DashboardSectionActivity : Activity() {
                                 }
             }
         }
-}
     
     private fun showAddOfferDialog() {
         runRequest {
