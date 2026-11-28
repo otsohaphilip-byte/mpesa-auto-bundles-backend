@@ -1027,32 +1027,100 @@ root.addView(createBottomNavigation())
                         salesIndicator.setTextColor(grey)
                         salesToggleButton.text = "UNAVAILABLE"
                         salesToggleButton.setBackgroundColor(grey)
-                        salesToggleButton.isEnabled = false
-                    }
+                                        val analytics = response.optJSONObject("analytics")
+                    ?: throw Exception("Analytics data missing.")
+
+                val sales = analytics.optDouble("today_sales", 0.0)
+                val margin = analytics.optDouble("commission_earned", 0.0)
+                val successful = analytics.optInt("successful_orders", 0)
+                val pending = analytics.optInt("pending_failed_orders", 0)
+                val weeklyChart = response.optJSONArray("weekly_chart")
+                    ?: org.json.JSONArray()
+
+                runOnUiThread {
+                    todaySalesValue.text = "KES %.2f".format(sales)
+                    grossMarginValue.text = "KES %.2f".format(margin)
+                    successfulOrdersValue.text = successful.toString()
+                    pendingOrdersValue.text = pending.toString()
+                    renderWeeklyChart(weeklyChart)
                 }
-                            }
+
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Could not load dashboard statistics.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }.start()
     }
 
-        private fun updateResellerSalesStatus(
-        token: String,
-        paused: Boolean
-    ) {
-        Thread {
-            var success = false
+    private fun renderWeeklyChart(rows: org.json.JSONArray) {
+        weeklyGraph.removeAllViews()
 
-            try {
-                val connection = URL(
-                    "https://mpesa-auto-bundles-backend.onrender.com/api/reseller/sales-status"
-                ).openConnection() as HttpURLConnection
+        var maximum = 0.0
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            maximum = maxOf(
+                maximum,
+                item.optDouble("sales", 0.0),
+                item.optDouble("commission", 0.0)
+            )
+        }
 
-                connection.requestMethod = "PATCH"
-                connection.connectTimeout = 20000
-                connection.readTimeout = 20000
-                connection.doOutput = true
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            val sales = item.optDouble("sales", 0.0)
+            val commission = item.optDouble("commission", 0.0)
+            val day = item.optString("day", "").trim().uppercase()
 
-                connection.setRequestProperty(
-                    "Authorization",
+            val column = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+
+            val bars = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+
+            val salesHeight = if (maximum > 0)
+                maxOf(3, (sales / maximum * 85).toInt()) else 3
+            val commissionHeight = if (maximum > 0)
+                maxOf(3, (commission / maximum * 85).toInt()) else 3
+
+            bars.addView(
+                View(this).apply {
+                    setBackgroundColor(green)
+                },
+                LinearLayout.LayoutParams(dp(7), dp(salesHeight)).apply {
+                    setMargins(0, 0, dp(2), 0)
+                }
+            )
+
+            bars.addView(
+                View(this).apply {
+                    setBackgroundColor(yellow)
+                },
+                LinearLayout.LayoutParams(dp(7), dp(commissionHeight))
+            )
+
+            column.addView(bars)
+            column.addView(
+                makeText(day, 9f, grey).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(7), 0, 0)
+                }
+            )
+
+            weeklyGraph.addView(
+                column,
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+        }
+    }
                     "Bearer $token"
                 )
                 connection.setRequestProperty(
