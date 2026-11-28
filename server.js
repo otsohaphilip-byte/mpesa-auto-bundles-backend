@@ -505,6 +505,82 @@ function requireReseller(req, res, next) {
   }
   next();
 }
+// ==============================
+// ADMIN AND RESELLER TRANSACTIONS
+// ==============================
+
+app.get(
+  "/api/transactions",
+  authenticateToken,
+  requireAdminOrReseller,
+  async (req, res) => {
+    try {
+      let result;
+
+      if (req.user.role === "admin") {
+        result = await pool.query(
+          `SELECT
+             e.trans_id AS receipt,
+             e.business_short_code AS till,
+             e.bill_ref_number,
+             e.trans_amount AS amount,
+             e.msisdn AS payer_phone,
+             e.first_name,
+             e.middle_name,
+             e.last_name,
+             e.trans_time,
+             e.processing_status,
+             e.processing_note,
+             e.received_at,
+             d.offer_name,
+             d.destination_phone,
+             d.status AS delivery_status
+           FROM mpesa_callback_events e
+           LEFT JOIN delivery_jobs d
+             ON d.payment_receipt = e.trans_id
+           ORDER BY e.received_at DESC
+           LIMIT 100`
+        );
+      } else {
+        result = await pool.query(
+          `SELECT
+             e.trans_id AS receipt,
+             e.business_short_code AS till,
+             e.bill_ref_number,
+             e.trans_amount AS amount,
+             e.msisdn AS payer_phone,
+             e.first_name,
+             e.middle_name,
+             e.last_name,
+             e.trans_time,
+             e.processing_status,
+             e.processing_note,
+             e.received_at,
+             d.offer_name,
+             d.destination_phone,
+             d.status AS delivery_status
+           FROM mpesa_callback_events e
+           LEFT JOIN delivery_jobs d
+             ON d.payment_receipt = e.trans_id
+           INNER JOIN resellers r
+             ON r.buy_goods_till = e.business_short_code
+           WHERE r.id = $1
+           ORDER BY e.received_at DESC
+           LIMIT 100`,
+          [req.user.resellerId]
+        );
+      }
+
+      res.json({
+        status: "OK",
+        transactions: result.rows
+      });
+    } catch (error) {
+      console.error("Transactions error:", error);
+      sendError(res, 500, "Could not load transactions.");
+    }
+  }
+);
 
 // ==============================
 // WEBSITE AND HEALTH ROUTES
