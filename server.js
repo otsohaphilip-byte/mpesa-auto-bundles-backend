@@ -1970,6 +1970,75 @@ app.post(
     }
   }
 );
+// CHECK QUICK SELL DELIVERY STATUS
+
+app.get(
+  "/api/quick-sell/:id",
+  authenticateToken,
+  requireAdminOrReseller,
+  async (req, res) => {
+    const client = await pool.connect();
+
+    try {
+      const jobId = Number(req.params.id);
+
+      if (!Number.isSafeInteger(jobId) || jobId <= 0) {
+        return sendError(res, 400, "Invalid Quick Sell job ID.");
+      }
+
+      const isAdmin = req.user.role === "admin";
+
+      const result = await client.query(
+        `SELECT
+           id,
+           job_reference,
+           offer_name,
+           destination_phone,
+           status,
+           last_error,
+           updated_at
+         FROM delivery_jobs
+         WHERE id = $1
+           AND job_reference LIKE 'QS-%'
+           AND (
+             (
+               $2::BOOLEAN = TRUE
+               AND gateway_role = 'admin'
+               AND admin_phone = $3
+             )
+             OR
+             (
+               $2::BOOLEAN = FALSE
+               AND gateway_role = 'reseller'
+               AND reseller_id = $4
+             )
+           )
+         LIMIT 1`,
+        [
+          jobId,
+          isAdmin,
+          req.user.phone || null,
+          req.user.resellerId || null
+        ]
+      );
+
+      if (result.rowCount === 0) {
+        return sendError(res, 404, "Quick Sell job not found.");
+      }
+
+      return res.json({
+        status: "OK",
+        job: result.rows[0]
+      });
+
+    } catch (error) {
+      console.error("Quick Sell status error:", error);
+      return sendError(res, 500, "Could not check delivery status.");
+    } finally {
+      client.release();
+    }
+  }
+);
 // ==============================
 // APPROVE OR REJECT AN OFFER
 // ==============================
