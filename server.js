@@ -1722,6 +1722,244 @@ app.get(
 
       console.error("Load offers error:", error);
       sendError(res, 500, "Could not load offers.");
+      // QUICK SELL - CREATE MANUAL DELIVERY JOB
+
+app.post(
+  "/api/quick-sell",
+  authenticateToken,
+  requireAdminOrReseller,
+  async (req, res) => {
+    const client = await pool.connect();
+
+    try {
+      const offerId = Number(req.body.offer_id);
+      const destinationPhone = normalizePhoneForUssd(
+        req.body.destination_phone
+      );
+
+      if (
+        !Number.isSafeInteger(offerId) ||
+        offerId <= 0
+      ) {
+        return sendError(res, 400, "Select a valid offer.");
+      }
+
+      await client.query("BEGIN");
+
+      const isAdmin = req.user.role === "admin";
+      const resellerId = isAdmin
+        ? null
+        : req.user.resellerId;
+
+      let billingMode = "admin_free";
+      let gatewayPhone = null;
+
+      if (isAdmin) {
+        gatewayPhone = req.user.phone;
+
+        const gateway = await client.query(
+          `SELECT id
+           FROM admin_ussd_devices
+           WHERE admin_phone = $1`,
+          [gatewayPhone]
+        );
+
+        if (gateway.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            409,
+            "Register the administrator gateway phone first."
+          );
+        }
+      } else {
+        const reseller = await client.query(
+          `SELECT billing_mode
+           FROM resellers
+           WHERE id = $1
+           FOR UPDATE`,
+          [resellerId]
+        );
+
+        if (reseller.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return sendError(res, 404, "Reseller not found.");
+        }
+
+        billingMode = reseller.rows[0].billing_mode;
+
+        const gateway = await client.query(
+          `SELECT id
+           FROM reseller_ussd_devices
+           WHERE reseller_id = $1`,
+          [resellerId]
+        );
+
+        if (gateway.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            409,
+            "Register your reseller gateway phone first."
+          );
+        }
+
+        if (billingMode === "subscription") {
+          const subscription = await client.query(
+            `SELECT id
+             FROM subscriptions
+             WHERE reseller_id = $1
+               AND status = 'active'
+               AND expires_at > NOW()
+             ORDER BY expires_at DESC
+             LIMIT 1`,
+            [resellerId]
+          );
+
+          if (subscription.rowCount === 0) {
+            await client.query("ROLLBACK");
+            return sendError(
+              res,
+              403,
+              "An active subscription is required for Quick Sell."
+            );
+          }
+        } else {
+          const wallet = await client.query(
+            `SELECT balance
+             FROM token_wallets
+             WHERE reseller_id = $1
+             FOR UPDATE`,
+            [resellerId]
+          );
+
+          if (
+            wallet.rowCount === 0 ||
+            Number(wallet.rows[0].balance) < 1
+          ) {
+            await client.query("ROLLBACK");
+            return sendError(
+              res,
+              403,
+              "You need at least one token to make a Quick Sell."
+            );
+          }
+
+          const pending = await client.query(
+            `SELECT id
+             FROM delivery_jobs
+             WHERE reseller_id = $1
+               AND job_reference LIKE 'QS-%'
+               AND status IN (
+                 'queued', 'claimed', 'running', 'uncertain'
+               )
+             LIMIT 1`,
+            [resellerId]
+          );
+
+          if (pending.rowCount > 0) {
+            await client.query("ROLLBACK");
+            return sendError(
+              res,
+              409,
+              "Wait for your previous Quick Sell delivery to be confirmed."
+            );
+          }
+        }
+      }
+
+      const offer = await client.query(
+        `SELECT
+           id,
+           name,
+           bundle_code,
+           COALESCE(bingwa_price, price) AS sell_price
+         FROM offers
+         WHERE id = $1
+           AND active = TRUE
+           AND approval_status = 'approved'
+           AND (
+             ($2::BOOLEAN = TRUE AND reseller_id IS NULL)
+             OR
+             ($2::BOOLEAN = FALSE AND reseller_id = $3)
+           )
+         LIMIT 1`,
+        [offerId, isAdmin, resellerId]
+      );
+
+      if (offer.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return sendError(
+          res,
+          404,
+          "The selected active offer was not found."
+        );
+      }
+
+      const selectedOffer = offer.rows[0];
+
+      const ussdCode = buildUssdCode(
+        selectedOffer.bundle_code,
+        destinationPhone
+      );
+
+      const jobReference =
+        "QS-" + crypto.randomBytes(8).toString("hex").toUpperCase();
+
+      const job = await client.query(
+        `INSERT INTO delivery_jobs (
+           payment_receipt,
+           job_reference,
+           billing_mode,
+           gateway_role,
+           reseller_id,
+           admin_phone,
+           offer_id,
+           offer_name,
+           destination_phone,
+           amount,
+           ussd_code
+         )
+         VALUES (
+           NULL, $1, $2, $3, $4, $5,
+           $6, $7, $8, $9, $10
+         )
+         RETURNING id, job_reference, status`,
+        [
+          jobReference,
+          billingMode,
+          req.user.role,
+          resellerId,
+          gatewayPhone,
+          selectedOffer.id,
+          selectedOffer.name,
+          destinationPhone,
+          selectedOffer.sell_price,
+          ussdCode
+        ]
+      );
+
+      await client.query("COMMIT");
+
+      return res.status(201).json({
+        status: "OK",
+        message: "Quick Sell delivery queued.",
+        job: job.rows[0]
+      });
+
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Quick Sell rollback error:", rollbackError);
+      }
+
+      console.error("Quick Sell creation error:", error);
+      return sendError(
+        res,
+        500,
+        "Could not create Quick Sell delivery."
+      );
     } finally {
       client.release();
     }
