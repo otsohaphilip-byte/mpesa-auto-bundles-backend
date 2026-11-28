@@ -1767,6 +1767,9 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
         return true
         }
     private fun handleUssdApiResponse(message: String) {
+                if (handleAirtimeBalanceResponse(message)) {
+            return
+                }
         val activeDelivery =
             LocalDeliveryDatabase(this).getActiveDelivery()
 
