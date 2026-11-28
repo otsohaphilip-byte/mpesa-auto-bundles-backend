@@ -76,36 +76,39 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
                         .getActiveDelivery()
 
                 if (
+                                  if (
                     !jobPollingInProgress.get() &&
                     !ussdSessionInProgress.get() &&
                     activeTransferId == 0L &&
                     activeDelivery == null
                 ) {
-                    when {
-                        adminToken.isNotBlank() -> {
-                            claimAndStartGatewayJob(
-                                "admin",
-                                ADMIN_GATEWAY_PREFS
-                            )
-                        }
-
-                        resellerToken.isNotBlank() -> {
-                            if (nextResellerQueueIsAirtime) {
-                                claimAndStartAirtimeTransfer(
-                                    RESELLER_GATEWAY_PREFS
-                                )
-                            } else {
+                    if (!startRequestedAirtimeBalanceCheck()) {
+                        when {
+                            adminToken.isNotBlank() -> {
                                 claimAndStartGatewayJob(
-                                    "reseller",
-                                    RESELLER_GATEWAY_PREFS
+                                    "admin",
+                                    ADMIN_GATEWAY_PREFS
                                 )
                             }
 
-                            nextResellerQueueIsAirtime =
-                                !nextResellerQueueIsAirtime
+                            resellerToken.isNotBlank() -> {
+                                if (nextResellerQueueIsAirtime) {
+                                    claimAndStartAirtimeTransfer(
+                                        RESELLER_GATEWAY_PREFS
+                                    )
+                                } else {
+                                    claimAndStartGatewayJob(
+                                        "reseller",
+                                        RESELLER_GATEWAY_PREFS
+                                    )
+                                }
+
+                                nextResellerQueueIsAirtime =
+                                    !nextResellerQueueIsAirtime
+                            }
                         }
                     }
-                }
+                                  }  
             } catch (e: Exception) {
                 Log.e(
                     TAG,
