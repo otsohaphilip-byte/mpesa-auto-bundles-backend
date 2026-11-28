@@ -34,6 +34,10 @@ class AdminDashboardActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
         private lateinit var salesIndicator: TextView
     private lateinit var adminGatewayStatus: TextView
+    private lateinit var todaySalesValue: TextView
+private lateinit var grossMarginValue: TextView
+private lateinit var successfulOrdersValue: TextView
+private lateinit var pendingOrdersValue: TextView
     private var adminToken = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
