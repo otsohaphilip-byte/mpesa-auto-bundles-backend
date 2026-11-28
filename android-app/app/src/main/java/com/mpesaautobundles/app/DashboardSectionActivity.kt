@@ -1374,16 +1374,14 @@ class DashboardSectionActivity : Activity() {
     private fun loadNotifications() {
         heading.text = "Notifications"
 
-        if (role == "admin") {
-            showUnavailable(
-                "Notifications",
-                "The current notifications endpoint is for reseller accounts. Admin notifications are not connected yet."
-            )
-            return
+                val notificationsEndpoint = if (role == "admin") {
+            "/api/admin/notifications"
+        } else {
+            "/api/resellers/notifications"
         }
 
         runRequest {
-            val response = request("/api/resellers/notifications")
+            val response = request(notificationsEndpoint)
             val notifications =
                 response.optJSONArray("notifications") ?: JSONArray()
 
@@ -1412,15 +1410,13 @@ class DashboardSectionActivity : Activity() {
     private fun addNotificationCard(item: JSONObject) {
         val card = makeCard()
         val id = item.optLong("id")
-        val title = item.optString(
-            "title",
-            "Notification"
-        )
+        val title = item.optString("title", "Notification")
         val message = item.optString(
             "message",
             item.optString("body", "")
         )
         val read = !item.isNull("read_at")
+
         card.addView(makeText(title, 18f, dark, true))
         card.addView(makeText(message, 15f, grey))
         card.addView(makeText(
@@ -1450,8 +1446,14 @@ class DashboardSectionActivity : Activity() {
         button.isEnabled = false
 
         runRequest {
+            val endpoint = if (role == "admin") {
+                "/api/admin/notifications/$id/read"
+            } else {
+                "/api/resellers/notifications/$id/read"
+            }
+
             request(
-                "/api/resellers/notifications/$id/read",
+                endpoint,
                 "PATCH",
                 JSONObject()
             )
