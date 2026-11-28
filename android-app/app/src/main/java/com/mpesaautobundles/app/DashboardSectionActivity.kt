@@ -642,6 +642,10 @@ class DashboardSectionActivity : Activity() {
                 for (i in 0 until offers.length()) {
                     addOfferCard(offers.getJSONObject(i))
                 }
+                                }
+            }
+        }
+}
     
     private fun showAddOfferDialog() {
         runRequest {
