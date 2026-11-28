@@ -1853,6 +1853,28 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
     }
 
     private fun handleUssdApiUncertainResult(message: String) {
+                if (airtimeBalanceCheckInProgress.get()) {
+            getSharedPreferences(
+                "gateway_balance_requests",
+                MODE_PRIVATE
+            ).edit()
+                .putBoolean("requested", false)
+                .putLong(
+                    "last_attempt_at",
+                    System.currentTimeMillis()
+                )
+                .apply()
+
+            airtimeBalanceCheckInProgress.set(false)
+            ussdSessionInProgress.set(false)
+
+            Log.w(
+                TAG,
+                "Airtime balance check was uncertain: $message"
+            )
+
+            return
+                }
         val activeDelivery =
             LocalDeliveryDatabase(this).getActiveDelivery()
 
