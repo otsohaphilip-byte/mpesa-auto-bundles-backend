@@ -38,6 +38,10 @@ class ResellerDashboardActivity : AppCompatActivity() {
     private lateinit var salesIndicator: TextView
         private lateinit var salesToggleButton: Button
         private lateinit var agentDeviceStatus: TextView
+        private lateinit var todaySalesValue: TextView
+    private lateinit var grossMarginValue: TextView
+    private lateinit var successfulOrdersValue: TextView
+    private lateinit var pendingOrdersValue: TextView
         override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
