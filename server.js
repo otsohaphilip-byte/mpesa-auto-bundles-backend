@@ -1207,7 +1207,7 @@ app.patch(
         return sendError(res, 400, "Invalid reseller status.");
       }
 
-      const result = await pool.query(
+            const result = await pool.query(
         `UPDATE resellers
          SET status = $1
          WHERE id = $2
@@ -1219,9 +1219,30 @@ app.patch(
         return sendError(res, 404, "Reseller not found.");
       }
 
+      const reseller = result.rows[0];
+
+      await pool.query(
+        `INSERT INTO reseller_notifications
+         (reseller_id, title, message, notification_type)
+         VALUES ($1, $2, $3, 'account_status')`,
+        [
+          reseller.id,
+          status === "active"
+            ? "Account activated"
+            : status === "suspended"
+              ? "Account suspended"
+              : "Account status updated",
+          status === "active"
+            ? "Your reseller account has been activated. You can now use the platform."
+            : status === "suspended"
+              ? "Your reseller account has been suspended. Contact admin for assistance."
+              : "Your reseller account is pending approval."
+        ]
+      );
+
       res.json({
         status: "OK",
-        reseller: result.rows[0]
+        reseller
       });
     } catch (error) {
       console.error("Update reseller error:", error);
