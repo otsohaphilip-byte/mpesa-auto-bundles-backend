@@ -1299,7 +1299,6 @@ async function installUssdDevices(
         } finally {
           client.release();
           }
-        });
 
       } catch (error) {
         console.error("Gateway delivery result error:", error);
