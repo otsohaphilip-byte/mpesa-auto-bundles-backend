@@ -137,9 +137,24 @@ private lateinit var pendingOrdersValue: TextView
             setPadding(8, 8, 8, 8)
         }
         header.addView(salesIndicator)
-        header.addView(makeText("♧", 27f, green, true).apply {
+                val notificationButton = makeText(
+            "🔔", 27f, green, true
+        ).apply {
             gravity = Gravity.CENTER
-        })
+            setPadding(8, 8, 8, 8)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val intent = Intent(
+                    this@AdminDashboardActivity,
+                    DashboardSectionActivity::class.java
+                )
+                intent.putExtra("section", "Notifications")
+                intent.putExtra("role", "admin")
+                startActivity(intent)
+            }
+        }
+        header.addView(notificationButton)
         return header
     }
 
