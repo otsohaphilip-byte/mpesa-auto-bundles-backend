@@ -110,6 +110,10 @@ class AdminDashboardActivity : AppCompatActivity() {
         ).edit()
             .putBoolean("requested", true)
             .apply()
+                    android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({
+                loadAdminGatewayStatus()
+            }, 10000L)
     }
     private fun createHeader(): View {
         val header = LinearLayout(this).apply {
