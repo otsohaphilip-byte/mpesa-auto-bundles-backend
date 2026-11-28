@@ -87,6 +87,7 @@ private lateinit var pendingOrdersValue: TextView
         root.addView(createBottomNavigation())
                 setContentView(root)
         loadDashboard()
+                loadAdminAnalytics()
                 if (
             checkSelfPermission(android.Manifest.permission.READ_SMS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED ||
