@@ -390,6 +390,10 @@ ALTER TABLE resellers
 
 ALTER TABLE resellers
   ADD COLUMN IF NOT EXISTS till_phone VARCHAR(20);
+  ALTER TABLE resellers
+  ADD COLUMN IF NOT EXISTS billing_mode VARCHAR(20)
+  NOT NULL DEFAULT 'token'
+  CHECK (billing_mode IN ('token', 'subscription'));
       CREATE TABLE IF NOT EXISTS mpesa_callback_events (
   id BIGSERIAL PRIMARY KEY,
   trans_id VARCHAR(50) UNIQUE,
