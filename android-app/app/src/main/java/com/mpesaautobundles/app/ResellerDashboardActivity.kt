@@ -251,51 +251,14 @@ root.addView(createBottomNavigation())
             }
         )
 
-        val graph = LinearLayout(this).apply {
+                weeklyGraph = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             minimumHeight = dp(115)
+            setPadding(0, dp(12), 0, 0)
         }
 
-        val days = listOf(
-            "MON", "TUE", "WED", "THU",
-            "FRI", "SAT", "SUN"
-        )
-
-        for (day in days) {
-            val column = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            }
-
-            val bar = View(this).apply {
-                setBackgroundColor(Color.rgb(210, 225, 215))
-            }
-
-            column.addView(
-                bar,
-                LinearLayout.LayoutParams(dp(15), dp(48))
-            )
-
-            column.addView(
-                makeText(day, 9f, grey).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(7), 0, 0)
-                }
-            )
-
-            graph.addView(
-                column,
-                LinearLayout.LayoutParams(0, -2, 1f)
-            )
-
-        }
-
-        card.addView(
-            graph.apply {
-                setPadding(0, dp(12), 0, 0)
-            }
-        )
+        card.addView(weeklyGraph)
 
         return card.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
