@@ -1839,19 +1839,43 @@ app.post(
     const client = await pool.connect();
 
     try {
+      const isAdmin = req.user.role === "admin";
+      const resellerId = isAdmin ? null : req.user.resellerId;
+      let billingMode = isAdmin ? "admin_free" : null;
+
+      if (!isAdmin && !resellerId) {
+        return sendError(res, 403, "Reseller account not found.");
+      }
+
       const offerId = Number(req.body.offer_id);
       const destinationPhone = normalizePhoneForUssd(
         req.body.destination_phone
       );
 
-      if (
-        !Number.isSafeInteger(offerId) ||
-        offerId <= 0
-      ) {
+      if (!Number.isSafeInteger(offerId) || offerId <= 0) {
         return sendError(res, 400, "Select a valid offer.");
       }
 
-              const reseller = await client.query(
+      await client.query("BEGIN");
+
+      if (isAdmin) {
+        const gateway = await client.query(
+          `SELECT phone
+           FROM admin_ussd_devices
+           WHERE admin_phone = $1`,
+          [req.user.phone]
+        );
+
+        if (gateway.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            409,
+            "Register your administrator gateway phone first."
+          );
+        }
+      } else {
+        const reseller = await client.query(
           `SELECT billing_mode, sales_paused
            FROM resellers
            WHERE id = $1
@@ -1874,6 +1898,7 @@ app.post(
         }
 
         billingMode = reseller.rows[0].billing_mode;
+
         const gateway = await client.query(
           `SELECT id
            FROM reseller_ussd_devices
@@ -1910,7 +1935,7 @@ app.post(
               "An active subscription is required for Quick Sell."
             );
           }
-        } else {
+        } else if (billingMode === "token") {
           const wallet = await client.query(
             `SELECT balance
              FROM token_wallets
@@ -1930,27 +1955,30 @@ app.post(
               "You need at least one token to make a Quick Sell."
             );
           }
+        } else {
+          await client.query("ROLLBACK");
+          return sendError(res, 403, "Invalid reseller billing mode.");
+        }
 
-          const pending = await client.query(
-            `SELECT id
-             FROM delivery_jobs
-             WHERE reseller_id = $1
-               AND job_reference LIKE 'QS-%'
-               AND status IN (
-                 'queued', 'claimed', 'running', 'uncertain'
-               )
-             LIMIT 1`,
-            [resellerId]
+        const pending = await client.query(
+          `SELECT id
+           FROM delivery_jobs
+           WHERE reseller_id = $1
+             AND job_reference LIKE 'QS-%'
+             AND status IN (
+               'queued', 'claimed', 'running', 'uncertain'
+             )
+           LIMIT 1`,
+          [resellerId]
+        );
+
+        if (pending.rowCount > 0) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            409,
+            "Wait for your previous Quick Sell delivery to be confirmed."
           );
-
-          if (pending.rowCount > 0) {
-            await client.query("ROLLBACK");
-            return sendError(
-              res,
-              409,
-              "Wait for your previous Quick Sell delivery to be confirmed."
-            );
-          }
         }
       }
 
@@ -2016,7 +2044,7 @@ app.post(
           billingMode,
           req.user.role,
           resellerId,
-          gatewayPhone,
+          isAdmin ? req.user.phone : null,
           selectedOffer.id,
           selectedOffer.name,
           destinationPhone,
@@ -2051,6 +2079,7 @@ app.post(
     }
   }
 );
+
 // CHECK QUICK SELL DELIVERY STATUS
 
 app.get(
