@@ -117,6 +117,10 @@ root.addView(createBottomNavigation())
         ).edit()
             .putBoolean("requested", true)
             .apply()
+                    android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({
+                loadAgentDeviceStatus()
+            }, 10000L)
     }
 
     private fun createHeader(): View {
