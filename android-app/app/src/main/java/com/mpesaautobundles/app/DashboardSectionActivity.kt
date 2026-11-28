@@ -620,15 +620,18 @@ class DashboardSectionActivity : Activity() {
                     "${offers.length()} offers found"
                 content.removeAllViews()
                                 if (role == "reseller") {
-                    val addOfferButton = Button(this).apply {
-                        text = "+ Add Your Own Offer"
-                        textSize = 17f
-                        setOnClickListener {
-                            showAddOfferDialog()
-                        }
+                                    val addOfferButton = Button(this).apply {
+                    text = if (role == "admin") {
+                        "+ Add Platform Offer"
+                    } else {
+                        "+ Add Your Own Offer"
                     }
-                    content.addView(addOfferButton)
-                                }
+                    textSize = 17f
+                    setOnClickListener {
+                        showAddOfferDialog()
+                    }
+                }
+                content.addView(addOfferButton)
 
                 if (offers.length() == 0) {
                     content.addView(makeText(
