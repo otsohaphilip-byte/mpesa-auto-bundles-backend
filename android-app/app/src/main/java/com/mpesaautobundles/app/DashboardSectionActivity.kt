@@ -2,6 +2,8 @@ package com.mpesaautobundles.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.graphics.Color
 import android.view.View
@@ -973,6 +975,25 @@ class DashboardSectionActivity : Activity() {
 
                 card.addView(button)
                 content.addView(card)
+                                val supportCard = makeCard()
+                supportCard.addView(makeText(
+                    "Need help?",
+                    18f, dark, true
+                ))
+
+                supportCard.addView(Button(this).apply {
+                    text = "WhatsApp"
+                    textSize = 17f
+                    setOnClickListener {
+                        val whatsapp = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://wa.me/scanfordzion")
+                        )
+                        startActivity(whatsapp)
+                    }
+                })
+
+                content.addView(supportCard)
 
                 if (role == "admin") {
                     addTillSettings()
