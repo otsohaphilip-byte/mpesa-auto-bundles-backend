@@ -204,11 +204,18 @@ root.addView(createBottomNavigation())
 
         card.addView(makeText(heading, 14f, darkGreen, true))
 
-        card.addView(
-            makeText(value, 26f, green, true).apply {
-                setPadding(0, dp(9), 0, dp(2))
-            }
-        )
+                val valueView = makeText(value, 26f, green, true).apply {
+            setPadding(0, dp(9), 0, dp(2))
+        }
+
+        when (heading) {
+            "Today's Sales" -> todaySalesValue = valueView
+            "Commission Earned" -> grossMarginValue = valueView
+            "Successful" -> successfulOrdersValue = valueView
+            "Pending / Failed" -> pendingOrdersValue = valueView
+        }
+
+        card.addView(valueView)
 
         card.addView(makeText(unit, 13f, grey))
 
