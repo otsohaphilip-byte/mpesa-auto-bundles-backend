@@ -197,32 +197,34 @@ private lateinit var pendingOrdersValue: TextView
         card.addView(makeText("Monday – Sunday", 12f, grey).apply {
             setPadding(0, 4, 0, 15)
         })
-        val graph = LinearLayout(this).apply {
+                weeklyGraph = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             minimumHeight = 115
         }
-        for (day in listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")) {
-            val column = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            }
-            val bar = View(this).apply {
-                setBackgroundColor(Color.rgb(210, 225, 215))
-            }
-            column.addView(bar, LinearLayout.LayoutParams(15, 48))
-            column.addView(makeText(day, 9f, grey).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, 7, 0, 0)
-            })
-            graph.addView(column, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            ))
-        }
-        card.addView(graph)
-        card.addView(makeText("Actual commission data will appear here.", 11f, grey).apply {
+        card.addView(
+            weeklyGraph,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                125
+            )
+        )
+
+        val legend = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             setPadding(0, 12, 0, 0)
-        })
+        }
+        legend.addView(makeText("■ Sales", 11f, green, true))
+        legend.addView(makeText("     ■ Commission", 11f, yellow, true))
+        card.addView(legend)
+
+        return card.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 12, 0, 0) }
+        }
         return card.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
