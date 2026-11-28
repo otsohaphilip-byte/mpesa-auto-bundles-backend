@@ -1198,7 +1198,7 @@ class DashboardSectionActivity : Activity() {
                 ))
 
                 card.addView(makeText(
-                    "This changes the sales status setting. It does not yet guarantee that payment processing is blocked.",
+                    "When sales are INACTIVE, new automatic sales are paused. Payments received during the pause are recorded for manual review.",
                     14f, grey
                 ))
 
