@@ -263,10 +263,25 @@ private lateinit var pendingOrdersValue: TextView
         card.addView(makeText(label, 13f, dark, true).apply {
             setPadding(0, 7, 0, 0)
         })
-        card.setOnClickListener {
-            if (label == "Sellers") loadResellers()
-            else Toast.makeText(this, "$label will be connected in the next stage.", Toast.LENGTH_SHORT).show()
-        }
+                card.setOnClickListener {
+            if (label == "Sellers") {
+                loadResellers()
+            } else if (label == "Quick Sell") {
+                val intent = Intent(
+                    this,
+                    DashboardSectionActivity::class.java
+                )
+                intent.putExtra("section", "Quick Sell")
+                intent.putExtra("role", "admin")
+                startActivity(intent)
+            } else {
+                Toast.makeText(
+                    this,
+                    "$label will be connected in the next stage.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+                }
         return card
     }
 
