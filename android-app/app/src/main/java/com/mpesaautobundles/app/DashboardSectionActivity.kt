@@ -332,7 +332,7 @@ class DashboardSectionActivity : Activity() {
 
                         isEnabled = false
 
-                        runRequest {
+                                                runRequest {
                             val result = request(
                                 "/api/quick-sell",
                                 "POST",
@@ -340,21 +340,24 @@ class DashboardSectionActivity : Activity() {
                             )
 
                             val job = result.optJSONObject("job")
-                                ?: JSONObject()
+                                ?: throw Exception("Delivery job was not created.")
 
-                            val reference =
-                                job.optString("job_reference")
+                            val jobId = job.optLong("id", 0L)
+                            val reference = job.optString("job_reference")
+
+                            if (jobId <= 0L) {
+                                throw Exception("Invalid delivery job reference.")
+                            }
 
                             runOnUiThread {
-                                isEnabled = true
-                                statusText.text =
-                                    "Quick Sell delivery queued"
+                                loading.visibility = View.GONE
+                                statusText.text = "Delivery queued. Contacting gateway..."
 
                                 content.removeAllViews()
 
                                 val resultCard = makeCard()
                                 resultCard.addView(makeText(
-                                    "Delivery submitted",
+                                    "Quick Sell submitted",
                                     19f,
                                     green,
                                     true
@@ -375,14 +378,80 @@ class DashboardSectionActivity : Activity() {
                                     grey
                                 ))
                                 resultCard.addView(makeText(
-                                    "Status: Pending gateway delivery confirmation",
+                                    "Live delivery status appears above.",
                                     15f,
                                     dark,
                                     true
                                 ))
                                 content.addView(resultCard)
                             }
-                        }
+
+                            var finalStatus = "queued"
+
+                            for (attempt in 1..40) {
+                                Thread.sleep(3000)
+
+                                val statusResponse = request(
+                                    "/api/quick-sell/$jobId"
+                                )
+
+                                val currentJob =
+                                    statusResponse.optJSONObject("job")
+                                        ?: JSONObject()
+
+                                finalStatus =
+                                    currentJob.optString("status", "queued")
+
+                                val message = when (finalStatus) {
+                                    "queued" ->
+                                        "Waiting for gateway to collect delivery..."
+                                    "claimed" ->
+                                        "Gateway received the delivery request..."
+                                    "running" ->
+                                        "Sending the selected offer..."
+                                    "success" ->
+                                        "Successful — gateway confirmed delivery."
+                                    "failed" ->
+                                        "Failed — ${currentJob.optString("last_error", "Delivery was not successful.")}"
+                                    "uncertain" ->
+                                        "Uncertain — delivery needs checking. Do not retry yet."
+                                    else ->
+                                        "Delivery status: $finalStatus"
+                                }
+
+                                runOnUiThread {
+                                    statusText.text = message
+                                }
+
+                                if (
+                                    finalStatus == "success" ||
+                                    finalStatus == "failed" ||
+                                    finalStatus == "uncertain"
+                                ) {
+                                    break
+                                }
+                            }
+
+                            runOnUiThread {
+                                loading.visibility = View.GONE
+
+                                if (
+                                    finalStatus == "queued" ||
+                                    finalStatus == "claimed" ||
+                                    finalStatus == "running"
+                                ) {
+                                    statusText.text =
+                                        "Still awaiting gateway confirmation. Do not submit again."
+                                }
+
+                                if (
+                                    finalStatus == "success" ||
+                                    finalStatus == "failed"
+                                ) {
+                                    isEnabled = true
+                                }
+                            }
+                                                }
                     }
                 }
 
