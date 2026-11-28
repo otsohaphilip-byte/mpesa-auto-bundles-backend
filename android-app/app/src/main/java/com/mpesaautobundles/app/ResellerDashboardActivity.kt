@@ -111,6 +111,12 @@ root.addView(createBottomNavigation())
     override fun onResume() {
         super.onResume()
         refreshPermissionStatus()
+                getSharedPreferences(
+            "gateway_balance_requests",
+            MODE_PRIVATE
+        ).edit()
+            .putBoolean("requested", true)
+            .apply()
     }
 
     private fun createHeader(): View {
