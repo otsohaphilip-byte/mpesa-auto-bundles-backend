@@ -110,6 +110,7 @@ root.addView(createBottomNavigation())
         loadAgentDeviceStatus()
         validateSession(token)
         loadSalesStatus(token)
+                loadResellerAnalytics(token)
         }
 
     override fun onResume() {
