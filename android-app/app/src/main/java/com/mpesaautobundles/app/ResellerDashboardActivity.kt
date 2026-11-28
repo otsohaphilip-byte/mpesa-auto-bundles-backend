@@ -629,12 +629,13 @@ root.addView(createBottomNavigation())
         )
 
                 card.setOnClickListener {
-            val section = when (label) {
+                        val section = when (label) {
                 "My Offers" -> "My Offers"
                 "Transactions" -> "Transactions"
                 "My Earnings" -> "Analytics"
+                "Quick Sell" -> "Quick Sell"
                 else -> ""
-            }
+                        }
 
             if (section.isNotEmpty()) {
                 val intent = Intent(
