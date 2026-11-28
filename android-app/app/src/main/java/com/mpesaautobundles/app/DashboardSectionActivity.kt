@@ -93,10 +93,61 @@ class DashboardSectionActivity : Activity() {
 
         when (section.lowercase()) {
             "my offers", "offers" -> loadOffers()
-            "analytics" -> showUnavailable(
-                "Analytics",
-                "The current backend does not yet provide an analytics endpoint. No sales or commission figures will be invented."
-            )
+                        "analytics" -> {
+                heading.text = "Analytics"
+
+                runRequest {
+                    val response = request("/api/analytics")
+                    val analytics = response.optJSONObject("analytics")
+                        ?: JSONObject()
+
+                    val todaySales = analytics.optDouble("today_sales", 0.0)
+                    val grossMargin = analytics.optDouble("commission_earned", 0.0)
+                    val successful = analytics.optInt("successful_orders", 0)
+                    val pendingFailed = analytics.optInt("pending_failed_orders", 0)
+                    val weeklyMargin = analytics.optDouble("weekly_commission", 0.0)
+
+                    runOnUiThread {
+                        loading.visibility = View.GONE
+                        statusText.text = "Analytics updated"
+                        content.removeAllViews()
+
+                        content.addView(makeCard().apply {
+                            addView(makeText("Today's Sales", 16f, grey))
+                            addView(makeText(
+                                String.format(java.util.Locale.US, "KES %.2f", todaySales),
+                                23f, dark
+                            ))
+                        })
+
+                        content.addView(makeCard().apply {
+                            addView(makeText("Today's Gross Margin", 16f, grey))
+                            addView(makeText(
+                                String.format(java.util.Locale.US, "KES %.2f", grossMargin),
+                                23f, dark
+                            ))
+                        })
+
+                        content.addView(makeCard().apply {
+                            addView(makeText("Successful Orders", 16f, grey))
+                            addView(makeText(successful.toString(), 23f, dark))
+                        })
+
+                        content.addView(makeCard().apply {
+                            addView(makeText("Pending / Failed Orders", 16f, grey))
+                            addView(makeText(pendingFailed.toString(), 23f, dark))
+                        })
+
+                        content.addView(makeCard().apply {
+                            addView(makeText("This Week's Gross Margin", 16f, grey))
+                            addView(makeText(
+                                String.format(java.util.Locale.US, "KES %.2f", weeklyMargin),
+                                23f, dark
+                            ))
+                        })
+                    }
+                }
+                        }
                         "transactions" -> {
                 heading.text = "Transactions"
 
