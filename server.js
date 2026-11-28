@@ -1353,6 +1353,15 @@ app.post("/api/resellers/register", async (req, res) => {
       [reseller.id]
     );
 await ensureResellerDefaultOffers(client, reseller.id);
+        await client.query(
+      `INSERT INTO admin_notifications
+       (title, message, notification_type)
+       VALUES ($1, $2, 'reseller_registration')`,
+      [
+        "New reseller registration",
+        `${reseller.name} (${reseller.phone}) has registered and is awaiting approval.`
+      ]
+    );
     await client.query("COMMIT");
     transactionStarted = false;
 
