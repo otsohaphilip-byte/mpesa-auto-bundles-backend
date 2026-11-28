@@ -1816,6 +1816,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
             )
 
             airtimeBalanceCheckInProgress.set(false)
+                        ussdSessionInProgress.set(false)
             return true
         }
 
@@ -1832,6 +1833,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
             .apply()
 
         airtimeBalanceCheckInProgress.set(false)
+                    ussdSessionInProgress.set(false)
 
         Log.i(
             TAG,
