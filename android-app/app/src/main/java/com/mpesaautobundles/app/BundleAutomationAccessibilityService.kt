@@ -1716,6 +1716,56 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
         }
     }
 
+        private fun handleAirtimeBalanceResponse(
+        message: String
+    ): Boolean {
+        if (!airtimeBalanceCheckInProgress.get()) {
+            return false
+        }
+
+        val balancePattern = Regex(
+            """(?i)(?:KSh|KES|Shs?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
+        )
+
+        val match = balancePattern.find(message)
+
+        val balance = match
+            ?.groupValues
+            ?.get(1)
+            ?.replace(",", "")
+            ?.toDoubleOrNull()
+
+        if (balance == null || balance < 0) {
+            Log.w(
+                TAG,
+                "Safaricom airtime balance response could not be understood"
+            )
+
+            airtimeBalanceCheckInProgress.set(false)
+            return true
+        }
+
+        getSharedPreferences(
+            "gateway_balance_requests",
+            MODE_PRIVATE
+        ).edit()
+            .putFloat("balance", balance.toFloat())
+            .putLong(
+                "balance_updated_at",
+                System.currentTimeMillis()
+            )
+            .putBoolean("requested", false)
+            .apply()
+
+        airtimeBalanceCheckInProgress.set(false)
+
+        Log.i(
+            TAG,
+            "Safaricom gateway airtime balance saved"
+        )
+
+        return true
+        }
     private fun handleUssdApiResponse(message: String) {
         val activeDelivery =
             LocalDeliveryDatabase(this).getActiveDelivery()
