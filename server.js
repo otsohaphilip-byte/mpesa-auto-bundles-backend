@@ -2858,6 +2858,16 @@ app.post(
         });
       }
 
+            await client.query(
+        `INSERT INTO reseller_notifications
+         (reseller_id, title, message, notification_type)
+         VALUES ($1, $2, $3, 'subscription_activated')`,
+        [
+          expiry.rows[0].reseller_id,
+          "Subscription activated",
+          `Your ${expiry.rows[0].plan} subscription payment of KES ${expiry.rows[0].amount} was confirmed. Your subscription is now active until ${new Date(expiry.rows[0].expires_at).toLocaleString("en-KE")}.`
+        ]
+      );
       await client.query("COMMIT");
 
       console.log(
