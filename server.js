@@ -1108,7 +1108,7 @@ app.patch(
       return sendError(res, 400, "A valid paused value is required.");
     }
 
-        try {
+            try {
       const result = await pool.query(
         `WITH current_status AS (
            SELECT sales_paused, name, phone
@@ -1160,11 +1160,7 @@ app.patch(
     } catch (error) {
       console.error("Update reseller sales status error:", error);
       sendError(res, 500, "Could not update sales status.");
-        }
-    } catch (error) {
-      console.error("Update reseller sales status error:", error);
-      sendError(res, 500, "Could not update sales status.");
-    }
+  }
   }
 );
 // ==============================
