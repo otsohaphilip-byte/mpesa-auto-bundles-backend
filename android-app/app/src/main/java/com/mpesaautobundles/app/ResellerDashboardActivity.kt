@@ -975,10 +975,9 @@ root.addView(createBottomNavigation())
 
         return nav
         }
-            private fun loadSalesStatus(token: String) {
+      private fun loadSalesStatus(token: String) {
         Thread {
             var paused: Boolean? = null
-
             try {
                 val connection = URL(
                     "https://mpesa-auto-bundles-backend.onrender.com/api/reseller/sales-status"
@@ -987,26 +986,20 @@ root.addView(createBottomNavigation())
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 20000
                 connection.readTimeout = 20000
-                connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer $token"
-                )
+                connection.setRequestProperty("Authorization", "Bearer $token")
 
-                if (connection.responseCode in 200..299) {
-                    val body = connection.inputStream
-                        .bufferedReader().use { it.readText() }
-                        .replace(" ", "")
-
-                    paused = body.contains("\"sales_paused\":true")
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    val response = JSONObject(body)
+                    paused = response.optBoolean("sales_paused", false)
                 }
-
                 connection.disconnect()
-
             } catch (_: Exception) {
                 paused = null
             }
 
-                                        runOnUiThread {
+            runOnUiThread {
                 when (paused) {
                     true -> {
                         salesIndicator.text = "INACTIVE"
@@ -1027,32 +1020,49 @@ root.addView(createBottomNavigation())
                         salesIndicator.setTextColor(grey)
                         salesToggleButton.text = "UNAVAILABLE"
                         salesToggleButton.setBackgroundColor(grey)
-                                        val analytics = response.optJSONObject("analytics")
-                    ?: throw Exception("Analytics data missing.")
+                        salesToggleButton.isEnabled = false
+                    }
+                }
+            }
+        }.start()
+    }
 
-                val sales = analytics.optDouble("today_sales", 0.0)
-                val margin = analytics.optDouble("commission_earned", 0.0)
-                val successful = analytics.optInt("successful_orders", 0)
-                val pending = analytics.optInt("pending_failed_orders", 0)
-                val weeklyChart = response.optJSONArray("weekly_chart")
-                    ?: org.json.JSONArray()
+    private fun updateResellerSalesStatus(token: String, paused: Boolean) {
+        Thread {
+            var success = false
+            try {
+                val connection = URL(
+                    "https://mpesa-auto-bundles-backend.onrender.com/api/reseller/sales-status"
+                ).openConnection() as HttpURLConnection
 
-                runOnUiThread {
-                    todaySalesValue.text = "KES %.2f".format(sales)
-                    grossMarginValue.text = "KES %.2f".format(margin)
-                    successfulOrdersValue.text = successful.toString()
-                    pendingOrdersValue.text = pending.toString()
-                    renderWeeklyChart(weeklyChart)
+                connection.requestMethod = "PATCH"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.doOutput = true
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                connection.setRequestProperty("Content-Type", "application/json")
+
+                connection.outputStream.use {
+                    it.write("""{"paused":$paused}""".toByteArray())
                 }
 
+                success = connection.responseCode in 200..299
+                connection.disconnect()
             } catch (_: Exception) {
-                runOnUiThread {
+                success = false
+            }
+
+            runOnUiThread {
+                if (success) {
+                    loadSalesStatus(token)
+                } else {
                     Toast.makeText(
                         this,
-                        "Could not load dashboard statistics.",
-                        Toast.LENGTH_SHORT
+                        "Could not update your sales status.",
+                        Toast.LENGTH_LONG
                     ).show()
                 }
+                salesToggleButton.isEnabled = true
             }
         }.start()
     }
@@ -1092,18 +1102,13 @@ root.addView(createBottomNavigation())
                 maxOf(3, (commission / maximum * 85).toInt()) else 3
 
             bars.addView(
-                View(this).apply {
-                    setBackgroundColor(green)
-                },
+                View(this).apply { setBackgroundColor(green) },
                 LinearLayout.LayoutParams(dp(7), dp(salesHeight)).apply {
                     setMargins(0, 0, dp(2), 0)
                 }
             )
-
             bars.addView(
-                View(this).apply {
-                    setBackgroundColor(yellow)
-                },
+                View(this).apply { setBackgroundColor(yellow) },
                 LinearLayout.LayoutParams(dp(7), dp(commissionHeight))
             )
 
@@ -1121,41 +1126,6 @@ root.addView(createBottomNavigation())
             )
         }
     }
-                    "Bearer $token"
-                )
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json"
-                )
-
-                connection.outputStream.use {
-                    it.write(
-                        """{"paused":$paused}""".toByteArray()
-                    )
-                }
-
-                success = connection.responseCode in 200..299
-                connection.disconnect()
-
-            } catch (_: Exception) {
-                success = false
-            }
-
-            runOnUiThread {
-                if (success) {
-                    loadSalesStatus(token)
-                } else {
-                    Toast.makeText(
-                        this,
-                        "Could not update your sales status.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-
-                salesToggleButton.isEnabled = true
-            }
-        }.start()
-    }
 
     private fun loadResellerAnalytics(token: String) {
         Thread {
@@ -1167,10 +1137,7 @@ root.addView(createBottomNavigation())
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 20000
                 connection.readTimeout = 20000
-                connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer $token"
-                )
+                connection.setRequestProperty("Authorization", "Bearer $token")
 
                 val code = connection.responseCode
                 val stream = if (code in 200..299) {
@@ -1178,11 +1145,7 @@ root.addView(createBottomNavigation())
                 } else {
                     connection.errorStream
                 }
-
-                val body = stream?.bufferedReader()?.use {
-                    it.readText()
-                } ?: ""
-
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
                 connection.disconnect()
 
                 if (code !in 200..299) {
@@ -1190,13 +1153,14 @@ root.addView(createBottomNavigation())
                 }
 
                 val response = JSONObject(body)
-
                 if (response.optString("status") != "OK") {
                     throw Exception("Analytics unavailable.")
                 }
 
                 val analytics = response.optJSONObject("analytics")
                     ?: throw Exception("Analytics data missing.")
+                val weeklyChart = response.optJSONArray("weekly_chart")
+                    ?: org.json.JSONArray()
 
                 val sales = analytics.optDouble("today_sales", 0.0)
                 val margin = analytics.optDouble("commission_earned", 0.0)
@@ -1208,8 +1172,8 @@ root.addView(createBottomNavigation())
                     grossMarginValue.text = "KES %.2f".format(margin)
                     successfulOrdersValue.text = successful.toString()
                     pendingOrdersValue.text = pending.toString()
+                    renderWeeklyChart(weeklyChart)
                 }
-
             } catch (_: Exception) {
                 runOnUiThread {
                     Toast.makeText(
@@ -1220,7 +1184,7 @@ root.addView(createBottomNavigation())
                 }
             }
         }.start()
-    }
+    }           
     private fun validateSession(token: String) {
         Thread {
             var sessionInvalid = false
