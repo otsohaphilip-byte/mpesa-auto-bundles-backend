@@ -1504,7 +1504,7 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
                     .putLong("transfer_id", transferId)
                     .putString("device_token", deviceToken)
                     .putString("destination_phone", destinationPhone)
-                    .putDouble("airtime_amount", airtimeAmount)
+                    .putString("airtime_amount", airtimeAmount.toString())
                     .putString("ussd_code", ussdCode)
                     .putLong(
                         "started_at",
