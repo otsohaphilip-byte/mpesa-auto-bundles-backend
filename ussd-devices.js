@@ -1175,39 +1175,13 @@ async function installUssdDevices(
           req.body.safaricom_response || ""
         ).slice(0, 2000);
 
-        const result = await pool.query(
-          `UPDATE delivery_jobs
-           SET status = $1,
-               last_error = CASE
-                 WHEN $1 = 'success' THEN NULL
-                 ELSE $2
-               END,
-               completed_at = NOW(),
-               updated_at = NOW()
-           WHERE id = $3
-                          AND (
-               status IN ('claimed', 'running')
-               OR (status = 'uncertain' AND $1 IN ('success', 'failed'))
-             )
-             AND gateway_role = $4
-             AND (
-               ($4 = 'admin' AND admin_phone = $5::text)
-               OR
-               ($4 = 'reseller' AND reseller_id::text = $5::text)
-             )
-           RETURNING id, status`,
-          [
-            resultStatus,
-            responseText,
-            jobId,
-            gatewayRole,
-            gatewayId
-          ]
-        );
+        const client = await pool.connect();
 
-                if (result.rows.length === 0) {
-          const existing = await pool.query(
-            `SELECT id, status
+        try {
+          await client.query("BEGIN");
+
+          const jobResult = await client.query(
+            `SELECT *
              FROM delivery_jobs
              WHERE id = $1
                AND gateway_role = $2
@@ -1215,34 +1189,116 @@ async function installUssdDevices(
                  ($2 = 'admin' AND admin_phone = $3::text)
                  OR
                  ($2 = 'reseller' AND reseller_id::text = $3::text)
-               )`,
+               )
+             FOR UPDATE`,
             [jobId, gatewayRole, gatewayId]
           );
 
-          if (existing.rows.length === 0) {
+          if (jobResult.rowCount === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({
               status: "ERROR",
               message: "Job not found or not assigned to this gateway."
             });
           }
 
-          if (existing.rows[0].status !== resultStatus) {
+          const job = jobResult.rows[0];
+
+          if (job.status === resultStatus) {
+            await client.query("ROLLBACK");
+            return res.json({
+              status: "SUCCESS",
+              already_recorded: true,
+              job: {
+                id: job.id,
+                status: job.status
+              }
+            });
+          }
+
+          const canUpdate =
+            ["claimed", "running"].includes(job.status) ||
+            (
+              job.status === "uncertain" &&
+              ["success", "failed"].includes(resultStatus)
+            );
+
+          if (!canUpdate) {
+            await client.query("ROLLBACK");
             return res.status(409).json({
               status: "ERROR",
               message: "Job already has a different delivery result."
             });
           }
 
-          return res.json({
-            status: "SUCCESS",
-            already_recorded: true,
-            job: existing.rows[0]
-          });
+          let tokenDeducted = false;
+
+          if (
+            resultStatus === "success" &&
+            job.job_reference &&
+            job.job_reference.startsWith("QS-") &&
+            job.billing_mode === "token" &&
+            job.gateway_role === "reseller"
+          ) {
+            const wallet = await client.query(
+              `UPDATE token_wallets
+               SET balance = balance - 1
+               WHERE reseller_id = $1
+                 AND balance >= 1
+               RETURNING balance`,
+              [job.reseller_id]
+            );
+
+            if (wallet.rowCount === 0) {
+              await client.query("ROLLBACK");
+              return res.status(409).json({
+                status: "ERROR",
+                message: "Delivery succeeded but token deduction could not be completed. Contact admin."
+              });
+            }
+
+            await client.query(
+              `INSERT INTO token_transactions (
+                 reseller_id,
+                 transaction_type,
+                 amount,
+                 reference
+               )
+               VALUES ($1, 'quick_sell_debit', -1, $2)`,
+              [job.reseller_id, job.job_reference]
+            );
+
+            tokenDeducted = true;
           }
 
-        res.json({
-          status: "SUCCESS",
-          job: result.rows[0]
+          const updated = await client.query(
+            `UPDATE delivery_jobs
+             SET status = $1,
+                 last_error = CASE
+                   WHEN $1 = 'success' THEN NULL
+                   ELSE $2
+                 END,
+                 completed_at = NOW(),
+                 updated_at = NOW()
+             WHERE id = $3
+             RETURNING id, status, job_reference`,
+            [resultStatus, responseText, jobId]
+          );
+
+          await client.query("COMMIT");
+
+          return res.json({
+            status: "SUCCESS",
+            job: updated.rows[0],
+            token_deducted: tokenDeducted
+          });
+
+        } catch (transactionError) {
+          await client.query("ROLLBACK");
+          throw transactionError;
+        } finally {
+          client.release();
+          }
         });
 
       } catch (error) {
