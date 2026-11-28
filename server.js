@@ -1420,6 +1420,77 @@ app.get(
     }
   }
 );
+// RESELLER BILLING MODE
+
+app.get(
+  "/api/resellers/billing-mode",
+  authenticateToken,
+  requireReseller,
+  async (req, res) => {
+    try {
+      const result = await pool.query(
+        `SELECT billing_mode
+         FROM resellers
+         WHERE id = $1`,
+        [req.user.resellerId]
+      );
+
+      if (result.rowCount === 0) {
+        return sendError(res, 404, "Reseller not found.");
+      }
+
+      res.json({
+        status: "OK",
+        billing_mode: result.rows[0].billing_mode
+      });
+    } catch (error) {
+      console.error("Billing mode load error:", error);
+      sendError(res, 500, "Could not load billing mode.");
+    }
+  }
+);
+
+app.patch(
+  "/api/resellers/billing-mode",
+  authenticateToken,
+  requireReseller,
+  async (req, res) => {
+    try {
+      const mode = String(
+        req.body.billing_mode || ""
+      ).trim().toLowerCase();
+
+      if (!["token", "subscription"].includes(mode)) {
+        return sendError(
+          res,
+          400,
+          "Choose either token or subscription mode."
+        );
+      }
+
+      const result = await pool.query(
+        `UPDATE resellers
+         SET billing_mode = $1
+         WHERE id = $2
+         RETURNING billing_mode`,
+        [mode, req.user.resellerId]
+      );
+
+      if (result.rowCount === 0) {
+        return sendError(res, 404, "Reseller not found.");
+      }
+
+      res.json({
+        status: "OK",
+        message: "Billing mode saved.",
+        billing_mode: result.rows[0].billing_mode
+      });
+    } catch (error) {
+      console.error("Billing mode update error:", error);
+      sendError(res, 500, "Could not save billing mode.");
+    }
+  }
+);
 // ==============================
 // VERIFIED PRODUCT CATALOGUE
 // ==============================
