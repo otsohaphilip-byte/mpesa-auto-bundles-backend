@@ -628,23 +628,30 @@ root.addView(createBottomNavigation())
             }
         )
 
-        card.setOnClickListener {
-            if (label == "My Offers") {
+                card.setOnClickListener {
+            val section = when (label) {
+                "My Offers" -> "My Offers"
+                "Transactions" -> "Transactions"
+                "My Earnings" -> "Analytics"
+                else -> ""
+            }
+
+            if (section.isNotEmpty()) {
                 val intent = Intent(
                     this,
                     DashboardSectionActivity::class.java
                 )
-                intent.putExtra("section", "My Offers")
+                intent.putExtra("section", section)
                 intent.putExtra("role", "reseller")
                 startActivity(intent)
             } else {
                 Toast.makeText(
                     this,
-                    "$label is not connected yet.",
+                    "$label will be connected next.",
                     Toast.LENGTH_SHORT
                 ).show()
             }
-        }
+                }
 
         return card
     }
