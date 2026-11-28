@@ -121,6 +121,74 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
         }
     }
 
+        private fun startRequestedAirtimeBalanceCheck(): Boolean {
+        val preferences = getSharedPreferences(
+            "gateway_balance_requests",
+            MODE_PRIVATE
+        )
+
+        if (!preferences.getBoolean("requested", false)) {
+            return false
+        }
+
+        val lastAttempt = preferences.getLong(
+            "last_attempt_at",
+            0L
+        )
+
+        if (
+            System.currentTimeMillis() - lastAttempt <
+            30 * 1000L
+        ) {
+            return false
+        }
+
+        if (!airtimeBalanceCheckInProgress.compareAndSet(false, true)) {
+            return false
+        }
+
+        if (!ussdSessionInProgress.compareAndSet(false, true)) {
+            airtimeBalanceCheckInProgress.set(false)
+            return false
+        }
+
+        preferences.edit()
+            .putLong(
+                "last_attempt_at",
+                System.currentTimeMillis()
+            )
+            .apply()
+
+        when (launchUssdCall("*144#")) {
+            UssdLaunchResult.SENT -> {
+                Log.i(
+                    TAG,
+                    "Requested Safaricom gateway airtime balance"
+                )
+                return true
+            }
+
+            UssdLaunchResult.NOT_SENT -> {
+                airtimeBalanceCheckInProgress.set(false)
+                ussdSessionInProgress.set(false)
+
+                preferences.edit()
+                    .putBoolean("requested", false)
+                    .apply()
+
+                Log.e(
+                    TAG,
+                    "Could not start the Safaricom airtime balance request"
+                )
+
+                return false
+            }
+
+            UssdLaunchResult.UNCERTAIN -> {
+                return true
+            }
+        }
+        }
     override fun onServiceConnected() {
         super.onServiceConnected()
 
