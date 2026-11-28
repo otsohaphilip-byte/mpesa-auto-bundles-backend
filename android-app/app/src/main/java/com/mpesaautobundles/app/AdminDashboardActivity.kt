@@ -101,7 +101,16 @@ class AdminDashboardActivity : AppCompatActivity() {
         loadAdminGatewayStatus()
                 sendAdminGatewayHeartbeat()
     }
+    override fun onResume() {
+        super.onResume()
 
+        getSharedPreferences(
+            "gateway_balance_requests",
+            MODE_PRIVATE
+        ).edit()
+            .putBoolean("requested", true)
+            .apply()
+    }
     private fun createHeader(): View {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
