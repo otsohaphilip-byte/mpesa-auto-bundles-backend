@@ -772,6 +772,10 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
             .putString("last_ussd_menu_text", menuText)
             .apply()
 
+                    if (handleAirtimeBalanceResponse(menuText)) {
+            ussdSessionInProgress.set(false)
+            return
+                    }
         val activeDelivery =
             LocalDeliveryDatabase(this).getActiveDelivery()
 
