@@ -42,6 +42,7 @@ class ResellerDashboardActivity : AppCompatActivity() {
     private lateinit var grossMarginValue: TextView
     private lateinit var successfulOrdersValue: TextView
     private lateinit var pendingOrdersValue: TextView
+        private lateinit var weeklyGraph: LinearLayout
         override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
