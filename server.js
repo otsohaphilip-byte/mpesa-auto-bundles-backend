@@ -581,6 +581,106 @@ app.get(
     }
   }
 );
+// ==============================
+// ADMIN AND RESELLER ANALYTICS
+// ==============================
+
+app.get(
+  "/api/analytics",
+  authenticateToken,
+  requireAdminOrReseller,
+  async (req, res) => {
+    try {
+      const result = await pool.query(
+        `SELECT
+           COALESCE(
+             SUM(d.amount) FILTER (
+               WHERE d.status = 'success'
+               AND d.created_at >=
+                 date_trunc(
+                   'day',
+                   NOW() AT TIME ZONE 'Africa/Nairobi'
+                 ) AT TIME ZONE 'Africa/Nairobi'
+             ), 0
+           ) AS today_sales,
+
+           COALESCE(
+             SUM(
+               GREATEST(
+                 COALESCE(o.bingwa_price, o.price, d.amount)
+                 - COALESCE(o.safaricom_price, o.price, d.amount),
+                 0
+               )
+             ) FILTER (
+               WHERE d.status = 'success'
+               AND d.created_at >=
+                 date_trunc(
+                   'day',
+                   NOW() AT TIME ZONE 'Africa/Nairobi'
+                 ) AT TIME ZONE 'Africa/Nairobi'
+             ), 0
+           ) AS commission_earned,
+
+           COUNT(*) FILTER (
+             WHERE d.status = 'success'
+             AND d.created_at >=
+               date_trunc(
+                 'day',
+                 NOW() AT TIME ZONE 'Africa/Nairobi'
+               ) AT TIME ZONE 'Africa/Nairobi'
+           ) AS successful_orders,
+
+           COUNT(*) FILTER (
+             WHERE d.status IN (
+               'queued', 'claimed', 'running',
+               'uncertain', 'failed'
+             )
+             AND d.created_at >=
+               date_trunc(
+                 'day',
+                 NOW() AT TIME ZONE 'Africa/Nairobi'
+               ) AT TIME ZONE 'Africa/Nairobi'
+           ) AS pending_failed_orders,
+
+           COALESCE(
+             SUM(
+               GREATEST(
+                 COALESCE(o.bingwa_price, o.price, d.amount)
+                 - COALESCE(o.safaricom_price, o.price, d.amount),
+                 0
+               )
+             ) FILTER (
+               WHERE d.status = 'success'
+               AND d.created_at >=
+                 date_trunc(
+                   'week',
+                   NOW() AT TIME ZONE 'Africa/Nairobi'
+                 ) AT TIME ZONE 'Africa/Nairobi'
+             ), 0
+           ) AS weekly_commission
+
+         FROM delivery_jobs d
+         LEFT JOIN offers o ON o.id = d.offer_id
+         WHERE (
+           $1 = 'admin'
+           OR d.reseller_id = $2
+         )`,
+        [
+          req.user.role,
+          req.user.resellerId || null
+        ]
+      );
+
+      res.json({
+        status: "OK",
+        analytics: result.rows[0]
+      });
+    } catch (error) {
+      console.error("Analytics error:", error);
+      sendError(res, 500, "Could not load analytics.");
+    }
+  }
+);
 
 // ==============================
 // WEBSITE AND HEALTH ROUTES
