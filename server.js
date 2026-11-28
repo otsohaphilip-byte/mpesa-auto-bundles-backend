@@ -1108,12 +1108,26 @@ app.patch(
       return sendError(res, 400, "A valid paused value is required.");
     }
 
-    try {
+        try {
       const result = await pool.query(
-        `UPDATE resellers
-         SET sales_paused = $1
-         WHERE id = $2
-         RETURNING sales_paused`,
+        `WITH current_status AS (
+           SELECT sales_paused, name, phone
+           FROM resellers
+           WHERE id = $2
+           FOR UPDATE
+         ),
+         updated AS (
+           UPDATE resellers r
+           SET sales_paused = $1
+           FROM current_status c
+           WHERE r.id = $2
+           RETURNING
+             r.sales_paused,
+             c.sales_paused AS previous_paused,
+             c.name,
+             c.phone
+         )
+         SELECT * FROM updated`,
         [req.body.paused, req.user.resellerId]
       );
 
@@ -1121,10 +1135,32 @@ app.patch(
         return sendError(res, 404, "Reseller not found.");
       }
 
+      const reseller = result.rows[0];
+
+      if (reseller.previous_paused !== reseller.sales_paused) {
+        const action = reseller.sales_paused
+          ? "paused"
+          : "resumed";
+
+        await pool.query(
+          `INSERT INTO admin_notifications
+           (title, message, notification_type)
+           VALUES ($1, $2, 'reseller_activity')`,
+          [
+            `Reseller ${action} sales`,
+            `${reseller.name} (${reseller.phone}) has ${action} their sales.`
+          ]
+        );
+      }
+
       res.json({
         status: "OK",
-        sales_paused: result.rows[0].sales_paused
+        sales_paused: reseller.sales_paused
       });
+    } catch (error) {
+      console.error("Update reseller sales status error:", error);
+      sendError(res, 500, "Could not update sales status.");
+        }
     } catch (error) {
       console.error("Update reseller sales status error:", error);
       sendError(res, 500, "Could not update sales status.");
