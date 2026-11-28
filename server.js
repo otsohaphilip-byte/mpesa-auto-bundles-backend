@@ -1064,7 +1064,73 @@ app.get(
     });
   }
 );
+// RESELLER SALES PAUSE / RESUME
+app.get(
+  "/api/reseller/sales-status",
+  authenticateToken,
+  async (req, res) => {
+    if (req.user.role !== "reseller" || !req.user.resellerId) {
+      return sendError(res, 403, "Reseller access required.");
+    }
 
+    try {
+      const result = await pool.query(
+        `SELECT sales_paused
+         FROM resellers
+         WHERE id = $1`,
+        [req.user.resellerId]
+      );
+
+      if (result.rowCount === 0) {
+        return sendError(res, 404, "Reseller not found.");
+      }
+
+      res.json({
+        status: "OK",
+        sales_paused: result.rows[0].sales_paused
+      });
+    } catch (error) {
+      console.error("Load reseller sales status error:", error);
+      sendError(res, 500, "Could not load sales status.");
+    }
+  }
+);
+
+app.patch(
+  "/api/reseller/sales-status",
+  authenticateToken,
+  async (req, res) => {
+    if (req.user.role !== "reseller" || !req.user.resellerId) {
+      return sendError(res, 403, "Reseller access required.");
+    }
+
+    if (typeof req.body.paused !== "boolean") {
+      return sendError(res, 400, "A valid paused value is required.");
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE resellers
+         SET sales_paused = $1
+         WHERE id = $2
+         RETURNING sales_paused`,
+        [req.body.paused, req.user.resellerId]
+      );
+
+      if (result.rowCount === 0) {
+        return sendError(res, 404, "Reseller not found.");
+      }
+
+      res.json({
+        status: "OK",
+        sales_paused: result.rows[0].sales_paused
+      });
+    } catch (error) {
+      console.error("Update reseller sales status error:", error);
+      sendError(res, 500, "Could not update sales status.");
+    }
+  }
+);
 // ==============================
 // ADMIN RESELLER MANAGEMENT
 // ==============================
