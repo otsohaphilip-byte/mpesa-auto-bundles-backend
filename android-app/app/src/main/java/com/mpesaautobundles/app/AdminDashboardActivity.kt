@@ -163,10 +163,20 @@ private lateinit var pendingOrdersValue: TextView
             setPadding(14, 16, 10, 16)
             background = roundedBackground(light, 14)
         }
-        card.addView(makeText(heading, 13f, grey, true))
-        card.addView(makeText(value, 25f, green, true).apply {
+                card.addView(makeText(heading, 13f, grey, true))
+
+        val valueView = makeText(value, 25f, green, true).apply {
             setPadding(0, 9, 0, 2)
-        })
+        }
+
+        when (heading) {
+            "Today's Sales" -> todaySalesValue = valueView
+            "Commission Earned" -> grossMarginValue = valueView
+            "Successful" -> successfulOrdersValue = valueView
+            "Pending / Failed" -> pendingOrdersValue = valueView
+        }
+
+        card.addView(valueView)
         card.addView(makeText(unit, 12f, grey))
         return card
     }
