@@ -3016,6 +3016,27 @@ app.post("/api/mpesa/confirmation", async (req, res) => {
         ResultDesc: "Confirmation received"
       });
     }
+        const platformStatus = await client.query(
+      `SELECT sales_paused
+       FROM platform_settings
+       WHERE id = 1
+       FOR UPDATE`
+    );
+
+    if (
+      platformStatus.rowCount === 0 ||
+      platformStatus.rows[0].sales_paused
+    ) {
+      await markUnmatched(
+        "Platform sales are paused. Payment requires manual review."
+      );
+      await client.query("COMMIT");
+
+      return res.json({
+        ResultCode: 0,
+        ResultDesc: "Confirmation received"
+      });
+    }
 
     let gatewayRole;
     let resellerId = null;
