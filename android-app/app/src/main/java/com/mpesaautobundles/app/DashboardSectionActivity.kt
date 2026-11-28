@@ -97,10 +97,65 @@ class DashboardSectionActivity : Activity() {
                 "Analytics",
                 "The current backend does not yet provide an analytics endpoint. No sales or commission figures will be invented."
             )
-            "transactions" -> showUnavailable(
-                "Transactions",
-                "The current backend does not yet provide a transactions endpoint. Transaction records will appear here when that connection is added."
-            )
+                        "transactions" -> {
+                heading.text = "Transactions"
+
+                runRequest {
+                    val response = request("/api/transactions")
+                    val transactions =
+                        response.optJSONArray("transactions") ?: JSONArray()
+
+                    runOnUiThread {
+                        loading.visibility = View.GONE
+                        statusText.text =
+                            "${transactions.length()} transactions"
+                        content.removeAllViews()
+
+                        if (transactions.length() == 0) {
+                            content.addView(makeText(
+                                "No transactions found yet.",
+                                17f, grey
+                            ))
+                        }
+
+                        for (i in 0 until transactions.length()) {
+                            val item = transactions.getJSONObject(i)
+                            val card = makeCard()
+
+                            card.addView(makeText(
+                                "KSh ${item.optString("amount", "0")}",
+                                20f, green, true
+                            ))
+                            card.addView(makeText(
+                                "Receipt: ${item.optString("receipt", "N/A")}",
+                                14f, dark
+                            ))
+                            card.addView(makeText(
+                                "Payer: ${item.optString("payer_phone", "N/A")}",
+                                14f, dark
+                            ))
+                            card.addView(makeText(
+                                "Offer: ${item.optString("offer_name", "Not matched")}",
+                                14f, dark
+                            ))
+                            card.addView(makeText(
+                                "Destination: ${item.optString("destination_phone", "N/A")}",
+                                14f, dark
+                            ))
+                            card.addView(makeText(
+                                "Payment: ${item.optString("processing_status", "unknown").uppercase()}",
+                                14f, grey, true
+                            ))
+                            card.addView(makeText(
+                                "Delivery: ${item.optString("delivery_status", "Not started").uppercase()}",
+                                14f, grey, true
+                            ))
+
+                            content.addView(card)
+                        }
+                    }
+                }
+                        }
             "account" -> loadAccount()
             "settings" -> loadSettings()
             "notifications" -> loadNotifications()
