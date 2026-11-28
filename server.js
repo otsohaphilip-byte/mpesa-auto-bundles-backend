@@ -435,7 +435,11 @@ ALTER TABLE resellers
       claimed_at TIMESTAMPTZ,
       completed_at TIMESTAMPTZ
     );
+    ALTER TABLE delivery_jobs
+      ALTER COLUMN payment_receipt DROP NOT NULL;
 
+    ALTER TABLE delivery_jobs
+      ADD COLUMN IF NOT EXISTS job_reference VARCHAR(100) UNIQUE;
     CREATE INDEX IF NOT EXISTS idx_delivery_jobs_gateway
       ON delivery_jobs(gateway_role, reseller_id, admin_phone, status);
       
