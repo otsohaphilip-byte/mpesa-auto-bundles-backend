@@ -1851,37 +1851,7 @@ app.post(
         return sendError(res, 400, "Select a valid offer.");
       }
 
-      await client.query("BEGIN");
-
-      const isAdmin = req.user.role === "admin";
-      const resellerId = isAdmin
-        ? null
-        : req.user.resellerId;
-
-      let billingMode = "admin_free";
-      let gatewayPhone = null;
-
-      if (isAdmin) {
-        gatewayPhone = req.user.phone;
-
-        const gateway = await client.query(
-          `SELECT id
-           FROM admin_ussd_devices
-           WHERE admin_phone = $1`,
-          [gatewayPhone]
-        );
-
-        if (gateway.rowCount === 0) {
-          await client.query("ROLLBACK");
-          return sendError(
-            res,
-            409,
-            "Register the administrator gateway phone first."
-          );
-        }
-      } else {
-        const reseller = await client.query(
-                          const reseller = await client.query(
+              const reseller = await client.query(
           `SELECT billing_mode, sales_paused
            FROM resellers
            WHERE id = $1
@@ -1904,15 +1874,6 @@ app.post(
         }
 
         billingMode = reseller.rows[0].billing_mode;
-          );
-}
-        if (reseller.rowCount === 0) {
-          await client.query("ROLLBACK");
-          return sendError(res, 404, "Reseller not found.");
-        }
-
-        billingMode = reseller.rows[0].billing_mode;
-
         const gateway = await client.query(
           `SELECT id
            FROM reseller_ussd_devices
