@@ -95,7 +95,7 @@ class DashboardSectionActivity : Activity() {
 
         when (section.lowercase()) {
             "my offers", "offers" -> loadOffers()
-                        "quick sell" -> showUnavailable(
+                                    "quick sell" -> loadQuickSell()
                 "Quick Sell",
                 "The Quick Sell form is being connected."
             )
