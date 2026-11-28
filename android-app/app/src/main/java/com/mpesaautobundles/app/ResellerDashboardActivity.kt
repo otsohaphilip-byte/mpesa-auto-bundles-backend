@@ -1070,7 +1070,7 @@ root.addView(createBottomNavigation())
         }.start()
     }
 
-    private fun updateResellerSalesStatus(
+        private fun updateResellerSalesStatus(
         token: String,
         paused: Boolean
     ) {
@@ -1111,7 +1111,21 @@ root.addView(createBottomNavigation())
 
             runOnUiThread {
                 if (success) {
-                        private fun loadResellerAnalytics(token: String) {
+                    loadSalesStatus(token)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Could not update your sales status.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+
+                salesToggleButton.isEnabled = true
+            }
+        }.start()
+    }
+
+    private fun loadResellerAnalytics(token: String) {
         Thread {
             try {
                 val connection = URL(
@@ -1172,19 +1186,6 @@ root.addView(createBottomNavigation())
                         Toast.LENGTH_SHORT
                     ).show()
                 }
-            }
-        }.start()
-                        }
-                    loadSalesStatus(token)
-                } else {
-                    Toast.makeText(
-                        this,
-                        "Could not update your sales status.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-
-                salesToggleButton.isEnabled = true
             }
         }.start()
     }
