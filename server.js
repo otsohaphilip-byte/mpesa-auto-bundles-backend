@@ -720,9 +720,10 @@ app.get(
           req.user.resellerId || null
         ]
       );
-      res.json({
+            res.json({
         status: "OK",
-        analytics: result.rows[0]
+        analytics: result.rows[0],
+        weekly_chart: weeklyChart.rows
       });
     } catch (error) {
       console.error("Analytics error:", error);
