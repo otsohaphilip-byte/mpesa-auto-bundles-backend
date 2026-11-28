@@ -1845,6 +1845,8 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
             )
             .putBoolean("requested", false)
             .apply()
+                    sendAdminGatewayHeartbeat()
+        sendResellerGatewayHeartbeat()
 
         airtimeBalanceCheckInProgress.set(false)
                     ussdSessionInProgress.set(false)
