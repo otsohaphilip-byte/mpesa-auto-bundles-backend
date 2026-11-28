@@ -1102,6 +1102,70 @@ root.addView(createBottomNavigation())
 
             runOnUiThread {
                 if (success) {
+                        private fun loadResellerAnalytics(token: String) {
+        Thread {
+            try {
+                val connection = URL(
+                    "https://mpesa-auto-bundles-backend.onrender.com/api/analytics"
+                ).openConnection() as HttpURLConnection
+
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $token"
+                )
+
+                val code = connection.responseCode
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val body = stream?.bufferedReader()?.use {
+                    it.readText()
+                } ?: ""
+
+                connection.disconnect()
+
+                if (code !in 200..299) {
+                    throw Exception("Analytics request failed.")
+                }
+
+                val response = JSONObject(body)
+
+                if (response.optString("status") != "OK") {
+                    throw Exception("Analytics unavailable.")
+                }
+
+                val analytics = response.optJSONObject("analytics")
+                    ?: throw Exception("Analytics data missing.")
+
+                val sales = analytics.optDouble("today_sales", 0.0)
+                val margin = analytics.optDouble("commission_earned", 0.0)
+                val successful = analytics.optInt("successful_orders", 0)
+                val pending = analytics.optInt("pending_failed_orders", 0)
+
+                runOnUiThread {
+                    todaySalesValue.text = "KES %.2f".format(sales)
+                    grossMarginValue.text = "KES %.2f".format(margin)
+                    successfulOrdersValue.text = successful.toString()
+                    pendingOrdersValue.text = pending.toString()
+                }
+
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Could not load dashboard statistics.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }.start()
+                        }
                     loadSalesStatus(token)
                 } else {
                     Toast.makeText(
