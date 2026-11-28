@@ -1811,17 +1811,18 @@ class BundleAutomationAccessibilityService : AccessibilityService() {
             return false
         }
 
-        val balancePattern = Regex(
-            """(?i)(?:KSh|KES|Shs?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
+                val balancePattern = Regex(
+            """(?i)(?:KSh|KES|Shs?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Shs?)"""
         )
 
         val match = balancePattern.find(message)
 
-        val balance = match
-            ?.groupValues
-            ?.get(1)
-            ?.replace(",", "")
-            ?.toDoubleOrNull()
+        val balance = match?.let { result ->
+            result.groupValues[1]
+                .ifBlank { result.groupValues[2] }
+                .replace(",", "")
+                .toDoubleOrNull()
+        }
 
         if (balance == null || balance < 0) {
             Log.w(
