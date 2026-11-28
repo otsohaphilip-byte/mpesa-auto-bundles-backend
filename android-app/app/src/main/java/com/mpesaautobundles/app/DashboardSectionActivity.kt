@@ -220,6 +220,177 @@ class DashboardSectionActivity : Activity() {
         }
     }
 
+        private fun loadQuickSell() {
+        heading.text = "Quick Sell"
+
+        runRequest {
+            val response = request("/api/offers")
+            val allOffers = response.optJSONArray("offers")
+                ?: JSONArray()
+
+            val offers = ArrayList<JSONObject>()
+            val labels = ArrayList<String>()
+
+            for (i in 0 until allOffers.length()) {
+                val offer = allOffers.getJSONObject(i)
+
+                val isPlatformOffer =
+                    offer.isNull("reseller_id")
+
+                val canUseOffer =
+                    offer.optBoolean("active", false) &&
+                    offer.optString("approval_status") == "approved" &&
+                    if (role == "admin") {
+                        isPlatformOffer
+                    } else {
+                        !isPlatformOffer
+                    }
+
+                if (canUseOffer) {
+                    offers.add(offer)
+                    labels.add(
+                        "${offer.optString("name")} - KSh ${
+                            offer.optString(
+                                "bingwa_price",
+                                offer.optString("price")
+                            )
+                        }"
+                    )
+                }
+            }
+
+            runOnUiThread {
+                loading.visibility = View.GONE
+                content.removeAllViews()
+                statusText.text = "Enter recipient details"
+
+                val card = makeCard()
+
+                card.addView(makeText(
+                    "Recipient Safaricom Number",
+                    16f,
+                    dark,
+                    true
+                ))
+
+                val phoneInput = EditText(this).apply {
+                    hint = "07XXXXXXXX"
+                    inputType =
+                        android.text.InputType.TYPE_CLASS_PHONE
+                    textSize = 17f
+                }
+                card.addView(phoneInput)
+
+                card.addView(makeText(
+                    "Select One Offer",
+                    16f,
+                    dark,
+                    true
+                ))
+
+                if (offers.isEmpty()) {
+                    card.addView(makeText(
+                        "No active offers are available for Quick Sell.",
+                        15f,
+                        grey
+                    ))
+                    content.addView(card)
+                    return@runOnUiThread
+                }
+
+                val offerSpinner = Spinner(this)
+                val adapter = ArrayAdapter(
+                    this,
+                    android.R.layout.simple_spinner_item,
+                    labels
+                )
+                adapter.setDropDownViewResource(
+                    android.R.layout.simple_spinner_dropdown_item
+                )
+                offerSpinner.adapter = adapter
+                card.addView(offerSpinner)
+
+                val processButton = Button(this).apply {
+                    text = "Process"
+                    textSize = 18f
+                    setOnClickListener {
+                        val phone = phoneInput.text.toString().trim()
+
+                        if (!phone.matches(Regex("^0[17]\\\\d{8}$"))) {
+                            phoneInput.error =
+                                "Enter a valid number, e.g. 0712345678"
+                            return@setOnClickListener
+                        }
+
+                        val selectedOffer =
+                            offers[offerSpinner.selectedItemPosition]
+
+                        val body = JSONObject().apply {
+                            put("offer_id", selectedOffer.getLong("id"))
+                            put("destination_phone", phone)
+                        }
+
+                        isEnabled = false
+
+                        runRequest {
+                            val result = request(
+                                "/api/quick-sell",
+                                "POST",
+                                body
+                            )
+
+                            val job = result.optJSONObject("job")
+                                ?: JSONObject()
+
+                            val reference =
+                                job.optString("job_reference")
+
+                            runOnUiThread {
+                                isEnabled = true
+                                statusText.text =
+                                    "Quick Sell delivery queued"
+
+                                content.removeAllViews()
+
+                                val resultCard = makeCard()
+                                resultCard.addView(makeText(
+                                    "Delivery submitted",
+                                    19f,
+                                    green,
+                                    true
+                                ))
+                                resultCard.addView(makeText(
+                                    "Offer: ${selectedOffer.optString("name")}",
+                                    16f,
+                                    dark
+                                ))
+                                resultCard.addView(makeText(
+                                    "Recipient: $phone",
+                                    16f,
+                                    dark
+                                ))
+                                resultCard.addView(makeText(
+                                    "Reference: $reference",
+                                    14f,
+                                    grey
+                                ))
+                                resultCard.addView(makeText(
+                                    "Status: Pending gateway delivery confirmation",
+                                    15f,
+                                    dark,
+                                    true
+                                ))
+                                content.addView(resultCard)
+                            }
+                        }
+                    }
+                }
+
+                card.addView(processButton)
+                content.addView(card)
+            }
+        }
+        }
     private fun showUnavailable(title: String, message: String) {
         heading.text = title
         statusText.text = "Information"
