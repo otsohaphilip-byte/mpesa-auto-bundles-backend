@@ -580,7 +580,67 @@ private lateinit var pendingOrdersValue: TextView
             }
         }.start()
     }
-        private fun loadAdminAnalytics() {
+            private fun renderAdminWeeklyChart(rows: JSONArray) {
+        weeklyGraph.removeAllViews()
+
+        var maximum = 0.0
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            maximum = maxOf(
+                maximum,
+                item.optDouble("sales", 0.0),
+                item.optDouble("commission", 0.0)
+            )
+        }
+
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            val sales = item.optDouble("sales", 0.0)
+            val commission = item.optDouble("commission", 0.0)
+            val day = item.optString("day", "").trim().uppercase()
+
+            val column = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+
+            val bars = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+
+            val salesHeight = if (maximum > 0)
+                maxOf(3, (sales / maximum * 85).toInt()) else 3
+            val commissionHeight = if (maximum > 0)
+                maxOf(3, (commission / maximum * 85).toInt()) else 3
+
+            bars.addView(
+                View(this).apply { setBackgroundColor(green) },
+                LinearLayout.LayoutParams(7, salesHeight).apply {
+                    setMargins(0, 0, 2, 0)
+                }
+            )
+            bars.addView(
+                View(this).apply { setBackgroundColor(yellow) },
+                LinearLayout.LayoutParams(7, commissionHeight)
+            )
+
+            column.addView(bars)
+            column.addView(
+                makeText(day, 9f, grey).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, 7, 0, 0)
+                }
+            )
+
+            weeklyGraph.addView(
+                column,
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+        }
+    }
+
+    private fun loadAdminAnalytics() {
         Thread {
             try {
                 val connection = openConnection("/api/analytics")
@@ -611,6 +671,9 @@ private lateinit var pendingOrdersValue: TextView
                 val analytics = response.optJSONObject("analytics")
                     ?: throw Exception("Analytics data missing.")
 
+                val weeklyChart = response.optJSONArray("weekly_chart")
+                    ?: JSONArray()
+
                 val sales = analytics.optDouble("today_sales", 0.0)
                 val margin = analytics.optDouble("commission_earned", 0.0)
                 val successful = analytics.optInt("successful_orders", 0)
@@ -621,6 +684,7 @@ private lateinit var pendingOrdersValue: TextView
                     grossMarginValue.text = "KES %.2f".format(margin)
                     successfulOrdersValue.text = successful.toString()
                     pendingOrdersValue.text = pending.toString()
+                    renderAdminWeeklyChart(weeklyChart)
                 }
 
             } catch (e: Exception) {
@@ -633,7 +697,7 @@ private lateinit var pendingOrdersValue: TextView
                 }
             }
         }.start()
-        }
+    }
     private fun loadResellers() {
         Toast.makeText(
             this,
