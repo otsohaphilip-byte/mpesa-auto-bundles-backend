@@ -1881,13 +1881,14 @@ app.post(
         }
       } else {
         const reseller = await client.query(
-          `SELECT billing_mode
-           FROM resellers
-           WHERE id = $1
-           FOR UPDATE`,
-          [resellerId]
-        );
-
+                  if (reseller.rows[0].sales_paused) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            403,
+            "Your sales are paused. Resume sales before creating a Quick Sell."
+          );
+}
         if (reseller.rowCount === 0) {
           await client.query("ROLLBACK");
           return sendError(res, 404, "Reseller not found.");
