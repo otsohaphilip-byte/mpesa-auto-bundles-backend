@@ -1,1286 +1,688 @@
+// Local Node/Express preview server mirroring the Cloudflare Worker API (`src/worker.js`)
+// for Scanford Zion Enterprise (Till 1731432, Shortcode 1260696).
+// Production Cloudflare Workers deployment uses `wrangler.toml` + `src/worker.js` + D1 binding `DB`.
+
 const express = require("express");
-const { Pool } = require("pg");
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const { installOperations } = require("./operations");
+const fs = require("fs");
+const path = require("path");
+const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
 const app = express();
+app.use(express.json({ limit: "120kb" }));
 
-app.use(express.json({ limit: "100kb" }));
+// Ephemeral in-memory signing secret fallback for unconfigured local preview only.
+const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString("base64");
+function getJwtSecret() {
+  return process.env.JWT_SECRET && process.env.JWT_SECRET.trim()
+    ? process.env.JWT_SECRET.trim()
+    : EPHEMERAL_JWT_SECRET;
+}
 
+// Strict CORS: never send wildcard '*' on authenticated endpoints.
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PATCH, DELETE, OPTIONS"
-  );
-  res.header(
-    "Access-Control-Allow-Headers",
-    "Content-Type, x-test-key, Authorization"
-  );
-
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(204);
+  const origin = req.headers.origin;
+  const allowedOrigin = process.env.ALLOWED_ORIGIN || "";
+  if (origin && allowedOrigin && origin === allowedOrigin) {
+    res.header("Access-Control-Allow-Origin", allowedOrigin);
+    res.header("Vary", "Origin");
   }
-
+  res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL
-});
+// In-memory store for local preview (production uses Cloudflare D1 via src/worker.js).
+const store = {
+  settings: {},
+  adminPhoneOverride: null,
+  adminPasswordHash: null,
+  offers: [],
+  orders: [],
+  c2bConfirmations: new Map(), // trans_id -> payload (strict idempotency)
+  syncLogs: [],
+  resellers: [],
+  nextOrderId: 1,
+  nextOfferId: 32,
+  nextResellerId: 1,
+  nextLogId: 1
+};
 
-pool.on("error", (error) => {
-  console.error("Database error:", error.message);
-});
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  const max = Math.max(bufA.length, bufB.length);
+  const padA = Buffer.alloc(max);
+  const padB = Buffer.alloc(max);
+  bufA.copy(padA);
+  bufB.copy(padB);
+  return crypto.timingSafeEqual(padA, padB) && bufA.length === bufB.length;
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(String(password), salt, 32).toString("hex");
+  return `scrypt$${salt}$${hash}`;
+}
+
+function verifyPassword(password, storedHash) {
+  const parts = String(storedHash || "").split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const derived = crypto.scryptSync(String(password), parts[1], 32).toString("hex");
+  return timingSafeEqualStr(derived, parts[2]);
+}
 
 function normalizePhone(phone) {
   let digits = String(phone || "").replace(/\D/g, "");
-
-  if (digits.startsWith("0")) {
-    digits = digits.substring(1);
-  } else if (digits.startsWith("254")) {
-    digits = digits.substring(3);
-  }
-
+  if (digits.startsWith("0")) digits = digits.slice(1);
+  else if (digits.startsWith("254")) digits = digits.slice(3);
   if (!/^[17]\d{8}$/.test(digits)) {
     throw new Error("Enter a valid Kenyan mobile number.");
   }
-
   return "254" + digits;
 }
 
+function expandUssd(template, msisdn) {
+  const digits = String(msisdn || "").replace(/\D/g, "");
+  const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : digits;
+  return String(template || "*180*1*1*{PHONE}#").replaceAll("{PHONE}", local);
+}
+
+function getCurrentEatWindow() {
+  const eatHour = (new Date().getUTCHours() + 3) % 24;
+  return eatHour >= 19 && eatHour < 23 ? "7pm-11pm" : "12am-7pm";
+}
+
 function sendError(res, status, message) {
-  return res.status(status).json({
-    status: "ERROR",
-    message
-  });
+  return res.status(status).json({ status: "ERROR", message });
 }
 
-function createToken(payload) {
-  if (!process.env.JWT_SECRET) {
-    throw new Error("JWT security is not configured.");
-  }
-
-  return jwt.sign(payload, process.env.JWT_SECRET, {
-    expiresIn: "12h"
+function logSync(transId, deviceId, direction, syncState, message) {
+  store.syncLogs.unshift({
+    id: store.nextLogId++,
+    trans_id: transId || null,
+    device_id: deviceId || "local-preview",
+    direction,
+    sync_state: syncState,
+    message: String(message || "").slice(0, 400),
+    created_at: new Date().toISOString()
   });
+  if (store.syncLogs.length > 200) store.syncLogs.length = 200;
 }
 
-// SERIALIZE OFFER PRICE CHANGES AND CHECKS
-async function lockOfferPrices(client) {
-  await client.query(
-    "SELECT pg_advisory_xact_lock($1)",
-    [872341]
+function matchOfferByAmount(amount) {
+  const win = getCurrentEatWindow();
+  const num = Number(amount);
+  const active = store.offers.filter((o) => o.active && o.approval_status === "approved" && Math.abs(o.price - num) < 0.01);
+  return (
+    active.find((o) => o.time_window === win) ||
+    active.find((o) => o.time_window === "all_day") ||
+    active[0] ||
+    null
   );
 }
 
-async function hasDuplicateActivePrice(client, price, excludeId = null) {
-  const result = await client.query(
-    `SELECT id
-     FROM offers
-     WHERE active = TRUE
-       AND approval_status = 'approved'
-       AND price = $1
-       AND ($2::BIGINT IS NULL OR id <> $2)
-     LIMIT 1`,
-    [price, excludeId]
-  );
+function authenticate(req, res, next) {
+  const auth = req.headers.authorization || "";
+  if (!auth.startsWith("Bearer ")) return sendError(res, 401, "Authentication required.");
+  const token = auth.slice(7).trim();
+  if (!token) return sendError(res, 401, "Authentication required.");
 
-  return result.rows.length > 0;
-}
-
-// DATABASE INITIALIZATION AND SAFE MIGRATIONS
-async function initializeDatabase() {
-  if (!process.env.DATABASE_URL) {
-    throw new Error("DATABASE_URL is missing.");
-  }
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS resellers (
-      id BIGSERIAL PRIMARY KEY,
-      name VARCHAR(150) NOT NULL,
-      phone VARCHAR(20) UNIQUE NOT NULL,
-      status VARCHAR(20) DEFAULT 'pending',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS reseller_credentials (
-      id BIGSERIAL PRIMARY KEY,
-      reseller_id BIGINT UNIQUE NOT NULL
-        REFERENCES resellers(id),
-      password_hash TEXT NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS offers (
-      id BIGSERIAL PRIMARY KEY,
-      reseller_id BIGINT REFERENCES resellers(id),
-      name VARCHAR(150) NOT NULL,
-      product_type VARCHAR(20) NOT NULL,
-      price NUMERIC(12,2) NOT NULL CHECK (price > 0),
-      bundle_code VARCHAR(100),
-      active BOOLEAN DEFAULT TRUE,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS orders (
-      id BIGSERIAL PRIMARY KEY,
-      order_reference VARCHAR(100) UNIQUE NOT NULL,
-      reseller_id BIGINT REFERENCES resellers(id),
-      offer_id BIGINT REFERENCES offers(id),
-      customer_phone VARCHAR(20) NOT NULL,
-      amount NUMERIC(12,2) NOT NULL,
-      status VARCHAR(30) DEFAULT 'pending',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS payments (
-      id BIGSERIAL PRIMARY KEY,
-      order_id BIGINT REFERENCES orders(id),
-      mpesa_receipt VARCHAR(50) UNIQUE NOT NULL,
-      amount NUMERIC(12,2) NOT NULL,
-      phone VARCHAR(20),
-      reference VARCHAR(100),
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS token_wallets (
-      id BIGSERIAL PRIMARY KEY,
-      reseller_id BIGINT UNIQUE REFERENCES resellers(id),
-      balance BIGINT DEFAULT 0 CHECK (balance >= 0)
-    );
-
-    CREATE TABLE IF NOT EXISTS token_transactions (
-      id BIGSERIAL PRIMARY KEY,
-      reseller_id BIGINT REFERENCES resellers(id),
-      transaction_type VARCHAR(30) NOT NULL,
-      amount BIGINT NOT NULL,
-      reference VARCHAR(100) UNIQUE NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS subscriptions (
-      id BIGSERIAL PRIMARY KEY,
-      reseller_id BIGINT REFERENCES resellers(id),
-      plan VARCHAR(30) NOT NULL,
-      amount NUMERIC(12,2) NOT NULL,
-      payer_name VARCHAR(150),
-      payer_phone VARCHAR(20),
-      status VARCHAR(30) DEFAULT 'pending',
-      expires_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS airtime_ledger (
-      id BIGSERIAL PRIMARY KEY,
-      owner_type VARCHAR(20) NOT NULL,
-      reseller_id BIGINT REFERENCES resellers(id),
-      transaction_type VARCHAR(30) NOT NULL,
-      amount NUMERIC(12,2) NOT NULL,
-      reference VARCHAR(100) UNIQUE NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE TABLE IF NOT EXISTS product_catalog (
-      id BIGSERIAL PRIMARY KEY,
-      product_name VARCHAR(150) NOT NULL,
-      product_type VARCHAR(20) NOT NULL,
-      bundle_code VARCHAR(100) UNIQUE NOT NULL,
-      bundle_size VARCHAR(100),
-      validity VARCHAR(100),
-      supplier_name VARCHAR(150),
-      verified BOOLEAN DEFAULT FALSE,
-      active BOOLEAN DEFAULT FALSE,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    ALTER TABLE offers
-      ADD COLUMN IF NOT EXISTS catalog_product_id BIGINT
-      REFERENCES product_catalog(id);
-
-    ALTER TABLE offers
-      ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20)
-      DEFAULT 'pending';
-
-    CREATE INDEX IF NOT EXISTS idx_orders_reseller
-      ON orders(reseller_id);
-
-    CREATE INDEX IF NOT EXISTS idx_offers_reseller
-      ON offers(reseller_id);
-  `);
-
-  console.log("Database initialization completed.");
-    }
-// ==============================
-// AUTHENTICATION MIDDLEWARE
-// ==============================
-
-function authenticateToken(req, res, next) {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice(7)
-    : null;
-
-  if (!token) {
-    return res.status(401).json({
-      status: "ERROR",
-      message: "Authentication required."
-    });
+  if (process.env.DEVICE_SYNC_TOKEN && process.env.DEVICE_SYNC_TOKEN.trim() && timingSafeEqualStr(token, process.env.DEVICE_SYNC_TOKEN.trim())) {
+    req.user = { role: "device", deviceId: req.headers["x-device-id"] || "redmi-14c" };
+    return next();
   }
 
   try {
-    req.user = jwt.verify(
-      token,
-      process.env.JWT_SECRET || "change-this-secret"
-    );
+    req.user = jwt.verify(token, getJwtSecret());
     next();
-  } catch (error) {
-    return res.status(401).json({
-      status: "ERROR",
-      message: "Invalid or expired token."
-    });
+  } catch {
+    return sendError(res, 401, "Invalid or expired token.");
   }
 }
 
 function requireAdmin(req, res, next) {
-  if (req.user.role !== "admin") {
-    return res.status(403).json({
-      status: "ERROR",
-      message: "Administrator access required."
-    });
-  }
+  if (!req.user || req.user.role !== "admin") return sendError(res, 403, "Administrator access required.");
   next();
 }
 
-function requireReseller(req, res, next) {
-  if (req.user.role !== "reseller") {
-    return res.status(403).json({
-      status: "ERROR",
-      message: "Reseller access required."
-    });
-  }
+function requireDeviceOrAdmin(req, res, next) {
+  if (!req.user || !["admin", "device"].includes(req.user.role)) return sendError(res, 403, "Device or admin access required.");
   next();
 }
 
-// ==============================
-// WEBSITE AND HEALTH ROUTES
-// ==============================
-
-app.get("/", (req, res) => {
-  res.send("M-Pesa Auto Bundles API is running.");
-});
-
-app.get("/admin", (req, res) => {
+// Static assets & UI routes
+app.get(["/", "/admin", "/admin.html"], (_req, res) => {
   res.sendFile(path.join(__dirname, "admin.html"));
 });
 
-app.get("/logo.png", (req, res) => {
-  res.sendFile(path.join(__dirname, "logo.png"));
-});
-
-app.get("/health", async (req, res) => {
-  try {
-    await pool.query("SELECT 1");
-    res.json({
-      status: "OK",
-      message: "Server and database are running."
-    });
-  } catch (error) {
-    res.status(500).json({
-      status: "ERROR",
-      message: "Database connection failed."
-    });
+app.get(["/logo.png", "/app-logo.png"], (_req, res) => {
+  const logoPath = path.join(__dirname, "public", "app-logo.png");
+  if (fs.existsSync(logoPath)) {
+    res.type("image/png");
+    res.set("Cache-Control", "public, max-age=86400");
+    return res.sendFile(logoPath);
   }
+  return res.status(404).end();
 });
 
-// ==============================
-// DARAJA CONNECTION CHECK
-// ==============================
+app.get("/health", (_req, res) => {
+  res.json({
+    status: "OK",
+    enterprise: store.settings.enterprise_name,
+    till: store.settings.mpesa_till,
+    shortcode: store.settings.mpesa_shortcode,
+    d1_bound: false,
+    mode: "local_preview",
+    master_enabled: Boolean(store.settings.master_enabled),
+    active_window: getCurrentEatWindow(),
+    daraja_configured: Boolean(process.env.DARAJA_CONSUMER_KEY && process.env.DARAJA_CONSUMER_SECRET),
+    jwt_configured: Boolean(process.env.JWT_SECRET)
+  });
+});
 
-async function getDarajaAccessToken() {
+// First-run bootstrap (when ADMIN_PASSWORD env secret is unset)
+app.get("/api/admin/bootstrap-status", (_req, res) => {
+  const envConfigured = Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD);
+  const claimed = Boolean(store.adminPasswordHash);
+  res.json({
+    status: "OK",
+    env_configured: envConfigured,
+    needs_bootstrap: !envConfigured && !claimed,
+    d1_bound: false,
+    enterprise: store.settings.enterprise_name,
+    till: store.settings.mpesa_till,
+    shortcode: store.settings.mpesa_shortcode
+  });
+});
+
+app.post("/api/admin/bootstrap", (req, res) => {
+  if (process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD) {
+    return sendError(res, 403, "Admin credentials are already configured via environment secrets.");
+  }
+  if (store.adminPasswordHash) {
+    return sendError(res, 409, "Admin account has already been claimed.");
+  }
+  const { phone, password } = req.body || {};
+  if (!phone || !password || String(password).length < 8) {
+    return sendError(res, 400, "Enter a valid Kenyan phone number and password (min 8 chars).");
+  }
+  let normalized;
+  try {
+    normalized = normalizePhone(phone);
+  } catch (err) {
+    return sendError(res, 400, err.message);
+  }
+  store.adminPhoneOverride = normalized;
+  store.adminPasswordHash = hashPassword(password);
+  const token = jwt.sign({ role: "admin", phone: normalized }, getJwtSecret(), { expiresIn: "12h" });
+  logSync(null, "local-preview", "admin_action", "synced", "Claimed initial admin password");
+  res.status(201).json({ status: "OK", role: "admin", phone: normalized, token });
+});
+
+app.post("/api/admin/login", (req, res) => {
+  const rawPhone = String(req.body?.phone || "").trim();
+  const password = String(req.body?.password || "");
+  if (!rawPhone || !password) return sendError(res, 400, "Phone number and password are required.");
+
+  let authorized = false;
+  let resolvedPhone = rawPhone;
+
+  if (process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD) {
+    let phoneOk = timingSafeEqualStr(rawPhone, process.env.ADMIN_PHONE);
+    if (!phoneOk) {
+      try {
+        phoneOk = timingSafeEqualStr(normalizePhone(rawPhone), normalizePhone(process.env.ADMIN_PHONE));
+      } catch {
+        phoneOk = false;
+      }
+    }
+    if (phoneOk && timingSafeEqualStr(password, process.env.ADMIN_PASSWORD)) {
+      authorized = true;
+      resolvedPhone = process.env.ADMIN_PHONE;
+    }
+  } else if (store.adminPhoneOverride && store.adminPasswordHash) {
+    let normalized = rawPhone;
+    try {
+      normalized = normalizePhone(rawPhone);
+    } catch {
+      // keep raw
+    }
+    if (timingSafeEqualStr(normalized, store.adminPhoneOverride) && verifyPassword(password, store.adminPasswordHash)) {
+      authorized = true;
+      resolvedPhone = store.adminPhoneOverride;
+    }
+  }
+
+  if (!authorized) return sendError(res, 401, "Invalid administrator credentials.");
+  const token = jwt.sign({ role: "admin", phone: resolvedPhone }, getJwtSecret(), { expiresIn: "12h" });
+  res.json({ status: "OK", role: "admin", phone: resolvedPhone, token });
+});
+
+// Daraja C2B public callbacks with TransID idempotency
+app.post("/api/mpesa/validation", (req, res) => {
+  const amount = Number(req.body?.TransAmount || 0);
+  if (amount <= 0) return res.json({ ResultCode: "C2B00013", ResultDesc: "Invalid Amount" });
+  res.json({ ResultCode: 0, ResultDesc: "Accepted" });
+});
+
+app.post("/api/mpesa/confirmation", (req, res) => {
+  const payload = req.body || {};
+  const transId = String(payload.TransID || "").trim().toUpperCase();
+  const amount = Number(payload.TransAmount || 0);
+  if (!transId || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid confirmation payload" });
+  }
+  if (store.c2bConfirmations.has(transId)) {
+    logSync(transId, "safaricom-daraja", "daraja_c2b", "duplicate_ignored", `Duplicate C2B confirmation ignored for ${transId}`);
+    return res.json({ ResultCode: 0, ResultDesc: "Duplicate already processed" });
+  }
+  store.c2bConfirmations.set(transId, payload);
+  let msisdn = String(payload.MSISDN || "").trim();
+  try {
+    msisdn = normalizePhone(msisdn);
+  } catch {
+    // keep masked
+  }
+  const matched = matchOfferByAmount(amount);
+  const customerName = [payload.FirstName, payload.MiddleName, payload.LastName].filter(Boolean).join(" ").trim() || null;
+  store.orders.unshift({
+    id: store.nextOrderId++,
+    order_reference: `SZE-${transId}`,
+    trans_id: transId,
+    offer_id: matched ? matched.id : null,
+    offer_name: matched ? matched.name : `Unmatched KSh ${amount}`,
+    category: matched ? matched.category : "data",
+    customer_phone: msisdn,
+    customer_name: customerName,
+    amount,
+    agent_kes: matched ? matched.agent_kes : 0,
+    sim_slot: matched ? matched.sim_slot : 1,
+    ussd_code: matched && /^254[17]\d{8}$/.test(msisdn) ? expandUssd(matched.ussd_code, msisdn) : null,
+    status: matched ? "queued" : "manual_review",
+    channel: "ussd_single_shot",
+    sync_state: "synced",
+    retry_count: 0,
+    last_error: null,
+    source_device: "daraja_c2b",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  });
+  logSync(transId, "safaricom-daraja", "daraja_c2b", "synced", matched ? `Matched ${matched.name}` : "Queued for manual review");
+  res.json({ ResultCode: 0, ResultDesc: "Confirmation received" });
+});
+
+// Reseller auth
+app.post("/api/resellers/register", (req, res) => {
+  const { name, phone, password } = req.body || {};
+  if (!name || !phone || !password || String(password).length < 6) {
+    return sendError(res, 400, "Name, phone number and password (min 6 chars) are required.");
+  }
+  let normalized;
+  try {
+    normalized = normalizePhone(phone);
+  } catch (err) {
+    return sendError(res, 400, err.message);
+  }
+  if (store.resellers.some((r) => r.phone === normalized)) {
+    return sendError(res, 409, "A reseller with this phone number already exists.");
+  }
+  store.resellers.unshift({
+    id: store.nextResellerId++,
+    name: String(name).trim(),
+    phone: normalized,
+    status: "pending",
+    password_hash: hashPassword(password),
+    created_at: new Date().toISOString()
+  });
+  res.status(201).json({ status: "OK", message: "Registration received. Await administrator approval." });
+});
+
+app.post("/api/resellers/login", (req, res) => {
+  const { phone, password } = req.body || {};
+  if (!phone || !password) return sendError(res, 400, "Phone number and password are required.");
+  let normalized;
+  try {
+    normalized = normalizePhone(phone);
+  } catch {
+    return sendError(res, 401, "Invalid login details.");
+  }
+  const r = store.resellers.find((x) => x.phone === normalized);
+  if (!r || !verifyPassword(password, r.password_hash)) return sendError(res, 401, "Invalid login details.");
+  if (r.status !== "active") return sendError(res, 403, "Account awaiting approval or suspended.");
+  const token = jwt.sign({ role: "reseller", resellerId: r.id, phone: r.phone }, getJwtSecret(), { expiresIn: "12h" });
+  res.json({ status: "OK", token, reseller: { id: r.id, name: r.name, phone: r.phone } });
+});
+
+// Device sync routes
+app.get("/api/device/orders", authenticate, requireDeviceOrAdmin, (_req, res) => {
+  res.json({ status: "OK", orders: store.orders.filter((o) => o.status === "queued").slice(0, 50) });
+});
+
+app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
+  const deviceId = String(req.body?.device_id || req.user.deviceId || "redmi-14c").slice(0, 80);
+  const items = Array.isArray(req.body?.orders) ? req.body.orders.slice(0, 100) : [];
+  let synced = 0;
+  let duplicates = 0;
+  let failed = 0;
+
+  for (const item of items) {
+    try {
+      const transId = String(item.trans_id || "").trim().toUpperCase();
+      if (!transId) { failed += 1; continue; }
+      if (store.orders.some((o) => o.trans_id === transId)) {
+        duplicates += 1;
+        logSync(transId, deviceId, "device_to_d1", "duplicate_ignored", `Duplicate TransID ${transId} skipped`);
+        continue;
+      }
+      const msisdn = normalizePhone(item.customer_phone);
+      const amount = Number(item.amount || 0);
+      if (!Number.isFinite(amount) || amount <= 0) { failed += 1; continue; }
+      const matched = item.offer_id
+        ? store.offers.find((o) => o.id === Number(item.offer_id))
+        : matchOfferByAmount(amount);
+      store.orders.unshift({
+        id: store.nextOrderId++,
+        order_reference: `DEV-${transId}`,
+        trans_id: transId,
+        offer_id: matched ? matched.id : null,
+        offer_name: String(item.offer_name || (matched ? matched.name : `Amount KSh ${amount}`)).slice(0, 120),
+        category: matched ? matched.category : "data",
+        customer_phone: msisdn,
+        customer_name: item.customer_name || null,
+        amount,
+        agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
+        sim_slot: Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1,
+        ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
+        status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",
+        channel: ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot",
+        sync_state: "synced",
+        retry_count: 0,
+        last_error: item.last_error || null,
+        source_device: deviceId,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      });
+      synced += 1;
+      logSync(transId, deviceId, "device_to_d1", "synced", `Synced offline SMS order ${transId}`);
+    } catch {
+      failed += 1;
+    }
+  }
+  res.json({ status: "OK", synced, duplicates, failed, device_id: deviceId });
+});
+
+// Protected offers
+app.get("/api/offers", authenticate, (req, res) => {
+  const { category, window: win } = req.query;
+  const offers = store.offers.filter(
+    (o) => (!category || category === "all" || o.category === category) && (!win || win === "all" || o.time_window === win)
+  );
+  res.json({ status: "OK", offers });
+});
+
+app.get("/api/admin/me", authenticate, requireAdmin, (req, res) => {
+  res.json({
+    status: "OK",
+    role: "admin",
+    phone: req.user.phone,
+    enterprise: store.settings.enterprise_name,
+    till: store.settings.mpesa_till,
+    shortcode: store.settings.mpesa_shortcode
+  });
+});
+
+app.get("/api/admin/settings", authenticate, requireAdmin, (_req, res) => {
+  res.json({ status: "OK", settings: store.settings });
+});
+
+app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
+  const body = req.body || {};
+  ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
+    if (typeof body[k] === "boolean") store.settings[k] = body[k];
+  });
+  ["active_sim_data", "active_sim_tunukiwa", "wake_lock_seconds", "max_retries"].forEach((k) => {
+    if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
+  });
+  logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`);
+  res.json({ status: "OK", settings: store.settings });
+});
+
+app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
   const key = process.env.DARAJA_CONSUMER_KEY;
   const secret = process.env.DARAJA_CONSUMER_SECRET;
-
-  if (!key || !secret) {
-    throw new Error("Daraja credentials are not configured.");
+  if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
+  try {
+    const baseUrl = (process.env.DARAJA_BASE_URL || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+    const creds = Buffer.from(`${key}:${secret}`).toString("base64");
+    const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${creds}` }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) throw new Error("Unable to obtain Daraja access token.");
+    res.json({ status: "OK", message: "Daraja credentials are working." });
+  } catch (err) {
+    sendError(res, 400, err.message);
   }
+});
 
-  const credentials = Buffer
-    .from(`${key}:${secret}`)
-    .toString("base64");
+app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
+  const fulfilled = store.orders.filter((o) => o.status === "fulfilled");
+  const revenue = fulfilled.reduce((acc, o) => acc + Number(o.amount || 0), 0);
+  const cost = fulfilled.reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
+  res.json({
+    status: "OK",
+    enterprise: store.settings.enterprise_name,
+    till: store.settings.mpesa_till,
+    shortcode: store.settings.mpesa_shortcode,
+    active_window: getCurrentEatWindow(),
+    d1_bound: false,
+    daraja_configured: Boolean(process.env.DARAJA_CONSUMER_KEY && process.env.DARAJA_CONSUMER_SECRET),
+    offer_count: store.offers.length,
+    settings: store.settings,
+    summary: {
+      total_orders: store.orders.length,
+      fulfilled: fulfilled.length,
+      queued: store.orders.filter((o) => o.status === "queued").length,
+      failed: store.orders.filter((o) => o.status === "failed").length,
+      manual_review: store.orders.filter((o) => o.status === "manual_review").length,
+      revenue_kes: revenue,
+      agent_cost_kes: cost,
+      profit_kes: Math.max(0, revenue - cost),
+      synced_count: store.orders.filter((o) => o.sync_state === "synced").length,
+      local_pending: store.orders.filter((o) => ["local_only", "pending_sync"].includes(o.sync_state)).length
+    },
+    recent_orders: store.orders.slice(0, 8)
+  });
+});
 
-  const baseUrl =
-    process.env.DARAJA_BASE_URL ||
-    "https://sandbox.safaricom.co.ke";
-
-  const response = await fetch(
-    `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Basic ${credentials}`
-      }
+app.get("/api/orders", authenticate, requireAdmin, (req, res) => {
+  const { status, sync_state: syncState, q } = req.query;
+  const query = String(q || "").trim().toLowerCase();
+  const filtered = store.orders.filter((o) => {
+    if (status && status !== "all" && o.status !== status) return false;
+    if (syncState && syncState !== "all" && o.sync_state !== syncState) return false;
+    if (query) {
+      const hay = `${o.trans_id || ""} ${o.order_reference || ""} ${o.customer_phone || ""} ${o.offer_name || ""}`.toLowerCase();
+      if (!hay.includes(query)) return false;
     }
-  );
+    return true;
+  });
+  res.json({ status: "OK", orders: filtered.slice(0, 200) });
+});
 
-  const data = await response.json();
-
-  if (!response.ok || !data.access_token) {
-    throw new Error("Unable to obtain Daraja access token.");
+app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
+  const { customer_phone: rawPhone, offer_id: offerId, customer_name: customerName } = req.body || {};
+  let msisdn;
+  try {
+    msisdn = normalizePhone(rawPhone);
+  } catch (err) {
+    return sendError(res, 400, err.message);
   }
+  const offer = store.offers.find((o) => o.id === Number(offerId));
+  if (!offer) return sendError(res, 404, "Selected offer not found.");
+  const transId = String(req.body?.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
+  const expanded = expandUssd(offer.ussd_code, msisdn);
+  const order = {
+    id: store.nextOrderId++,
+    order_reference: `SZE-${transId}`,
+    trans_id: transId,
+    offer_id: offer.id,
+    offer_name: offer.name,
+    category: offer.category,
+    customer_phone: msisdn,
+    customer_name: customerName ? String(customerName).trim().slice(0, 100) : null,
+    amount: offer.price,
+    agent_kes: offer.agent_kes,
+    sim_slot: offer.sim_slot,
+    ussd_code: expanded,
+    status: "queued",
+    channel: "ussd_single_shot",
+    sync_state: "synced",
+    retry_count: 0,
+    last_error: null,
+    source_device: "admin_quick_bf",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+  store.orders.unshift(order);
+  logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`);
+  res.status(201).json({ status: "OK", order, ussd: expanded });
+});
 
-  return data.access_token;
+app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
+  const order = store.orders.find((o) => o.id === Number(req.params.id));
+  if (!order) return sendError(res, 404, "Order not found.");
+  order.status = "queued";
+  order.retry_count += 1;
+  order.last_error = null;
+  order.updated_at = new Date().toISOString();
+  logSync(order.trans_id, "admin-console", "admin_action", "synced", `Manual retry queued for ${order.trans_id}`);
+  res.json({ status: "OK", order });
+});
+
+app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
+  const offer = store.offers.find((o) => o.id === Number(req.params.id));
+  if (!offer) return sendError(res, 404, "Offer not found.");
+  const b = req.body || {};
+  const nextPrice = b.price !== undefined ? Number(b.price) : offer.price;
+  const nextAgent = b.agent_kes !== undefined ? Number(b.agent_kes) : offer.agent_kes;
+  const nextWindow = ["12am-7pm", "7pm-11pm", "all_day"].includes(b.time_window) ? b.time_window : offer.time_window;
+  if (!Number.isFinite(nextPrice) || nextPrice <= 0 || !Number.isFinite(nextAgent) || nextAgent < 0) {
+    return sendError(res, 400, "Invalid price or agent_kes value.");
+  }
+  const dup = store.offers.some((o) => o.id !== offer.id && o.active && o.price === nextPrice && o.time_window === nextWindow);
+  if (dup) return sendError(res, 409, "Another active offer already uses this price and time window.");
+  if (typeof b.name === "string" && b.name.trim()) offer.name = b.name.trim();
+  offer.price = nextPrice;
+  offer.agent_kes = nextAgent;
+  offer.time_window = nextWindow;
+  if (Number(b.sim_slot) === 1 || Number(b.sim_slot) === 2) offer.sim_slot = Number(b.sim_slot);
+  if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = b.ussd_code.trim();
+  if (typeof b.active === "boolean") offer.active = b.active;
+  res.json({ status: "OK", offer });
+});
+
+app.patch("/api/admin/offers/:id/active", authenticate, requireAdmin, (req, res) => {
+  const offer = store.offers.find((o) => o.id === Number(req.params.id));
+  if (!offer) return sendError(res, 404, "Offer not found.");
+  if (typeof req.body?.active !== "boolean") return sendError(res, 400, "active must be a boolean.");
+  offer.active = req.body.active;
+  res.json({ status: "OK", offer });
+});
+
+app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
+  const byCat = new Map();
+  const byDay = new Map();
+  for (const o of store.orders) {
+    const c = byCat.get(o.category) || { category: o.category, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0 };
+    c.orders += 1;
+    if (o.status === "fulfilled") {
+      c.fulfilled += 1;
+      c.revenue_kes += Number(o.amount || 0);
+      c.agent_kes += Number(o.agent_kes || 0);
+    }
+    byCat.set(o.category, c);
+
+    const day = String(o.created_at).slice(0, 10);
+    const d = byDay.get(day) || { day, orders: 0, revenue_kes: 0, profit_kes: 0 };
+    d.orders += 1;
+    if (o.status === "fulfilled") {
+      d.revenue_kes += Number(o.amount || 0);
+      d.profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
+    }
+    byDay.set(day, d);
+  }
+  res.json({
+    status: "OK",
+    by_category: Array.from(byCat.values()),
+    daily: Array.from(byDay.values()).slice(-14)
+  });
+});
+
+app.get("/api/admin/clients", authenticate, requireAdmin, (_req, res) => {
+  const map = new Map();
+  for (const o of store.orders) {
+    const c = map.get(o.customer_phone) || {
+      phone: o.customer_phone,
+      name: o.customer_name || null,
+      order_count: 0,
+      total_kes: 0,
+      last_offer: o.offer_name,
+      last_seen: o.created_at
+    };
+    c.order_count += 1;
+    if (o.status === "fulfilled") c.total_kes += Number(o.amount || 0);
+    if (o.created_at > c.last_seen) {
+      c.last_seen = o.created_at;
+      c.last_offer = o.offer_name;
+    }
+    map.set(o.customer_phone, c);
+  }
+  res.json({ status: "OK", clients: Array.from(map.values()).slice(0, 100) });
+});
+
+app.get("/api/admin/sync-logs", authenticate, requireAdmin, (_req, res) => {
+  res.json({ status: "OK", logs: store.syncLogs.slice(0, 50) });
+});
+
+app.get("/api/admin/resellers", authenticate, requireAdmin, (_req, res) => {
+  res.json({
+    status: "OK",
+    resellers: store.resellers.map(({ password_hash, ...pub }) => pub)
+  });
+});
+
+app.patch("/api/admin/resellers/:id/status", authenticate, requireAdmin, (req, res) => {
+  const r = store.resellers.find((x) => x.id === Number(req.params.id));
+  if (!r) return sendError(res, 404, "Reseller not found.");
+  const status = req.body?.status === "approved" ? "active" : req.body?.status;
+  if (!["active", "pending", "suspended"].includes(status)) return sendError(res, 400, "Invalid status.");
+  r.status = status;
+  const { password_hash, ...pub } = r;
+  res.json({ status: "OK", reseller: pub });
+});
+
+const PORT = Number(process.env.PORT) || 3000;
+
+async function start() {
+  const mod = await import("./src/offers-data.js");
+  store.offers = mod.BINGWA_OFFERS.map((o) => ({ ...o }));
+  store.settings = {
+    ...mod.DEFAULT_SETTINGS,
+    enterprise_name: process.env.ENTERPRISE_NAME || mod.DEFAULT_SETTINGS.enterprise_name,
+    mpesa_till: process.env.MPESA_TILL || mod.DEFAULT_SETTINGS.mpesa_till,
+    mpesa_shortcode: process.env.MPESA_SHORTCODE || mod.DEFAULT_SETTINGS.mpesa_shortcode
+  };
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Scanford Zion Enterprise Bingwa Auto running on port ${PORT}`);
+  });
 }
 
-app.get(
-  "/api/admin/daraja-check",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      await getDarajaAccessToken();
-
-      res.json({
-        status: "OK",
-        message: "Daraja credentials are working."
-      });
-    } catch (error) {
-      res.status(400).json({
-        status: "ERROR",
-        message: error.message
-      });
-    }
-  }
-);
-// Required for serving the admin page and logo
-const path = require("path");
-
-// ==============================
-// ADMIN LOGIN AND PROFILE
-// ==============================
-
-app.post("/api/admin/login", async (req, res) => {
-  try {
-    const { phone, password } = req.body;
-
-    if (
-      !phone ||
-      !password ||
-      phone !== process.env.ADMIN_PHONE ||
-      password !== process.env.ADMIN_PASSWORD
-    ) {
-      return res.status(401).json({
-        status: "ERROR",
-        message: "Invalid administrator credentials."
-      });
-    }
-
-    const token = createToken({
-      role: "admin",
-      phone
-    });
-
-    res.json({
-      status: "OK",
-      token,
-      role: "admin"
-    });
-  } catch (error) {
-    console.error("Admin login error:", error);
-    sendError(res, 500, "Administrator login failed.");
-  }
+start().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
 });
-
-app.get(
-  "/api/admin/me",
-  authenticateToken,
-  requireAdmin,
-  (req, res) => {
-    res.json({
-      status: "OK",
-      role: "admin",
-      phone: req.user.phone
-    });
-  }
-);
-
-// ==============================
-// ADMIN RESELLER MANAGEMENT
-// ==============================
-
-app.get(
-  "/api/admin/resellers",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const result = await pool.query(
-        `SELECT id, name, phone, status, created_at
-         FROM resellers
-         ORDER BY created_at DESC`
-      );
-
-      res.json({
-        status: "OK",
-        resellers: result.rows
-      });
-    } catch (error) {
-      console.error("Load resellers error:", error);
-      sendError(res, 500, "Could not load resellers.");
-    }
-  }
-);
-
-app.patch(
-  "/api/admin/resellers/:id/status",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const id = req.params.id;
-      let { status } = req.body;
-
-      if (status === "approved") {
-        status = "active";
-      }
-
-      if (!["active", "pending", "suspended"].includes(status)) {
-        return sendError(res, 400, "Invalid reseller status.");
-      }
-
-      const result = await pool.query(
-        `UPDATE resellers
-         SET status = $1
-         WHERE id = $2
-         RETURNING id, name, phone, status, created_at`,
-        [status, id]
-      );
-
-      if (result.rowCount === 0) {
-        return sendError(res, 404, "Reseller not found.");
-      }
-
-      res.json({
-        status: "OK",
-        reseller: result.rows[0]
-      });
-    } catch (error) {
-      console.error("Update reseller error:", error);
-      sendError(res, 500, "Could not update reseller.");
-    }
-  }
-);
-
-// ==============================
-// RESELLER REGISTRATION
-// ==============================
-
-app.post("/api/resellers/register", async (req, res) => {
-  const client = await pool.connect();
-
-  try {
-    const { name, phone, password } = req.body;
-
-    if (!name || !phone || !password) {
-      return sendError(
-        res,
-        400,
-        "Name, phone number and password are required."
-      );
-    }
-
-    if (String(password).length < 6) {
-      return sendError(
-        res,
-        400,
-        "Password must contain at least 6 characters."
-      );
-    }
-
-    const existing = await client.query(
-      "SELECT id FROM resellers WHERE phone = $1",
-      [phone]
-    );
-
-    if (existing.rowCount > 0) {
-      return sendError(
-        res,
-        409,
-        "A reseller with this phone number already exists."
-      );
-    }
-
-    await client.query("BEGIN");
-
-    const resellerResult = await client.query(
-      `INSERT INTO resellers (name, phone, status)
-       VALUES ($1, $2, 'pending')
-       RETURNING id, name, phone, status`,
-      [String(name).trim(), String(phone).trim()]
-    );
-
-    const reseller = resellerResult.rows[0];
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    await client.query(
-      `INSERT INTO reseller_credentials
-       (reseller_id, password_hash)
-       VALUES ($1, $2)`,
-      [reseller.id, passwordHash]
-    );
-
-    await client.query("COMMIT");
-
-    res.status(201).json({
-      status: "OK",
-      message: "Registration received. Await administrator approval."
-    });
-  } catch (error) {
-    await client.query("ROLLBACK");
-    console.error("Reseller registration error:", error);
-    sendError(res, 500, "Reseller registration failed.");
-  } finally {
-    client.release();
-  }
-});
-
-// ==============================
-// RESELLER LOGIN
-// ==============================
-
-app.post("/api/resellers/login", async (req, res) => {
-  try {
-    const { phone, password } = req.body;
-
-    if (!phone || !password) {
-      return sendError(
-        res,
-        400,
-        "Phone number and password are required."
-      );
-    }
-
-    const result = await pool.query(
-      `SELECT
-         r.id,
-         r.name,
-         r.phone,
-         r.status,
-         c.password_hash
-       FROM resellers r
-       JOIN reseller_credentials c
-         ON c.reseller_id = r.id
-       WHERE r.phone = $1
-       LIMIT 1`,
-      [phone]
-    );
-
-    if (result.rowCount === 0) {
-      return sendError(res, 401, "Invalid login details.");
-    }
-
-    const reseller = result.rows[0];
-
-    const passwordMatches = await bcrypt.compare(
-      password,
-      reseller.password_hash
-    );
-
-    if (!passwordMatches) {
-      return sendError(res, 401, "Invalid login details.");
-    }
-
-    if (reseller.status !== "active") {
-      return sendError(
-        res,
-        403,
-        "Your reseller account is awaiting approval or is suspended."
-      );
-    }
-
-    const token = createToken({
-      role: "reseller",
-      resellerId: reseller.id,
-      phone: reseller.phone
-    });
-
-    res.json({
-      status: "OK",
-      token,
-      reseller: {
-        id: reseller.id,
-        name: reseller.name,
-        phone: reseller.phone
-      }
-    });
-  } catch (error) {
-    console.error("Reseller login error:", error);
-    sendError(res, 500, "Reseller login failed.");
-  }
-});
-
-// ==============================
-// RESELLER PROFILE
-// ==============================
-
-app.get(
-  "/api/resellers/me",
-  authenticateToken,
-  requireReseller,
-  async (req, res) => {
-    try {
-      const result = await pool.query(
-        `SELECT id, name, phone, status, created_at
-         FROM resellers
-         WHERE id = $1`,
-        [req.user.resellerId]
-      );
-
-      if (result.rowCount === 0) {
-        return sendError(res, 404, "Reseller account not found.");
-      }
-
-      res.json({
-        status: "OK",
-        reseller: result.rows[0]
-      });
-    } catch (error) {
-      console.error("Reseller profile error:", error);
-      sendError(res, 500, "Could not load reseller profile.");
-    }
-  }
-);
-// ==============================
-// VERIFIED PRODUCT CATALOGUE
-// ==============================
-
-app.get(
-  "/api/catalog",
-  authenticateToken,
-  async (req, res) => {
-    try {
-      const result = await pool.query(
-        `SELECT *
-         FROM product_catalog
-         WHERE active = TRUE
-         ORDER BY id ASC`
-      );
-
-      res.json({
-        status: "OK",
-        products: result.rows
-      });
-    } catch (error) {
-      console.error("Catalogue error:", error);
-      sendError(res, 500, "Could not load product catalogue.");
-    }
-  }
-);
-
-// ==============================
-// CREATE NEW OFFER
-// ==============================
-
-app.post(
-  "/api/offers",
-  authenticateToken,
-  async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      const {
-        catalog_product_id,
-        name,
-        price
-      } = req.body;
-
-      if (!["admin", "reseller"].includes(req.user.role)) {
-        return sendError(res, 403, "Access denied.");
-      }
-
-      const amount = Number(price);
-
-      if (
-        !catalog_product_id ||
-        !name ||
-        !Number.isFinite(amount) ||
-        amount <= 0 ||
-        amount > 1000000
-      ) {
-        return sendError(
-          res,
-          400,
-          "A valid catalogue product, offer name and price are required."
-        );
-      }
-
-      await client.query("BEGIN");
-
-      const productResult = await client.query(
-        `SELECT *
-         FROM product_catalog
-         WHERE id = $1
-           AND active = TRUE
-         LIMIT 1`,
-        [catalog_product_id]
-      );
-
-      if (productResult.rowCount === 0) {
-        await client.query("ROLLBACK");
-        return sendError(
-          res,
-          400,
-          "This product is not available in the approved catalogue."
-        );
-      }
-
-      const isAdmin = req.user.role === "admin";
-
-      if (isAdmin) {
-        await lockOfferPrices(client);
-
-        const duplicate = await hasDuplicateActivePrice(
-          client,
-          amount
-        );
-
-        if (duplicate) {
-          await client.query("ROLLBACK");
-          return sendError(
-            res,
-            409,
-            "Another active approved offer already uses this payment amount."
-          );
-        }
-      }
-
-      const resellerId = isAdmin
-        ? null
-        : req.user.resellerId;
-
-      const approvalStatus = isAdmin
-        ? "approved"
-        : "pending";
-
-      const active = isAdmin;
-
-      const result = await client.query(
-        `INSERT INTO offers (
-           reseller_id,
-           name,
-           product_type,
-           price,
-           bundle_code,
-           catalog_product_id,
-           approval_status,
-           active
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING *`,
-        [
-          resellerId,
-          String(name).trim(),
-          productResult.rows[0].product_type,
-          amount,
-          productResult.rows[0].bundle_code || null,
-          catalog_product_id,
-          approvalStatus,
-          active
-        ]
-      );
-
-      await client.query("COMMIT");
-
-      res.status(201).json({
-        status: "OK",
-        message: isAdmin
-          ? "Offer created and approved."
-          : "Offer submitted for administrator approval.",
-        offer: result.rows[0]
-      });
-    } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error("Offer rollback error:", rollbackError);
-      }
-
-      console.error("Create offer error:", error);
-      sendError(res, 500, "Could not create offer.");
-    } finally {
-      client.release();
-    }
-  }
-);
-
-// ==============================
-// LIST OFFERS
-// ==============================
-
-app.get(
-  "/api/offers",
-  authenticateToken,
-  async (req, res) => {
-    try {
-      let result;
-
-      if (req.user.role === "admin") {
-        result = await pool.query(
-          `SELECT *
-           FROM offers
-           ORDER BY created_at DESC`
-        );
-      } else if (req.user.role === "reseller") {
-        result = await pool.query(
-          `SELECT *
-           FROM offers
-           WHERE reseller_id = $1
-              OR reseller_id IS NULL
-           ORDER BY created_at DESC`,
-          [req.user.resellerId]
-        );
-      } else {
-        return sendError(res, 403, "Access denied.");
-      }
-
-      res.json({
-        status: "OK",
-        offers: result.rows
-      });
-    } catch (error) {
-      console.error("Load offers error:", error);
-      sendError(res, 500, "Could not load offers.");
-    }
-  }
-);
-// ==============================
-// APPROVE OR REJECT AN OFFER
-// ==============================
-
-app.patch(
-  "/api/admin/offers/:id/approval",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      const id = req.params.id;
-      const approvalStatus =
-        req.body.approval_status || req.body.status;
-
-      if (!["approved", "rejected"].includes(approvalStatus)) {
-        return sendError(
-          res,
-          400,
-          "Approval status must be approved or rejected."
-        );
-      }
-
-      await client.query("BEGIN");
-      await lockOfferPrices(client);
-
-      const existing = await client.query(
-        "SELECT * FROM offers WHERE id = $1 FOR UPDATE",
-        [id]
-      );
-
-      if (existing.rowCount === 0) {
-        await client.query("ROLLBACK");
-        return sendError(res, 404, "Offer not found.");
-      }
-
-      const offer = existing.rows[0];
-
-      if (approvalStatus === "approved") {
-        const duplicate = await hasDuplicateActivePrice(
-          client,
-          offer.price,
-          id
-        );
-
-        if (duplicate) {
-          await client.query("ROLLBACK");
-          return sendError(
-            res,
-            409,
-            "Another active approved offer already uses this payment amount."
-          );
-        }
-      }
-
-      const result = await client.query(
-        `UPDATE offers
-         SET approval_status = $1,
-             active = $2
-         WHERE id = $3
-         RETURNING *`,
-        [
-          approvalStatus,
-          approvalStatus === "approved",
-          id
-        ]
-      );
-
-      await client.query("COMMIT");
-
-      res.json({
-        status: "OK",
-        message: `Offer ${approvalStatus}.`,
-        offer: result.rows[0]
-      });
-    } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error("Approval rollback error:", rollbackError);
-      }
-
-      console.error("Offer approval error:", error);
-      sendError(res, 500, "Could not update offer approval.");
-    } finally {
-      client.release();
-    }
-  }
-);
-
-// ==============================
-// EDIT AN OFFER
-// ==============================
-
-app.patch(
-  "/api/admin/offers/:id",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      const id = req.params.id;
-      const { name, price } = req.body;
-
-      if (
-        name === undefined &&
-        price === undefined
-      ) {
-        return sendError(
-          res,
-          400,
-          "Provide an offer name or price to update."
-        );
-      }
-
-      if (
-        name !== undefined &&
-        (typeof name !== "string" || !name.trim())
-      ) {
-        return sendError(res, 400, "Offer name is invalid.");
-      }
-
-      let amount;
-
-      if (price !== undefined) {
-        amount = Number(price);
-
-        if (
-          !Number.isFinite(amount) ||
-          amount <= 0 ||
-          amount > 1000000
-        ) {
-          return sendError(res, 400, "Offer price is invalid.");
-        }
-      }
-
-      await client.query("BEGIN");
-      await lockOfferPrices(client);
-
-      const existing = await client.query(
-        "SELECT * FROM offers WHERE id = $1 FOR UPDATE",
-        [id]
-      );
-
-      if (existing.rowCount === 0) {
-        await client.query("ROLLBACK");
-        return sendError(res, 404, "Offer not found.");
-      }
-
-      const offer = existing.rows[0];
-      const newPrice =
-        amount === undefined ? offer.price : amount;
-
-      if (
-        offer.active === true &&
-        offer.approval_status === "approved"
-      ) {
-        const duplicate = await hasDuplicateActivePrice(
-          client,
-          newPrice,
-          id
-        );
-
-        if (duplicate) {
-          await client.query("ROLLBACK");
-          return sendError(
-            res,
-            409,
-            "Another active approved offer already uses this payment amount."
-          );
-        }
-      }
-
-      const result = await client.query(
-        `UPDATE offers
-         SET name = $1,
-             price = $2
-         WHERE id = $3
-         RETURNING *`,
-        [
-          name === undefined ? offer.name : name.trim(),
-          newPrice,
-          id
-        ]
-      );
-
-      await client.query("COMMIT");
-
-      res.json({
-        status: "OK",
-        message: "Offer updated successfully.",
-        offer: result.rows[0]
-      });
-    } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error("Edit rollback error:", rollbackError);
-      }
-
-      console.error("Edit offer error:", error);
-      sendError(res, 500, "Could not edit offer.");
-    } finally {
-      client.release();
-    }
-  }
-);
-// ==============================
-// ACTIVATE OR DEACTIVATE OFFER
-// ==============================
-
-app.patch(
-  "/api/admin/offers/:id/active",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      const id = req.params.id;
-      const active = req.body.active;
-
-      if (typeof active !== "boolean") {
-        return sendError(
-          res,
-          400,
-          "Active must be true or false."
-        );
-      }
-
-      await client.query("BEGIN");
-      await lockOfferPrices(client);
-
-      const existing = await client.query(
-        "SELECT * FROM offers WHERE id = $1 FOR UPDATE",
-        [id]
-      );
-
-      if (existing.rowCount === 0) {
-        await client.query("ROLLBACK");
-        return sendError(res, 404, "Offer not found.");
-      }
-
-      const offer = existing.rows[0];
-
-      if (
-        active &&
-        offer.approval_status !== "approved"
-      ) {
-        await client.query("ROLLBACK");
-        return sendError(
-          res,
-          400,
-          "Only approved offers can be activated."
-        );
-      }
-
-      if (active) {
-        const duplicate = await hasDuplicateActivePrice(
-          client,
-          offer.price,
-          id
-        );
-
-        if (duplicate) {
-          await client.query("ROLLBACK");
-          return sendError(
-            res,
-            409,
-            "Another active approved offer already uses this payment amount."
-          );
-        }
-      }
-
-      const result = await client.query(
-        `UPDATE offers
-         SET active = $1
-         WHERE id = $2
-         RETURNING *`,
-        [active, id]
-      );
-
-      await client.query("COMMIT");
-
-      res.json({
-        status: "OK",
-        message: active
-          ? "Offer activated."
-          : "Offer deactivated.",
-        offer: result.rows[0]
-      });
-    } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch (rollbackError) {
-        console.error("Toggle rollback error:", rollbackError);
-      }
-
-      console.error("Toggle offer error:", error);
-      sendError(res, 500, "Could not change offer status.");
-    } finally {
-      client.release();
-    }
-  }
-);
-
-// ==============================
-// DELETE OFFER
-// ==============================
-
-app.delete(
-  "/api/admin/offers/:id",
-  authenticateToken,
-  requireAdmin,
-  async (req, res) => {
-    try {
-      const id = req.params.id;
-
-      const result = await pool.query(
-        `DELETE FROM offers
-         WHERE id = $1
-         RETURNING *`,
-        [id]
-      );
-
-      if (result.rowCount === 0) {
-        return sendError(res, 404, "Offer not found.");
-      }
-
-      res.json({
-        status: "OK",
-        message: "Offer deleted successfully.",
-        offer: result.rows[0]
-      });
-    } catch (error) {
-      if (error.code === "23503") {
-        return sendError(
-          res,
-          409,
-          "This offer is linked to existing orders and cannot be deleted. Deactivate it instead."
-        );
-      }
-
-      console.error("Delete offer error:", error);
-      sendError(res, 500, "Could not delete offer.");
-    }
-  }
-);
-// ==============================
-// SAFARICOM C2B VALIDATION
-// ==============================
-
-app.post("/api/mpesa/validation", async (req, res) => {
-  try {
-    console.log(
-      "M-Pesa validation callback received:",
-      JSON.stringify(req.body)
-    );
-
-    res.json({
-      ResultCode: 0,
-      ResultDesc: "Accepted"
-    });
-  } catch (error) {
-    console.error("M-Pesa validation error:", error);
-
-    res.status(500).json({
-      ResultCode: 1,
-      ResultDesc: "Validation processing failed"
-    });
-  }
-});
-
-// ==============================
-// SAFARICOM C2B CONFIRMATION
-// ==============================
-
-app.post("/api/mpesa/confirmation", async (req, res) => {
-  try {
-    console.log(
-      "M-Pesa confirmation callback received:",
-      JSON.stringify(req.body)
-    );
-
-    // Payment matching, idempotency checks and authorized
-    // bundle fulfilment are not implemented in this callback yet.
-
-    res.json({
-      ResultCode: 0,
-      ResultDesc: "Confirmation received"
-    });
-  } catch (error) {
-    console.error("M-Pesa confirmation error:", error);
-
-    res.status(500).json({
-      ResultCode: 1,
-      ResultDesc: "Confirmation processing failed"
-    });
-  }
-});
-
-// ==============================
-// START SERVER
-// ==============================
-
-const PORT = process.env.PORT || 3000;
-
-initializeDatabase()
-  .then(async () => {
-    await installOperations(
-      app,
-      pool,
-      authenticateToken,
-      requireAdmin,
-      requireReseller
-    );
-
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log(`M-Pesa Auto Bundles running on port ${PORT}`);
-    });
-  })
-  .catch((error) => {
-    console.error("Server startup failed:", error);
-    process.exit(1);
-  });

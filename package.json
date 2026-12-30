@@ -1,10 +1,16 @@
 {
-  "name": "mpesa-auto-bundles-backend",
-  "version": "1.0.0",
-  "description": "Backend server for M-Pesa Auto Bundles",
+  "name": "scanford-zion-bingwa-auto",
+  "version": "2.0.0",
+  "description": "Scanford Zion Enterprise (Till 1731432, Shortcode 1260696) Cloudflare Worker + D1 backend and Bingwa Auto dashboard",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "dev": "node server.js",
+    "start": "node server.js",
+    "sync:assets": "node -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});fs.copyFileSync('admin.html','public/admin.html');\"",
+    "build": "npm run sync:assets && node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
+    "lint": "node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
+    "cf:deploy": "npm run build && wrangler deploy",
+    "cf:d1:migrate": "wrangler d1 migrations apply scanford_zion_bingwa_db --remote"
   },
   "dependencies": {
     "express": "^4.21.2",

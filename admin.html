@@ -3,678 +3,1629 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>M-Pesa Auto Bundles | Admin</title>
-
+<title>Scanford Zion Enterprise — Bingwa Auto Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: Arial, sans-serif;
-  background: #f2f5f9;
-  color: #172033;
-}
-
-header {
-  background: #087a45;
-  color: white;
-  padding: 16px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-header img {
-  width: 42px;
-  height: 42px;
-  object-fit: contain;
-}
-
-header h2 {
-  margin: 0;
-  font-size: 19px;
-}
-
-.container {
-  width: 100%;
-  max-width: 1100px;
-  margin: auto;
-  padding: 16px;
-}
-
-.card {
-  background: white;
-  padding: 18px;
-  margin-bottom: 16px;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px #0000000d;
-}
-
-h3 {
-  margin-top: 0;
-}
-
-input, select {
-  width: 100%;
-  padding: 12px;
-  margin: 7px 0 12px;
-  border: 1px solid #ccd3dc;
-  border-radius: 7px;
-  font-size: 15px;
-  background: white;
-}
-
-button {
-  border: 0;
-  border-radius: 7px;
-  padding: 11px 15px;
-  background: #087a45;
-  color: white;
-  font-size: 14px;
-  cursor: pointer;
-  margin: 3px;
-}
-
-button.secondary {
-  background: #475569;
-}
-
-button.danger {
-  background: #dc2626;
-}
-
-button.warning {
-  background: #d97706;
-}
-
-button:disabled {
-  opacity: .5;
-  cursor: not-allowed;
-}
-
-.hidden {
-  display: none !important;
-}
-
-.message {
-  padding: 11px;
-  margin: 10px 0;
-  border-radius: 7px;
-  display: none;
-}
-
-.success {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.error {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.item {
-  border: 1px solid #e2e8f0;
-  padding: 13px;
-  margin: 10px 0;
-  border-radius: 9px;
-  background: #fff;
-}
-
-.item strong {
-  display: block;
-  margin-bottom: 6px;
-}
-
-.item small {
-  color: #64748b;
-  line-height: 1.6;
-}
-
-.actions {
-  margin-top: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.status {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 20px;
-  font-size: 12px;
-  background: #e2e8f0;
-  margin: 4px 3px 4px 0;
-}
-
-.status.active {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.status.pending {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.status.rejected {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.top-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-@media (max-width: 600px) {
-  .container {
-    padding: 10px;
+  :root {
+    --canvas: #f4f6f8;
+    --surface: #ffffff;
+    --surface-subtle: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-soft: #64748b;
+    --accent: #0b7a43;
+    --accent-hover: #096437;
+    --accent-soft: #ecfdf3;
+    --ok: #15803d;
+    --warn: #b45309;
+    --danger: #b91c1c;
+    --danger-hover: #991b1b;
+    --radius: 10px;
+    --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
-  .card {
-    padding: 14px;
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--canvas); color: var(--text); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font-family: inherit; font-size: 13px; }
+  button { cursor: pointer; transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .num { font-variant-numeric: tabular-nums; }
+  .hidden { display: none !important; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 36px; padding: 7px 14px; border-radius: 7px; border: 1px solid transparent;
+    font-weight: 600; white-space: nowrap; flex-shrink: 0;
   }
-}
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+  .btn-secondary:hover { background: var(--surface-subtle); }
+  .btn-danger { background: var(--surface); color: var(--danger); border-color: #fecaca; }
+  .btn-danger:hover { background: #fef2f2; }
+  .btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Inputs */
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
+  .input, .select {
+    width: 100%; min-height: 38px; padding: 8px 11px; border-radius: 7px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  }
+  .input:focus, .select:focus { border-color: var(--accent); }
+
+  /* Auth Shell */
+  .auth-wrap {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .auth-panel {
+    width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 32px;
+  }
+  .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .logo-box {
+    width: 44px; height: 44px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
+    background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 16px;
+  }
+  .logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .auth-title { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; }
+  .auth-meta { margin: 2px 0 0; font-size: 12px; color: var(--text-soft); }
+  .auth-fields { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+  .auth-note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-soft); }
+  .banner { padding: 10px 12px; border-radius: 7px; font-size: 13px; margin-bottom: 14px; }
+  .banner-error { background: #fef2f2; color: var(--danger); border: 1px solid #fecaca; }
+  .banner-ok { background: var(--accent-soft); color: var(--ok); border: 1px solid #bbf7d0; }
+  .banner-info { background: #f8fafc; color: var(--text-muted); border: 1px solid var(--border); }
+
+  /* App Shell */
+  .app-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+  .sidebar {
+    background: var(--surface); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; padding: 20px 14px; position: sticky; top: 0; height: 100vh;
+  }
+  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 20px; border-bottom: 1px solid var(--border); }
+  .side-brand .logo-box { width: 34px; height: 34px; font-size: 13px; }
+  .side-brand-name { font-size: 14px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-list { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; flex: 1; }
+  .nav-btn {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 12px;
+    border-radius: 7px; border: 0; background: transparent; color: var(--text-muted);
+    font-weight: 500; text-align: left; white-space: nowrap;
+  }
+  .nav-btn:hover { background: var(--surface-subtle); color: var(--text); }
+  .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nav-btn svg { width: 17px; height: 17px; flex-shrink: 0; }
+  .side-foot { border-top: 1px solid var(--border); padding: 14px 6px 0; font-size: 12px; color: var(--text-soft); }
+  .side-foot strong { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+
+  .main-col { display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 0 24px; height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    position: sticky; top: 0; z-index: 20;
+  }
+  .topbar-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
+  .topbar-crumb .root { color: var(--text-soft); white-space: nowrap; }
+  .topbar-crumb .sep { color: var(--border-strong); }
+  .topbar-crumb .current { color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .sync-readout { font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ok); }
+  .sync-readout.offline { color: var(--warn); }
+
+  .content { padding: 24px; max-width: 1280px; width: 100%; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+  .page-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--text-soft); }
+
+  /* Single-elevation surfaces */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+  .panel-flush { padding: 0; overflow: hidden; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .panel-title { margin: 0; font-size: 15px; font-weight: 700; }
+  .panel-meta { font-size: 12px; color: var(--text-soft); }
+
+  /* Grids */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+  .kpi-label { font-size: 12px; font-weight: 600; color: var(--text-soft); margin-bottom: 6px; }
+  .kpi-value { font-size: 26px; font-weight: 700; letter-spacing: -0.025em; font-family: var(--font-mono); font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .kpi-foot { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
+
+  .split-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; margin-bottom: 20px; align-items: stretch; }
+  .equal-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+  /* Master Toggle Row */
+  .master-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
+  }
+  .master-state { font-size: 15px; font-weight: 700; margin: 0 0 2px; }
+  .master-desc { font-size: 13px; color: var(--text-soft); margin: 0; }
+  .switch {
+    position: relative; width: 50px; height: 28px; border-radius: 999px;
+    border: 0; background: #cbd5e1; flex-shrink: 0; padding: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #fff; transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(22px); }
+
+  /* Health Strip */
+  .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .health-item-label { font-size: 12px; color: var(--text-soft); margin-bottom: 3px; }
+  .health-item-val { font-size: 13px; font-weight: 600; color: var(--text); }
+  .health-item-val.ok { color: var(--ok); }
+  .health-item-val.warn { color: var(--warn); }
+  .health-item-val.danger { color: var(--danger); }
+
+  /* Segmented Controls / Filter Tabs */
+  .segmented {
+    display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+    background: var(--canvas); border: 1px solid var(--border); border-radius: 8px; flex-wrap: wrap;
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 600;
+    padding: 6px 11px; border-radius: 6px; white-space: nowrap; min-height: 30px;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+
+  /* Toolbar */
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .search-box { max-width: 300px; flex: 1; min-width: 200px; }
+
+  /* Tables */
+  .table-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 680px; }
+  th {
+    text-align: left; font-size: 12px; font-weight: 600; color: var(--text-soft);
+    padding: 11px 16px; border-bottom: 1px solid var(--border); background: var(--surface-subtle);
+    white-space: nowrap;
+  }
+  td {
+    padding: 11px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: #f8fafc; }
+  .right { text-align: right; }
+  .muted { color: var(--text-soft); }
+  .st-ok { color: var(--ok); font-weight: 600; }
+  .st-warn { color: var(--warn); font-weight: 600; }
+  .st-danger { color: var(--danger); font-weight: 600; }
+  .empty-state { padding: 36px 20px; text-align: center; color: var(--text-soft); }
+  .empty-state strong { display: block; color: var(--text); font-size: 14px; margin-bottom: 4px; }
+
+  /* USSD preview strip */
+  .ussd-box {
+    margin-top: 12px; padding: 10px 12px; border-radius: 7px;
+    background: var(--surface-subtle); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .ussd-code { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); word-break: break-all; }
+
+  /* Settings rows */
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 0; border-bottom: 1px solid var(--border);
+  }
+  .setting-row:last-child { border-bottom: 0; }
+  .setting-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .setting-desc { font-size: 12px; color: var(--text-soft); margin-top: 2px; }
+
+  /* Checklist */
+  .check-row {
+    display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .check-row:last-child { border-bottom: 0; }
+  .check-row input[type="checkbox"] { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
+  .check-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .check-desc { font-size: 12px; color: var(--text-soft); margin-top: 2px; }
+  .check-done .check-title { color: var(--ok); }
+
+  /* Category Bar Chart */
+  .bar-row { margin-bottom: 14px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+  .bar-track { height: 8px; background: var(--canvas); border-radius: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width 220ms ease; }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+    display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60;
+  }
+  .modal {
+    width: 100%; max-width: 480px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px;
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .modal-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+  /* Toast */
+  .toast-stack { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 80; }
+  .toast {
+    background: var(--text); color: #fff; padding: 10px 14px; border-radius: 8px;
+    font-size: 13px; max-width: 340px; border: 1px solid #334155;
+  }
+  .toast.error { background: var(--danger); border-color: #ef4444; }
+  .toast.ok { background: var(--accent); border-color: #16a34a; }
+
+  /* Mobile bottom nav */
+  .mobile-nav { display: none; }
+
+  @media (max-width: 1080px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .split-2, .equal-2 { grid-template-columns: 1fr; }
+    .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 780px) {
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 64px; }
+    .sidebar { display: none; }
+    .topbar { padding: 0 14px; height: 54px; }
+    .content { padding: 14px; }
+    .form-grid-3, .form-grid-2 { grid-template-columns: 1fr; }
+    .mobile-nav {
+      display: grid; grid-template-columns: repeat(5, 1fr);
+      position: fixed; left: 0; right: 0; bottom: 0; height: 58px;
+      background: var(--surface); border-top: 1px solid var(--border); z-index: 40;
+    }
+    .mobile-nav button {
+      border: 0; background: transparent; color: var(--text-soft); font-size: 11px; font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px;
+    }
+    .mobile-nav button.active { color: var(--accent); }
+    .mobile-nav svg { width: 18px; height: 18px; }
+  }
 </style>
 </head>
-
 <body>
 
-<header>
-  <img src="/logo.png" alt="Logo"
-       onerror="this.style.display='none'">
-  <h2>M-Pesa Auto Bundles Admin</h2>
-</header>
+<!-- AUTH SCREEN -->
+<section id="authView" class="auth-wrap">
+  <div class="auth-panel">
+    <div class="auth-brand">
+      <div class="logo-box" id="authLogoBox">
+        <img src="/logo.png" alt="Scanford Zion Enterprise logo" referrerpolicy="no-referrer" id="authLogoImg">
+      </div>
+      <div>
+        <h1 class="auth-title">Scanford Zion Enterprise</h1>
+        <p class="auth-meta">Till <span class="mono">1731432</span> · Shortcode <span class="mono">1260696</span> · Bingwa Auto</p>
+      </div>
+    </div>
 
-<div class="container">
+    <div id="authBanner" class="banner hidden"></div>
 
-  <div id="loginPanel" class="card">
-    <h3>Admin Login</h3>
-    <div id="loginMessage" class="message"></div>
+    <form id="loginForm" class="auth-fields">
+      <div class="field">
+        <label for="loginPhone">Admin phone number</label>
+        <input id="loginPhone" class="input mono" type="tel" placeholder="07XX XXX XXX" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="loginPassword">Password</label>
+        <input id="loginPassword" class="input" type="password" placeholder="Enter password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn btn-primary" id="loginSubmitBtn">Sign in to console</button>
+    </form>
 
-    <label>Admin phone number</label>
-    <input id="phone" type="tel"
-           placeholder="Enter admin phone number">
+    <form id="bootstrapForm" class="auth-fields hidden">
+      <div class="banner banner-info">
+        First-run setup: create your administrator phone and password to claim this preview instance. Setting <span class="mono">ADMIN_PASSWORD</span> in Worker secrets overrides it.
+      </div>
+      <div class="field">
+        <label for="bootPhone">Admin phone number</label>
+        <input id="bootPhone" class="input mono" type="tel" placeholder="07XX XXX XXX" required>
+      </div>
+      <div class="field">
+        <label for="bootPassword">Choose password (min 8 chars)</label>
+        <input id="bootPassword" class="input" type="password" minlength="8" placeholder="Create strong password" required>
+      </div>
+      <button type="submit" class="btn btn-primary" id="bootSubmitBtn">Create admin account</button>
+    </form>
 
-    <label>Password</label>
-    <input id="password" type="password"
-           placeholder="Enter admin password">
+    <div class="auth-note">
+      Cloudflare Worker + D1 sync console for Safaricom Bingwa Sokoni automation. Session tokens are kept in memory only.
+    </div>
+  </div>
+</section>
 
-    <button onclick="login()">Login</button>
+<!-- MAIN 5-SCREEN DASHBOARD -->
+<div id="appView" class="app-shell hidden">
+  <aside class="sidebar">
+    <div class="side-brand">
+      <div class="logo-box" id="sideLogoBox">
+        <img src="/logo.png" alt="Scanford Zion Enterprise" referrerpolicy="no-referrer" id="sideLogoImg">
+      </div>
+      <div class="side-brand-name">Scanford Zion</div>
+    </div>
+
+    <nav class="nav-list" aria-label="Primary navigation">
+      <button class="nav-btn active" data-screen="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Home & Control</span>
+      </button>
+      <button class="nav-btn" data-screen="orders">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span>Orders & Ledger</span>
+      </button>
+      <button class="nav-btn" data-screen="offers">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>
+        <span>Offers Catalog</span>
+      </button>
+      <button class="nav-btn" data-screen="stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>
+        <span>Stats & Clients</span>
+      </button>
+      <button class="nav-btn" data-screen="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings & Redmi 14C</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <strong>Scanford Zion Enterprise</strong>
+      <div>Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span></div>
+      <div id="sideAdminPhone" class="mono" style="margin-top:4px;"></div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-crumb">
+        <span class="root">Bingwa Auto</span>
+        <span class="sep">/</span>
+        <span class="current" id="topbarTitle">Home & Control</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="sync-readout" id="syncBadge">Sync ready</span>
+        <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
+        <button class="btn btn-danger btn-sm" id="logoutBtn">Sign out</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- SCREEN 1: HOME / CONTROL -->
+      <section id="screen-home">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Dispatch Control</h2>
+            <p class="page-sub">Scanford Zion Enterprise · Till <span class="mono">1731432</span> · Shortcode <span class="mono">1260696</span> · Active window <span class="mono" id="activeWindowText">12am-7pm</span></p>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <div class="panel">
+            <div class="master-row">
+              <div>
+                <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
+                <p class="master-desc">Automatically matches incoming M-Pesa Till payments and dispatches single-shot Bingwa Flash USSD codes.</p>
+              </div>
+              <button type="button" class="switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
+            </div>
+            <div class="health-strip">
+              <div>
+                <div class="health-item-label">Storage Layer</div>
+                <div class="health-item-val ok" id="healthDb">D1 Connected</div>
+              </div>
+              <div>
+                <div class="health-item-label">Daraja C2B</div>
+                <div class="health-item-val" id="healthDaraja">Not configured</div>
+              </div>
+              <div>
+                <div class="health-item-label">SIM Slots</div>
+                <div class="health-item-val mono" id="healthSims">SIM 1 / SIM 2</div>
+              </div>
+              <div>
+                <div class="health-item-label">Route B Hook</div>
+                <div class="health-item-val" id="healthRouteB">Disabled</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Quick BF Dial</h3>
+              <span class="panel-meta">Single-shot queue dispatch</span>
+            </div>
+            <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="qfPhone">Customer phone</label>
+                  <input id="qfPhone" class="input mono" type="tel" placeholder="0712345678" required>
+                </div>
+                <div class="field">
+                  <label for="qfOffer">Bingwa Sokoni offer</label>
+                  <select id="qfOffer" class="select" required></select>
+                </div>
+              </div>
+              <div class="ussd-box">
+                <span class="ussd-code" id="qfUssdPreview">*180*1*1*0712345678#</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
+              </div>
+              <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Queue Quick BF Order</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-label">Fulfilled Orders</div>
+            <div class="kpi-value" id="kpiFulfilled">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiTotal">0</span> total ledger rows</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Revenue (KSh)</div>
+            <div class="kpi-value" id="kpiRevenue">0</div>
+            <div class="kpi-foot">Agent cost KSh <span class="mono" id="kpiCost">0</span></div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Net Margin (KSh)</div>
+            <div class="kpi-value" id="kpiProfit">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiOfferCount">31</span> catalog offers active</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Queue & Exceptions</div>
+            <div class="kpi-value" id="kpiQueue">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
+          </div>
+        </div>
+
+        <div class="panel panel-flush">
+          <div class="panel-head" style="padding:18px 20px 0;">
+            <h3 class="panel-title">Recent Dispatch Activity</h3>
+            <button class="btn btn-secondary btn-sm" data-goto="orders">Open full ledger</button>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>TransID</th>
+                  <th>Customer</th>
+                  <th>Offer</th>
+                  <th class="right">Amount</th>
+                  <th>Status</th>
+                  <th>Sync</th>
+                </tr>
+              </thead>
+              <tbody id="recentOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: ORDERS / LEDGER -->
+      <section id="screen-orders" class="hidden">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Orders & Sync Ledger</h2>
+            <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SMS logs and Cloudflare D1.</p>
+          </div>
+          <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
+        </div>
+
+        <div class="panel panel-flush">
+          <div style="padding:16px 20px; border-bottom:1px solid var(--border);">
+            <div class="toolbar" style="margin-bottom:0;">
+              <div class="segmented" id="orderStatusTabs">
+                <button class="seg-btn active" data-status="all">All</button>
+                <button class="seg-btn" data-status="queued">Queued</button>
+                <button class="seg-btn" data-status="fulfilled">Fulfilled</button>
+                <button class="seg-btn" data-status="failed">Failed</button>
+                <button class="seg-btn" data-status="manual_review">Review</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; flex:1; justify-content:flex-end;">
+                <select id="orderSyncFilter" class="select" style="width:155px; min-height:36px;">
+                  <option value="all">All sync states</option>
+                  <option value="synced">Synced to D1</option>
+                  <option value="pending_sync">Pending sync</option>
+                  <option value="local_only">Local only</option>
+                </select>
+                <input id="orderSearch" class="input search-box" type="search" placeholder="Search TransID or 07XX...">
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>TransID</th>
+                  <th>MSISDN</th>
+                  <th>Offer & Window</th>
+                  <th class="right">KSh</th>
+                  <th>Channel</th>
+                  <th>Status</th>
+                  <th>Sync State</th>
+                  <th class="right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="ordersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: OFFERS CATALOG (31 BINGWA SOKONI OFFERS) -->
+      <section id="screen-offers" class="hidden">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Offers Catalog</h2>
+            <p class="page-sub">31 Bingwa Sokoni offers with unique selling prices, agent KES cost, time windows, and SIM slot routing.</p>
+          </div>
+          <span class="panel-meta mono" id="offersCountLabel">31 offers</span>
+        </div>
+
+        <div class="panel panel-flush">
+          <div style="padding:16px 20px; border-bottom:1px solid var(--border);">
+            <div class="toolbar" style="margin-bottom:0;">
+              <div class="segmented" id="offerCatTabs">
+                <button class="seg-btn active" data-cat="all">All (31)</button>
+                <button class="seg-btn" data-cat="data">Data</button>
+                <button class="seg-btn" data-cat="tunukiwa">Tunukiwa</button>
+                <button class="seg-btn" data-cat="sms">SMS</button>
+                <button class="seg-btn" data-cat="minutes">Minutes</button>
+              </div>
+              <select id="offerWindowFilter" class="select" style="width:170px; min-height:36px;">
+                <option value="all">All windows</option>
+                <option value="12am-7pm">12am-7pm</option>
+                <option value="7pm-11pm">7pm-11pm</option>
+                <option value="all_day">All day</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Offer</th>
+                  <th>Category</th>
+                  <th class="right">Price</th>
+                  <th class="right">Agent KES</th>
+                  <th class="right">Margin</th>
+                  <th>Window</th>
+                  <th>SIM</th>
+                  <th>USSD Code</th>
+                  <th>State</th>
+                  <th class="right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="offersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 4: STATS & CLIENTS -->
+      <section id="screen-stats" class="hidden">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Statistics & Clients</h2>
+            <p class="page-sub">Category margins, daily fulfillment throughput, top repeat MSISDNs, and reseller approvals.</p>
+          </div>
+        </div>
+
+        <div class="equal-2">
+          <div class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Revenue by Category</h3>
+              <span class="panel-meta">Fulfilled orders only</span>
+            </div>
+            <div id="categoryBars"></div>
+          </div>
+
+          <div class="panel panel-flush">
+            <div class="panel-head" style="padding:18px 20px 0;">
+              <h3 class="panel-title">Daily Performance</h3>
+              <span class="panel-meta">Latest 14 active days</span>
+            </div>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table style="min-width:420px;">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th class="right">Orders</th>
+                    <th class="right">Revenue</th>
+                    <th class="right">Margin</th>
+                  </tr>
+                </thead>
+                <tbody id="dailyStatsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel panel-flush" style="margin-bottom:20px;">
+          <div class="panel-head" style="padding:18px 20px 0;">
+            <h3 class="panel-title">Top Clients by MSISDN</h3>
+            <span class="panel-meta">Sorted by fulfilled spend</span>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>MSISDN</th>
+                  <th>Name</th>
+                  <th>Last Offer</th>
+                  <th class="right">Orders</th>
+                  <th class="right">Total KSh</th>
+                  <th>Last Seen</th>
+                </tr>
+              </thead>
+              <tbody id="clientsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel panel-flush">
+          <div class="panel-head" style="padding:18px 20px 0;">
+            <h3 class="panel-title">Reseller Accounts</h3>
+            <span class="panel-meta">Approve or suspend sub-agents</span>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Phone</th>
+                  <th>Status</th>
+                  <th class="right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="resellersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 5: SETTINGS & REDMI 14C KEEP-ALIVE -->
+      <section id="screen-settings" class="hidden">
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Settings & Redmi 14C Keep-Alive</h2>
+            <p class="page-sub">Configure USSD fulfillment defaults, Route B aggregator hook, Daraja verification, and HyperOS battery hardening.</p>
+          </div>
+          <button class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
+        </div>
+
+        <div class="equal-2">
+          <div class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Automation & SIM Routing</h3>
+              <span class="panel-meta">Saved to D1</span>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">SMS_RECEIVED offline parser</div>
+                <div class="setting-desc">Parse Safaricom M-Pesa confirmation SMS locally into SQLite with TransID deduplication.</div>
+              </div>
+              <button type="button" class="switch" id="setSmsParse" role="switch" aria-checked="true"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Accessibility fallback</div>
+                <div class="setting-desc">Use AccessibilityService only if TelephonyManager.sendUssdRequest fails or returns multi-step prompt.</div>
+              </div>
+              <button type="button" class="switch" id="setAccessFallback" role="switch" aria-checked="true"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Route B aggregator adapter</div>
+                <div class="setting-desc">Disabled by default. Enables future fulfillWithAggregator(order) testing hook on Android.</div>
+              </div>
+              <button type="button" class="switch" id="setRouteB" role="switch" aria-checked="false"></button>
+            </div>
+
+            <div class="form-grid-2" style="margin-top:16px;">
+              <div class="field">
+                <label for="setSimData">Data / SMS default SIM slot</label>
+                <select id="setSimData" class="select">
+                  <option value="1">SIM 1</option>
+                  <option value="2">SIM 2</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setSimTunukiwa">Tunukiwa / Minutes SIM slot</label>
+                <select id="setSimTunukiwa" class="select">
+                  <option value="1">SIM 1</option>
+                  <option value="2">SIM 2</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setWakeLock">Short WakeLock (seconds)</label>
+                <input id="setWakeLock" class="input mono" type="number" min="10" max="60" value="25">
+              </div>
+              <div class="field">
+                <label for="setMaxRetries">Auto-retry limit</label>
+                <input id="setMaxRetries" class="input mono" type="number" min="0" max="5" value="2">
+              </div>
+            </div>
+
+            <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-primary" id="saveSettingsBtn">Save settings</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">Redmi 14C (HyperOS) Keep-Alive Checklist</h3>
+              <span class="panel-meta mono" id="checklistCount">0 / 7 done</span>
+            </div>
+            <div id="keepAliveChecklist"></div>
+          </div>
+        </div>
+
+        <div class="panel panel-flush">
+          <div class="panel-head" style="padding:18px 20px 0;">
+            <h3 class="panel-title">Recent Sync Audit Logs</h3>
+            <span class="panel-meta">Cloudflare D1 & Android queue events</span>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>TransID</th>
+                  <th>Device / Source</th>
+                  <th>Direction</th>
+                  <th>Outcome</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="syncLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
-  <main id="dashboard" class="hidden">
-        <div class="card">
-      <div class="top-actions">
-        <h3>Admin Dashboard</h3>
-        <button class="danger" onclick="logout()">Logout</button>
-      </div>
-      <div id="mainMessage" class="message"></div>
-      <p>Manage resellers, review offers and control your bundle catalogue.</p>
-    </div>
-
-    <div class="card">
-      <div class="top-actions">
-        <h3>Offer Management</h3>
-        <button onclick="showAddOfferForm()">+ Add Offer</button>
-      </div>
-
-      <label>Filter offers by category</label>
-      <select id="categoryFilter" onchange="renderOffers()">
-        <option value="all">All categories</option>
-        <option value="data">Data</option>
-        <option value="sms">SMS</option>
-        <option value="minutes">Minutes</option>
-        <option value="other">Other</option>
-      </select>
-
-      <div id="offersList">Loading offers...</div>
-    </div>
-
-    <div id="addOfferPanel" class="card hidden">
-      <h3>Add New Offer</h3>
-      <div id="offerMessage" class="message"></div>
-
-      <label>Offer name</label>
-      <input id="offerName" placeholder="Example: 1GB Daily">
-
-      <label>Verified catalogue product</label>
-      <select id="catalogProduct">
-        <option value="">Loading catalogue...</option>
-      </select>
-
-      <label>Your selling price (KSh)</label>
-      <input id="offerPrice" type="number"
-             min="1" step="0.01" placeholder="Enter selling price">
-
-      <div class="actions">
-        <button onclick="submitNewOffer()">Save Offer</button>
-        <button class="secondary"
-                onclick="hideAddOfferForm()">Cancel</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>Reseller Management</h3>
-      <div id="resellersList">Loading resellers...</div>
-    </div>
-
-  </main>
+  <!-- Mobile Bottom Nav (compact <= 58px) -->
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <button class="active" data-screen="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span>Home</span>
+    </button>
+    <button data-screen="orders">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>Orders</span>
+    </button>
+    <button data-screen="offers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>
+      <span>Offers</span>
+    </button>
+    <button data-screen="stats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>
+      <span>Stats</span>
+    </button>
+    <button data-screen="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
 </div>
 
+<!-- Offer Edit Modal -->
+<div id="editOfferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editOfferTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="editOfferTitle">Edit Bingwa Sokoni Offer</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="closeOfferModalBtn">Close</button>
+    </div>
+    <form id="editOfferForm" class="auth-fields" style="margin-top:0;">
+      <input type="hidden" id="eoId">
+      <div class="field">
+        <label for="eoName">Offer name</label>
+        <input id="eoName" class="input" required>
+      </div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="eoPrice">Selling price (KSh)</label>
+          <input id="eoPrice" class="input mono" type="number" min="1" step="0.01" required>
+        </div>
+        <div class="field">
+          <label for="eoAgent">Agent cost (agent_kes)</label>
+          <input id="eoAgent" class="input mono" type="number" min="0" step="0.01" required>
+        </div>
+        <div class="field">
+          <label for="eoWindow">Active time window</label>
+          <select id="eoWindow" class="select">
+            <option value="12am-7pm">12am-7pm</option>
+            <option value="7pm-11pm">7pm-11pm</option>
+            <option value="all_day">All day</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="eoSim">SIM slot</label>
+          <select id="eoSim" class="select">
+            <option value="1">SIM 1</option>
+            <option value="2">SIM 2</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="eoUssd">Single-shot USSD template</label>
+        <input id="eoUssd" class="input mono" required>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="cancelOfferModalBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save offer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
 <script>
-const API = "https://mpesa-auto-bundles-backend.onrender.com";
-let token = sessionStorage.getItem("adminToken") || "";
-let allOffers = [];
-let catalogue = [];
-
-function showMessage(id, message, isError = false) {
-  const box = document.getElementById(id);
-  box.textContent = message;
-  box.className = "message " + (isError ? "error" : "success");
-  box.style.display = "block";
-}
-
-async function request(path, options = {}) {
-  const headers = {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: "Bearer " + token } : {}),
-    ...(options.headers || {})
+(() => {
+  // Auth token kept strictly in JS memory (never localStorage / sessionStorage).
+  let authToken = "";
+  let currentScreen = "home";
+  let state = {
+    overview: null,
+    settings: {},
+    offers: [],
+    orders: [],
+    stats: { by_category: [], daily: [] },
+    clients: [],
+    resellers: [],
+    syncLogs: [],
+    orderStatus: "all",
+    orderSync: "all",
+    orderQuery: "",
+    offerCategory: "all",
+    offerWindow: "all"
   };
 
-  const response = await fetch(API + path, {
-    ...options,
-    headers
-  });
+  const SCREEN_TITLES = {
+    home: "Home & Control",
+    orders: "Orders & Ledger",
+    offers: "Offers Catalog",
+    stats: "Stats & Clients",
+    settings: "Settings & Redmi 14C"
+  };
 
-  const data = await response.json().catch(() => ({}));
+  const REDMI_CHECKLIST = [
+    { id: "autostart", title: "Enable Background Autostart", desc: "Settings → Apps → Permissions → Background autostart → Allow Bingwa Auto." },
+    { id: "battery_no_restrict", title: "Set Battery Saver to No restrictions", desc: "App info → Battery saver → Select 'No restrictions' to stop HyperOS killing the foreground service." },
+    { id: "lock_recents", title: "Lock app in Recents tray", desc: "Open Recents, long-press Bingwa Auto card, and tap the padlock icon." },
+    { id: "sleep_standby", title: "Disable Sleep standby optimization", desc: "Settings → Battery → Additional features → Turn off overnight network throttling." },
+    { id: "sms_permission", title: "Grant SMS & Phone call permissions", desc: "Allow RECEIVE_SMS, READ_SMS, CALL_PHONE, and READ_PHONE_STATE for SIM slot selection." },
+    { id: "accessibility", title: "Enable Accessibility fallback only when needed", desc: "Keep AccessibilityService toggled ON as fallback for multi-step USSD menus." },
+    { id: "dual_sim_pin", title: "Disable SIM PIN prompts on SIM 1 & SIM 2", desc: "Ensure automatic re-registration on network reconnect without manual unlock." }
+  ];
+  const checklistState = {};
 
-  if (!response.ok) {
-    throw new Error(data.message || data.error || "Request failed");
+  function esc(val) {
+    return String(val ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[ch]);
   }
 
-  return data;
-}
-
-async function login() {
-  const phone = document.getElementById("phone").value.trim();
-  const password = document.getElementById("password").value;
-
-  if (!phone || !password) {
-    showMessage("loginMessage", "Enter your phone number and password.", true);
-    return;
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString("en-KE");
   }
 
-  try {
-    const data = await request("/api/admin/login", {
-      method: "POST",
-      body: JSON.stringify({ phone, password })
-    });
-
-    token = data.token || data.accessToken || "";
-    if (!token) throw new Error("Login response did not contain a token.");
-
-    sessionStorage.setItem("adminToken", token);
-    await openDashboard();
-  } catch (error) {
-    showMessage("loginMessage", error.message, true);
-  }
-}
-
-async function openDashboard() {
-  await request("/api/admin/me");
-  document.getElementById("loginPanel").classList.add("hidden");
-  document.getElementById("dashboard").classList.remove("hidden");
-  await loadAll();
-}
-
-function logout() {
-  token = "";
-  sessionStorage.removeItem("adminToken");
-  document.getElementById("dashboard").classList.add("hidden");
-  document.getElementById("loginPanel").classList.remove("hidden");
-}
-
-async function loadAll() {
-  await Promise.allSettled([
-    loadOffers(),
-    loadResellers()
-  ]);
-}
-
-function categoryOf(type) {
-  const value = String(type || "").toLowerCase();
-
-  if (value.includes("sms") || value.includes("text")) return "sms";
-  if (value.includes("minute") || value.includes("voice") ||
-      value.includes("call")) return "minutes";
-  if (value.includes("data") || value.includes("internet") ||
-      value.includes("bundle")) return "data";
-
-  return "other";
-}
-
-function safe(value) {
-  return String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  })[char]);
-}
-  async function loadOffers() {
-  const box = document.getElementById("offersList");
-  box.textContent = "Loading offers...";
-
-  try {
-    const data = await request("/api/offers");
-    allOffers = Array.isArray(data) ? data :
-      (data.offers || data.data || []);
-
-    renderOffers();
-  } catch (error) {
-    box.textContent = "Could not load offers: " + error.message;
-  }
-}
-
-function renderOffers() {
-  const box = document.getElementById("offersList");
-  const filter = document.getElementById("categoryFilter").value;
-
-  const offers = allOffers.filter(offer =>
-    filter === "all" || categoryOf(offer.product_type) === filter
-  );
-
-  box.innerHTML = "";
-
-  if (!offers.length) {
-    box.textContent = "No offers found in this category.";
-    return;
+  function fmtTime(val) {
+    if (!val) return "—";
+    const s = String(val).replace("T", " ").slice(0, 16);
+    return s;
   }
 
-  offers.forEach(offer => {
-    const item = document.createElement("div");
-    item.className = "item";
-
-    const approved = offer.approval_status === "approved";
-    const active = offer.active === true;
-
-    const status = approved
-      ? '<span class="status active">Approved</span>'
-      : '<span class="status pending">' +
-        safe(offer.approval_status || "Pending") + '</span>';
-
-    const activeStatus = active
-      ? '<span class="status active">Active</span>'
-      : '<span class="status">Inactive</span>';
-
-    item.innerHTML = `
-      <strong>${safe(offer.name || offer.offer_name || "Bundle offer")}</strong>
-      <small>
-        Price: KSh ${safe(offer.price)}<br>
-        Product type: ${safe(offer.product_type || "Not specified")}<br>
-        Product code: ${safe(offer.bundle_code || "Not specified")}<br>
-        Offer ID: ${safe(offer.id)}
-      </small>
-      <div>${status} ${activeStatus}</div>
-      <div class="actions">
-        ${!approved ? `
-          <button onclick="reviewOffer(${Number(offer.id)}, 'approved')">
-            Approve
-          </button>
-          <button class="danger"
-            onclick="reviewOffer(${Number(offer.id)}, 'rejected')">
-            Reject
-          </button>` : ""}
-        <button class="secondary"
-          onclick="editOffer(${Number(offer.id)})">Edit</button>
-        ${approved ? `
-          <button class="warning"
-            onclick="toggleOffer(${Number(offer.id)}, ${!active})">
-            ${active ? "Deactivate" : "Activate"}
-          </button>` : ""}
-        <button class="danger"
-          onclick="deleteOffer(${Number(offer.id)})">Delete</button>
-      </div>
-    `;
-
-    box.appendChild(item);
-  });
-}
-
-async function reviewOffer(id, status) {
-  if (!confirm("Are you sure you want to " + status + " this offer?")) return;
-
-  try {
-    await request("/api/admin/offers/" + id + "/approval", {
-      method: "PATCH",
-      body: JSON.stringify({ status })
-    });
-
-    alert("Offer review submitted.");
-    await loadOffers();
-  } catch (error) {
-    alert("Could not review offer: " + error.message);
-  }
-}
-
-async function editOffer(id) {
-  const offer = allOffers.find(item => Number(item.id) === id);
-  if (!offer) return;
-
-  const name = prompt("Enter the new offer name:", offer.name || "");
-  if (name === null) return;
-
-  const price = prompt("Enter the new selling price:", offer.price);
-  if (price === null) return;
-
-  if (!name.trim() || !Number.isFinite(Number(price)) ||
-      Number(price) <= 0) {
-    alert("Enter a valid offer name and price.");
-    return;
+  function statusClass(status) {
+    if (["fulfilled", "synced", "active", "approved"].includes(status)) return "st-ok";
+    if (["failed", "suspended", "rejected"].includes(status)) return "st-danger";
+    return "st-warn";
   }
 
-  try {
-    await request("/api/admin/offers/" + id, {
-      method: "PATCH",
-      body: JSON.stringify({
-        name: name.trim(),
-        price: Number(price)
-      })
-    });
-
-    alert("Offer updated.");
-    await loadOffers();
-  } catch (error) {
-    alert("Could not update offer: " + error.message);
-  }
-}
-
-async function toggleOffer(id, active) {
-  const action = active ? "activate" : "deactivate";
-  if (!confirm("Do you want to " + action + " this offer?")) return;
-
-  try {
-    await request("/api/admin/offers/" + id + "/active", {
-      method: "PATCH",
-      body: JSON.stringify({ active })
-    });
-
-    alert("Offer status updated.");
-    await loadOffers();
-  } catch (error) {
-    alert("Could not change offer status: " + error.message);
-  }
-}
-
-async function deleteOffer(id) {
-  if (!confirm("Delete this offer? This cannot be undone.")) return;
-
-  try {
-    await request("/api/admin/offers/" + id, {
-      method: "DELETE"
-    });
-
-    alert("Offer deleted.");
-    await loadOffers();
-  } catch (error) {
-    alert("Could not delete offer: " + error.message);
-  }
-}
-
-async function loadCatalogue() {
-  const select = document.getElementById("catalogProduct");
-  select.innerHTML = '<option value="">Loading products...</option>';
-
-  try {
-    const data = await request("/api/catalog");
-    catalogue = data.products || [];
-
-    select.innerHTML = '<option value="">Choose a verified product</option>';
-
-    catalogue.forEach(product => {
-      const option = document.createElement("option");
-      option.value = product.id;
-      option.textContent =
-        product.product_name + " — " +
-        (product.product_type || "Product") + " — " +
-        (product.bundle_code || "No code");
-
-      select.appendChild(option);
-    });
-
-    if (!catalogue.length) {
-      select.innerHTML =
-        '<option value="">No verified products available</option>';
-    }
-  } catch (error) {
-    select.innerHTML =
-      '<option value="">Could not load catalogue</option>';
-    showMessage("offerMessage", error.message, true);
-  }
-}
-
-function showAddOfferForm() {
-  document.getElementById("addOfferPanel").classList.remove("hidden");
-  document.getElementById("offerMessage").style.display = "none";
-  loadCatalogue();
-}
-
-function hideAddOfferForm() {
-  document.getElementById("addOfferPanel").classList.add("hidden");
-}
-
-async function submitNewOffer() {
-  const name = document.getElementById("offerName").value.trim();
-  const productId = document.getElementById("catalogProduct").value;
-  const price = Number(document.getElementById("offerPrice").value);
-
-  if (!name || !productId || !Number.isFinite(price) || price <= 0) {
-    showMessage("offerMessage",
-      "Enter an offer name, choose a product and enter a valid price.", true);
-    return;
+  function statusLabel(status) {
+    const map = {
+      queued: "Queued",
+      dialing: "Dialing",
+      fulfilled: "Fulfilled",
+      failed: "Failed",
+      manual_review: "Manual review",
+      synced: "Synced (D1)",
+      pending_sync: "Pending sync",
+      local_only: "Local only",
+      duplicate_ignored: "Duplicate skipped",
+      ussd_single_shot: "USSD single-shot",
+      accessibility_fallback: "Accessibility",
+      aggregator_route_b: "Route B",
+      manual: "Manual"
+    };
+    return map[status] || String(status || "Unknown");
   }
 
-  try {
-    await request("/api/offers", {
-      method: "POST",
-      body: JSON.stringify({
-        name,
-        price,
-        catalog_product_id: Number(productId)
-      })
-    });
-
-    showMessage("offerMessage", "Offer created successfully.");
-    document.getElementById("offerName").value = "";
-    document.getElementById("offerPrice").value = "";
-    document.getElementById("catalogProduct").value = "";
-
-    await loadOffers();
-  } catch (error) {
-    showMessage("offerMessage", error.message, true);
+  function toast(message, kind = "") {
+    const el = document.createElement("div");
+    el.className = "toast" + (kind ? " " + kind : "");
+    el.textContent = message;
+    document.getElementById("toastStack").appendChild(el);
+    setTimeout(() => el.remove(), 3400);
   }
-}
 
-async function loadResellers() {
-  const box = document.getElementById("resellersList");
-  box.textContent = "Loading resellers...";
+  function bindLogoFallback(imgId, boxId) {
+    const img = document.getElementById(imgId);
+    const box = document.getElementById(boxId);
+    if (!img || !box) return;
+    img.addEventListener("error", () => {
+      box.textContent = "SZ";
+    }, { once: true });
+  }
+  bindLogoFallback("authLogoImg", "authLogoBox");
+  bindLogoFallback("sideLogoImg", "sideLogoBox");
 
-  try {
-    const data = await request("/api/admin/resellers");
-    const resellers = Array.isArray(data) ? data :
-      (data.resellers || data.data || []);
-
-    box.innerHTML = "";
-
-    if (!resellers.length) {
-      box.textContent = "No resellers registered yet.";
+  function setAuthBanner(msg, isError = false) {
+    const el = document.getElementById("authBanner");
+    if (!msg) {
+      el.classList.add("hidden");
       return;
     }
+    el.textContent = msg;
+    el.className = "banner " + (isError ? "banner-error" : "banner-ok");
+  }
 
-    resellers.forEach(reseller => {
-      const item = document.createElement("div");
-      item.className = "item";
+  async function api(path, options = {}) {
+    const headers = {
+      "Content-Type": "application/json",
+      ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
+      ...(options.headers || {})
+    };
+    const res = await fetch(path, { ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || data.error || "Request failed (" + res.status + ")");
+    }
+    return data;
+  }
 
-      item.innerHTML = `
-        <strong>${safe(reseller.name || "Reseller")}</strong>
-        <small>
-          Phone: ${safe(reseller.phone || "Not provided")}<br>
-          ID: ${safe(reseller.id)}<br>
-          Status: ${safe(reseller.status || "Unknown")}
-        </small>
-        <div class="actions">
-          <button onclick="updateReseller(${Number(reseller.id)}, 'approved')">
-            Approve
-          </button>
-          <button class="warning"
-            onclick="updateReseller(${Number(reseller.id)}, 'suspended')">
-            Suspend
-          </button>
-        </div>
+  function switchScreen(name) {
+    if (!SCREEN_TITLES[name]) return;
+    currentScreen = name;
+    document.getElementById("topbarTitle").textContent = SCREEN_TITLES[name];
+    Object.keys(SCREEN_TITLES).forEach((k) => {
+      document.getElementById("screen-" + k).classList.toggle("hidden", k !== name);
+    });
+    document.querySelectorAll("[data-screen]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-screen") === name);
+    });
+    if (name === "orders") loadOrders();
+    if (name === "offers") loadOffers();
+    if (name === "stats") loadStatsAndClients();
+    if (name === "settings") loadSettingsAndLogs();
+  }
+
+  function renderQuickOfferSelect() {
+    const sel = document.getElementById("qfOffer");
+    const activeOffers = state.offers.filter((o) => o.active);
+    const list = activeOffers.length ? activeOffers : state.offers;
+    sel.innerHTML = list.map((o) =>
+      `<option value="${Number(o.id)}">${esc(o.name)} — KSh ${Number(o.price)} (SIM ${Number(o.sim_slot)})</option>`
+    ).join("");
+    updateUssdPreview();
+  }
+
+  function updateUssdPreview() {
+    const raw = (document.getElementById("qfPhone").value || "0712345678").replace(/\D/g, "");
+    const local = raw.startsWith("254") ? "0" + raw.slice(3) : raw;
+    const offerId = Number(document.getElementById("qfOffer").value);
+    const offer = state.offers.find((o) => Number(o.id) === offerId);
+    const tpl = offer ? offer.ussd_code : "*180*1*1*{PHONE}#";
+    document.getElementById("qfUssdPreview").textContent = tpl.replaceAll("{PHONE}", local || "0712345678");
+  }
+
+  function renderOverview() {
+    const ov = state.overview;
+    if (!ov) return;
+    const s = ov.settings || {};
+    const sum = ov.summary || {};
+
+    document.getElementById("activeWindowText").textContent = ov.active_window || "12am-7pm";
+    const masterOn = Boolean(s.master_enabled);
+    document.getElementById("masterToggleBtn").setAttribute("aria-checked", String(masterOn));
+    document.getElementById("masterStateLabel").textContent = masterOn
+      ? "Auto-Fulfillment Active"
+      : "Auto-Fulfillment Paused";
+
+    const dbEl = document.getElementById("healthDb");
+    if (ov.d1_bound) {
+      dbEl.textContent = "D1 Connected";
+      dbEl.className = "health-item-val ok";
+    } else {
+      dbEl.textContent = "Local preview store";
+      dbEl.className = "health-item-val warn";
+    }
+    const badge = document.getElementById("syncBadge");
+    if (ov.d1_bound) {
+      badge.textContent = "D1 Synced";
+      badge.className = "sync-readout";
+    } else {
+      badge.textContent = "Offline / Local Store";
+      badge.className = "sync-readout offline";
+    }
+
+    const darajaEl = document.getElementById("healthDaraja");
+    darajaEl.textContent = ov.daraja_configured ? "Configured" : "Not configured";
+    darajaEl.className = "health-item-val " + (ov.daraja_configured ? "ok" : "warn");
+
+    document.getElementById("healthSims").textContent = `SIM ${s.active_sim_data || 1} / SIM ${s.active_sim_tunukiwa || 2}`;
+    const rbEl = document.getElementById("healthRouteB");
+    rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
+    rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
+
+    document.getElementById("kpiFulfilled").textContent = fmtNum(sum.fulfilled);
+    document.getElementById("kpiTotal").textContent = fmtNum(sum.total_orders);
+    document.getElementById("kpiRevenue").textContent = fmtNum(sum.revenue_kes);
+    document.getElementById("kpiCost").textContent = fmtNum(sum.agent_cost_kes);
+    document.getElementById("kpiProfit").textContent = fmtNum(sum.profit_kes);
+    document.getElementById("kpiOfferCount").textContent = fmtNum(ov.offer_count || state.offers.length);
+    document.getElementById("kpiQueue").textContent = fmtNum((sum.queued || 0) + (sum.manual_review || 0));
+    document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
+    document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
+
+    const body = document.getElementById("recentOrdersBody");
+    const rows = ov.recent_orders || [];
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No orders yet</strong>Incoming Daraja C2B confirmations and Quick BF dispatches will appear here.</div></td></tr>`;
+      return;
+    }
+    body.innerHTML = rows.map((o) => `
+      <tr>
+        <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
+        <td class="mono">${esc(o.customer_phone)}</td>
+        <td>${esc(o.offer_name)}</td>
+        <td class="right mono">${fmtNum(o.amount)}</td>
+        <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
+        <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
+      </tr>
+    `).join("");
+  }
+
+  function renderOrders() {
+    const body = document.getElementById("ordersBody");
+    const rows = state.orders;
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><strong>No matching orders</strong>Try clearing your status filter or queue a Quick BF order from Home.</div></td></tr>`;
+      return;
+    }
+    body.innerHTML = rows.map((o) => `
+      <tr>
+        <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
+        <td class="mono">${esc(o.customer_phone)}${o.customer_name ? `<div class="muted" style="font-size:11px;font-family:var(--font-sans);">${esc(o.customer_name)}</div>` : ""}</td>
+        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">SIM ${Number(o.sim_slot || 1)}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div></td>
+        <td class="right mono">${fmtNum(o.amount)}</td>
+        <td class="muted">${esc(statusLabel(o.channel))}</td>
+        <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
+        <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
+        <td class="right">
+          ${["failed", "manual_review"].includes(o.status)
+            ? `<button class="btn btn-secondary btn-sm" data-retry-id="${Number(o.id)}">Retry</button>`
+            : `<span class="muted">—</span>`}
+        </td>
+      </tr>
+    `).join("");
+  }
+
+  function renderOffers() {
+    const body = document.getElementById("offersBody");
+    const filtered = state.offers.filter((o) => {
+      const catOk = state.offerCategory === "all" || o.category === state.offerCategory;
+      const winOk = state.offerWindow === "all" || o.time_window === state.offerWindow;
+      return catOk && winOk;
+    });
+    document.getElementById("offersCountLabel").textContent = `${filtered.length} of ${state.offers.length} offers`;
+
+    if (!filtered.length) {
+      body.innerHTML = `<tr><td colspan="10"><div class="empty-state"><strong>No offers match filter</strong>Adjust category or time window above.</div></td></tr>`;
+      return;
+    }
+    body.innerHTML = filtered.map((o) => {
+      const margin = Number(o.price) - Number(o.agent_kes || 0);
+      const winLabel = o.time_window === "all_day" ? "All day" : o.time_window;
+      return `
+        <tr>
+          <td><strong>${esc(o.name)}</strong><div class="muted mono" style="font-size:11px;">${esc(o.validity || "")}</div></td>
+          <td style="text-transform:capitalize;">${esc(o.category)}</td>
+          <td class="right mono">${fmtNum(o.price)}</td>
+          <td class="right mono">${fmtNum(o.agent_kes)}</td>
+          <td class="right mono ${margin >= 0 ? "st-ok" : "st-danger"}">+${fmtNum(margin)}</td>
+          <td class="mono muted">${esc(winLabel)}</td>
+          <td class="mono">SIM ${Number(o.sim_slot)}</td>
+          <td class="mono muted" style="font-size:11px;">${esc(o.ussd_code)}</td>
+          <td class="${o.active ? "st-ok" : "muted"}">${o.active ? "Active" : "Paused"}</td>
+          <td class="right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-toggle-offer="${Number(o.id)}" data-next-active="${o.active ? "false" : "true"}">${o.active ? "Disable" : "Enable"}</button>
+            <button class="btn btn-secondary btn-sm" data-edit-offer="${Number(o.id)}">Edit</button>
+          </td>
+        </tr>
       `;
+    }).join("");
+  }
 
-      box.appendChild(item);
+  function renderStats() {
+    const cats = state.stats.by_category || [];
+    const maxRev = Math.max(1, ...cats.map((c) => Number(c.revenue_kes || 0)));
+    const barsEl = document.getElementById("categoryBars");
+    if (!cats.length) {
+      barsEl.innerHTML = `<div class="empty-state"><strong>No fulfilled data yet</strong>Category revenue breakdown will populate once orders are fulfilled.</div>`;
+    } else {
+      barsEl.innerHTML = cats.map((c) => {
+        const rev = Number(c.revenue_kes || 0);
+        const pct = Math.round((rev / maxRev) * 100);
+        const margin = rev - Number(c.agent_kes || 0);
+        return `
+          <div class="bar-row">
+            <div class="bar-top">
+              <strong style="text-transform:capitalize;">${esc(c.category)}</strong>
+              <span class="mono muted">${fmtNum(c.fulfilled)} fulfilled · KSh ${fmtNum(rev)} · +${fmtNum(margin)}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    const dailyBody = document.getElementById("dailyStatsBody");
+    const daily = state.stats.daily || [];
+    if (!daily.length) {
+      dailyBody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><strong>No daily history</strong>Daily totals will appear automatically.</div></td></tr>`;
+    } else {
+      dailyBody.innerHTML = daily.map((d) => `
+        <tr>
+          <td class="mono">${esc(d.day)}</td>
+          <td class="right mono">${fmtNum(d.orders)}</td>
+          <td class="right mono">${fmtNum(d.revenue_kes)}</td>
+          <td class="right mono st-ok">+${fmtNum(d.profit_kes)}</td>
+        </tr>
+      `).join("");
+    }
+
+    const clientsBody = document.getElementById("clientsBody");
+    if (!state.clients.length) {
+      clientsBody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No clients yet</strong>Customer MSISDNs aggregate automatically from orders.</div></td></tr>`;
+    } else {
+      clientsBody.innerHTML = state.clients.map((c) => `
+        <tr>
+          <td class="mono">${esc(c.phone)}</td>
+          <td>${esc(c.name || "—")}</td>
+          <td>${esc(c.last_offer || "—")}</td>
+          <td class="right mono">${fmtNum(c.order_count)}</td>
+          <td class="right mono">${fmtNum(c.total_kes)}</td>
+          <td class="mono muted">${esc(fmtTime(c.last_seen))}</td>
+        </tr>
+      `).join("");
+    }
+
+    const resBody = document.getElementById("resellersBody");
+    if (!state.resellers.length) {
+      resBody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><strong>No resellers registered</strong>Sub-agent accounts registered via /api/resellers/register appear here.</div></td></tr>`;
+    } else {
+      resBody.innerHTML = state.resellers.map((r) => `
+        <tr>
+          <td><strong>${esc(r.name)}</strong></td>
+          <td class="mono">${esc(r.phone)}</td>
+          <td class="${statusClass(r.status)}" style="text-transform:capitalize;">${esc(r.status)}</td>
+          <td class="right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-reseller-id="${Number(r.id)}" data-reseller-status="approved">Approve</button>
+            <button class="btn btn-danger btn-sm" data-reseller-id="${Number(r.id)}" data-reseller-status="suspended">Suspend</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+  }
+
+  function renderSettings() {
+    const s = state.settings || {};
+    document.getElementById("setSmsParse").setAttribute("aria-checked", String(Boolean(s.sms_auto_parse_enabled)));
+    document.getElementById("setAccessFallback").setAttribute("aria-checked", String(Boolean(s.accessibility_fallback_enabled)));
+    document.getElementById("setRouteB").setAttribute("aria-checked", String(Boolean(s.aggregator_route_b_enabled)));
+    document.getElementById("setSimData").value = String(s.active_sim_data || 1);
+    document.getElementById("setSimTunukiwa").value = String(s.active_sim_tunukiwa || 2);
+    document.getElementById("setWakeLock").value = String(s.wake_lock_seconds || 25);
+    document.getElementById("setMaxRetries").value = String(s.max_retries ?? 2);
+
+    const clEl = document.getElementById("keepAliveChecklist");
+    clEl.innerHTML = REDMI_CHECKLIST.map((item) => {
+      const checked = Boolean(checklistState[item.id]);
+      return `
+        <label class="check-row ${checked ? "check-done" : ""}">
+          <input type="checkbox" data-check-id="${esc(item.id)}" ${checked ? "checked" : ""}>
+          <div>
+            <div class="check-title">${esc(item.title)}</div>
+            <div class="check-desc">${esc(item.desc)}</div>
+          </div>
+        </label>
+      `;
+    }).join("");
+    const doneCount = REDMI_CHECKLIST.filter((i) => checklistState[i.id]).length;
+    document.getElementById("checklistCount").textContent = `${doneCount} / ${REDMI_CHECKLIST.length} done`;
+
+    const logsBody = document.getElementById("syncLogsBody");
+    if (!state.syncLogs.length) {
+      logsBody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No sync events yet</strong>Device queue syncs and Daraja C2B confirmations are audited here.</div></td></tr>`;
+    } else {
+      logsBody.innerHTML = state.syncLogs.map((l) => `
+        <tr>
+          <td class="mono muted">${esc(fmtTime(l.created_at))}</td>
+          <td class="mono">${esc(l.trans_id || "—")}</td>
+          <td class="mono">${esc(l.device_id)}</td>
+          <td class="muted">${esc(l.direction)}</td>
+          <td class="${statusClass(l.sync_state)}">${esc(statusLabel(l.sync_state))}</td>
+          <td>${esc(l.message || "")}</td>
+        </tr>
+      `).join("");
+    }
+  }
+
+  async function loadOverview() {
+    const data = await api("/api/admin/overview");
+    state.overview = data;
+    state.settings = data.settings || state.settings;
+    renderOverview();
+  }
+
+  async function loadOffers() {
+    const data = await api("/api/offers");
+    state.offers = data.offers || [];
+    renderOffers();
+    renderQuickOfferSelect();
+  }
+
+  async function loadOrders() {
+    const qs = new URLSearchParams();
+    if (state.orderStatus !== "all") qs.set("status", state.orderStatus);
+    if (state.orderSync !== "all") qs.set("sync_state", state.orderSync);
+    if (state.orderQuery.trim()) qs.set("q", state.orderQuery.trim());
+    const data = await api("/api/orders?" + qs.toString());
+    state.orders = data.orders || [];
+    renderOrders();
+  }
+
+  async function loadStatsAndClients() {
+    const [statsData, clientsData, resellersData] = await Promise.all([
+      api("/api/admin/stats"),
+      api("/api/admin/clients"),
+      api("/api/admin/resellers")
+    ]);
+    state.stats = statsData;
+    state.clients = clientsData.clients || [];
+    state.resellers = resellersData.resellers || [];
+    renderStats();
+  }
+
+  async function loadSettingsAndLogs() {
+    const [settingsData, logsData] = await Promise.all([
+      api("/api/admin/settings"),
+      api("/api/admin/sync-logs")
+    ]);
+    state.settings = settingsData.settings || {};
+    state.syncLogs = logsData.logs || [];
+    renderSettings();
+  }
+
+  async function refreshAll() {
+    try {
+      await Promise.all([loadOverview(), loadOffers()]);
+      if (currentScreen === "orders") await loadOrders();
+      if (currentScreen === "stats") await loadStatsAndClients();
+      if (currentScreen === "settings") await loadSettingsAndLogs();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function enterDashboard(phone) {
+    document.getElementById("sideAdminPhone").textContent = phone || "";
+    document.getElementById("authView").classList.add("hidden");
+    document.getElementById("appView").classList.remove("hidden");
+    switchScreen("home");
+    await refreshAll();
+  }
+
+  async function checkBootstrap() {
+    try {
+      const info = await api("/api/admin/bootstrap-status");
+      if (info.needs_bootstrap) {
+        document.getElementById("loginForm").classList.add("hidden");
+        document.getElementById("bootstrapForm").classList.remove("hidden");
+      } else {
+        document.getElementById("loginForm").classList.remove("hidden");
+        document.getElementById("bootstrapForm").classList.add("hidden");
+      }
+    } catch (err) {
+      setAuthBanner("Unable to reach server status: " + err.message, true);
+    }
+  }
+
+  // Event bindings
+  document.getElementById("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setAuthBanner("");
+    const phone = document.getElementById("loginPhone").value.trim();
+    const password = document.getElementById("loginPassword").value;
+    try {
+      const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+      authToken = data.token;
+      await enterDashboard(data.phone || phone);
+    } catch (err) {
+      setAuthBanner(err.message, true);
+    }
+  });
+
+  document.getElementById("bootstrapForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setAuthBanner("");
+    const phone = document.getElementById("bootPhone").value.trim();
+    const password = document.getElementById("bootPassword").value;
+    try {
+      const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
+      authToken = data.token;
+      toast("Admin account claimed for Scanford Zion Enterprise.", "ok");
+      await enterDashboard(data.phone || phone);
+    } catch (err) {
+      setAuthBanner(err.message, true);
+    }
+  });
+
+  document.getElementById("logoutBtn").addEventListener("click", () => {
+    authToken = "";
+    document.getElementById("appView").classList.add("hidden");
+    document.getElementById("authView").classList.remove("hidden");
+    document.getElementById("loginPassword").value = "";
+    checkBootstrap();
+  });
+
+  document.getElementById("refreshBtn").addEventListener("click", async () => {
+    await refreshAll();
+    toast("Dashboard synced.");
+  });
+
+  document.querySelectorAll("[data-screen]").forEach((btn) => {
+    btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-screen")));
+  });
+  document.querySelectorAll("[data-goto]").forEach((btn) => {
+    btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-goto")));
+  });
+
+  document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
+    const next = e.currentTarget.getAttribute("aria-checked") !== "true";
+    try {
+      const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ master_enabled: next }) });
+      state.settings = data.settings;
+      if (state.overview) state.overview.settings = data.settings;
+      renderOverview();
+      toast(next ? "Auto-fulfillment enabled." : "Auto-fulfillment paused.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("qfPhone").addEventListener("input", updateUssdPreview);
+  document.getElementById("qfOffer").addEventListener("change", updateUssdPreview);
+  document.getElementById("qfCopyBtn").addEventListener("click", async () => {
+    const code = document.getElementById("qfUssdPreview").textContent;
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("USSD code copied: " + code, "ok");
+    } catch {
+      toast("Copy failed — select code manually.", "error");
+    }
+  });
+
+  document.getElementById("quickDialForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const customer_phone = document.getElementById("qfPhone").value.trim();
+    const offer_id = Number(document.getElementById("qfOffer").value);
+    try {
+      const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone, offer_id }) });
+      toast("Queued Quick BF: " + data.ussd, "ok");
+      document.getElementById("qfPhone").value = "";
+      updateUssdPreview();
+      await loadOverview();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Orders filters & actions
+  document.getElementById("orderStatusTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-status]");
+    if (!btn) return;
+    state.orderStatus = btn.getAttribute("data-status");
+    document.querySelectorAll("#orderStatusTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    loadOrders();
+  });
+  document.getElementById("orderSyncFilter").addEventListener("change", (e) => {
+    state.orderSync = e.target.value;
+    loadOrders();
+  });
+  let searchTimer;
+  document.getElementById("orderSearch").addEventListener("input", (e) => {
+    clearTimeout(searchTimer);
+    state.orderQuery = e.target.value;
+    searchTimer = setTimeout(loadOrders, 220);
+  });
+  document.getElementById("ordersBody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-retry-id]");
+    if (!btn) return;
+    const id = Number(btn.getAttribute("data-retry-id"));
+    try {
+      await api(`/api/orders/${id}/retry`, { method: "PATCH" });
+      toast("Order queued for retry.", "ok");
+      await Promise.all([loadOrders(), loadOverview()]);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    const header = ["TransID", "MSISDN", "Offer", "Amount_KES", "Agent_KES", "Channel", "Status", "SyncState"];
+    const lines = state.orders.map((o) =>
+      [o.trans_id || o.order_reference, o.customer_phone, o.offer_name, o.amount, o.agent_kes, o.channel, o.status, o.sync_state]
+        .map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")
+    );
+    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "scanford-zion-orders.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast("Exported orders CSV.", "ok");
+  });
+
+  // Offers filters & modal actions
+  document.getElementById("offerCatTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cat]");
+    if (!btn) return;
+    state.offerCategory = btn.getAttribute("data-cat");
+    document.querySelectorAll("#offerCatTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderOffers();
+  });
+  document.getElementById("offerWindowFilter").addEventListener("change", (e) => {
+    state.offerWindow = e.target.value;
+    renderOffers();
+  });
+
+  document.getElementById("offersBody").addEventListener("click", async (e) => {
+    const toggleBtn = e.target.closest("[data-toggle-offer]");
+    if (toggleBtn) {
+      const id = Number(toggleBtn.getAttribute("data-toggle-offer"));
+      const active = toggleBtn.getAttribute("data-next-active") === "true";
+      try {
+        await api(`/api/admin/offers/${id}/active`, { method: "PATCH", body: JSON.stringify({ active }) });
+        toast(active ? "Offer enabled." : "Offer disabled.", "ok");
+        await loadOffers();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+      return;
+    }
+    const editBtn = e.target.closest("[data-edit-offer]");
+    if (editBtn) {
+      const id = Number(editBtn.getAttribute("data-edit-offer"));
+      const offer = state.offers.find((o) => Number(o.id) === id);
+      if (!offer) return;
+      document.getElementById("eoId").value = offer.id;
+      document.getElementById("eoName").value = offer.name;
+      document.getElementById("eoPrice").value = offer.price;
+      document.getElementById("eoAgent").value = offer.agent_kes;
+      document.getElementById("eoWindow").value = offer.time_window;
+      document.getElementById("eoSim").value = String(offer.sim_slot);
+      document.getElementById("eoUssd").value = offer.ussd_code;
+      document.getElementById("editOfferModal").classList.remove("hidden");
+    }
+  });
+
+  function closeModal() {
+    document.getElementById("editOfferModal").classList.add("hidden");
+  }
+  document.getElementById("closeOfferModalBtn").addEventListener("click", closeModal);
+  document.getElementById("cancelOfferModalBtn").addEventListener("click", closeModal);
+  document.getElementById("editOfferForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = Number(document.getElementById("eoId").value);
+    try {
+      await api(`/api/admin/offers/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: document.getElementById("eoName").value.trim(),
+          price: Number(document.getElementById("eoPrice").value),
+          agent_kes: Number(document.getElementById("eoAgent").value),
+          time_window: document.getElementById("eoWindow").value,
+          sim_slot: Number(document.getElementById("eoSim").value),
+          ussd_code: document.getElementById("eoUssd").value.trim()
+        })
+      });
+      closeModal();
+      toast("Offer updated.", "ok");
+      await loadOffers();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Resellers actions
+  document.getElementById("resellersBody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-reseller-id]");
+    if (!btn) return;
+    const id = Number(btn.getAttribute("data-reseller-id"));
+    const status = btn.getAttribute("data-reseller-status");
+    try {
+      await api(`/api/admin/resellers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+      toast("Reseller status updated.", "ok");
+      await loadStatsAndClients();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Settings switches & save
+  ["setSmsParse", "setAccessFallback", "setRouteB"].forEach((id) => {
+    document.getElementById(id).addEventListener("click", (e) => {
+      const cur = e.currentTarget.getAttribute("aria-checked") === "true";
+      e.currentTarget.setAttribute("aria-checked", String(!cur));
     });
-  } catch (error) {
-    box.textContent = "Could not load resellers: " + error.message;
-  }
-}
+  });
 
-async function updateReseller(id, status) {
-  if (!confirm("Change reseller status to " + status + "?")) return;
+  document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+    try {
+      const payload = {
+        sms_auto_parse_enabled: document.getElementById("setSmsParse").getAttribute("aria-checked") === "true",
+        accessibility_fallback_enabled: document.getElementById("setAccessFallback").getAttribute("aria-checked") === "true",
+        aggregator_route_b_enabled: document.getElementById("setRouteB").getAttribute("aria-checked") === "true",
+        active_sim_data: Number(document.getElementById("setSimData").value),
+        active_sim_tunukiwa: Number(document.getElementById("setSimTunukiwa").value),
+        wake_lock_seconds: Number(document.getElementById("setWakeLock").value),
+        max_retries: Number(document.getElementById("setMaxRetries").value)
+      };
+      const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify(payload) });
+      state.settings = data.settings;
+      if (state.overview) state.overview.settings = data.settings;
+      renderOverview();
+      toast("Settings saved.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 
-  try {
-    await request("/api/admin/resellers/" + id + "/status", {
-      method: "PATCH",
-      body: JSON.stringify({ status })
-    });
+  document.getElementById("checkDarajaBtn").addEventListener("click", async () => {
+    try {
+      const data = await api("/api/admin/daraja-check");
+      toast(data.message || "Daraja credentials OK.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 
-    alert("Reseller status updated.");
-    await loadResellers();
-  } catch (error) {
-    alert("Could not update reseller: " + error.message);
-  }
-}
+  document.getElementById("keepAliveChecklist").addEventListener("change", (e) => {
+    const id = e.target.getAttribute("data-check-id");
+    if (!id) return;
+    checklistState[id] = e.target.checked;
+    renderSettings();
+  });
 
-(async function restoreLogin() {
-  if (!token) return;
-
-  try {
-    await openDashboard();
-  } catch (error) {
-    token = "";
-    sessionStorage.removeItem("adminToken");
-  }
+  checkBootstrap();
 })();
 </script>
-
 </body>
 </html>

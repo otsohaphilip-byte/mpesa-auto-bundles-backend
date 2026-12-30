@@ -1,0 +1,30 @@
+name = "scanford-zion-bingwa-auto"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+# Pure Web-standard APIs (fetch, crypto.subtle, Response) — nodejs_compat intentionally omitted.
+
+[vars]
+ENTERPRISE_NAME = "Scanford Zion Enterprise"
+MPESA_TILL = "1731432"
+MPESA_SHORTCODE = "1260696"
+DARAJA_BASE_URL = "https://sandbox.safaricom.co.ke"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scanford_zion_bingwa_db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/health", "/logo.png", "/app-logo.png", "/admin", "/"]
+
+# Secrets (set via `wrangler secret put <NAME>`, never commit values):
+# - JWT_SECRET
+# - ADMIN_PHONE
+# - ADMIN_PASSWORD
+# - DARAJA_CONSUMER_KEY
+# - DARAJA_CONSUMER_SECRET
+# - DEVICE_SYNC_TOKEN (optional dedicated Android device Bearer token)
+# - ALLOWED_ORIGIN (optional exact CORS origin for cross-origin dashboards)

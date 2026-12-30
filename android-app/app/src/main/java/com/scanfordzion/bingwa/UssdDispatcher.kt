@@ -1,0 +1,82 @@
+package com.scanfordzion.bingwa
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import android.util.Log
+
+/**
+ * Primary single-shot Bingwa Flash dispatcher using TelephonyManager.sendUssdRequest() (API 26+)
+ * with explicit SIM slot selection. Falls back to AccessibilityService ONLY on failure or when
+ * the carrier responds with a multi-step interactive menu.
+ */
+class UssdDispatcher(private val context: Context) {
+
+    interface Callback {
+        fun onSuccess(transId: String, responseText: String, channel: String)
+        fun onFailure(transId: String, error: String, triggerAccessibilityFallback: Boolean)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun sendSingleShot(
+        transId: String,
+        ussdCode: String,
+        simSlot: Int,
+        allowAccessibilityFallback: Boolean,
+        callback: Callback
+    ) {
+        val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        val telephony = resolveSimTelephony(baseTelephony, simSlot)
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        try {
+            telephony.sendUssdRequest(
+                ussdCode,
+                object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(
+                        telephonyManager: TelephonyManager?,
+                        request: String?,
+                        response: CharSequence?
+                    ) {
+                        val text = response?.toString().orEmpty()
+                        Log.i("UssdDispatcher", "[$transId] USSD OK: $text")
+                        callback.onSuccess(transId, text, "ussd_single_shot")
+                    }
+
+                    override fun onReceiveUssdResponseFailed(
+                        telephonyManager: TelephonyManager?,
+                        request: String?,
+                        failureCode: Int
+                    ) {
+                        val msg = "sendUssdRequest failed (code=$failureCode)"
+                        Log.w("UssdDispatcher", "[$transId] $msg")
+                        if (allowAccessibilityFallback) {
+                            BingwaAccessibilityService.enqueueFallbackDialog(transId, ussdCode)
+                        }
+                        callback.onFailure(transId, msg, allowAccessibilityFallback)
+                    }
+                },
+                mainHandler
+            )
+        } catch (ex: Exception) {
+            val msg = ex.message ?: "USSD dispatch exception"
+            Log.e("UssdDispatcher", "[$transId] $msg", ex)
+            callback.onFailure(transId, msg, allowAccessibilityFallback)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveSimTelephony(base: TelephonyManager, simSlot: Int): TelephonyManager {
+        return try {
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+            val index = (simSlot - 1).coerceIn(0, 1)
+            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(index)
+            if (info != null) base.createForSubscriptionId(info.subscriptionId) else base
+        } catch (_: Exception) {
+            base
+        }
+    }
+}
