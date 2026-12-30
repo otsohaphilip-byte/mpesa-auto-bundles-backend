@@ -182,9 +182,62 @@ function getCurrentEatWindow() {
   return eatHour >= 19 && eatHour < 23 ? "7pm-11pm" : "12am-7pm";
 }
 
+function normalizeUssdTemplate(template) {
+  return String(template || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
+}
+
 function expandUssd(template, msisdn) {
   const local = formatLocalPhone(msisdn);
-  return String(template || "*180*1*1*{PHONE}#").replaceAll("{PHONE}", local);
+  return String(template || "*180*1*1*BF#")
+    .replaceAll("{PHONE}", local)
+    .replace(/\bBF\b/g, local);
+}
+
+function validateOfferInput(raw, fallbackIndex = 1) {
+  const name = String(raw?.name || "").trim();
+  const category = String(raw?.category || "").trim().toLowerCase();
+  const price = Number(raw?.price);
+  const agentKes = Number(raw?.agent_kes ?? 0);
+  const timeWindow = String(raw?.time_window || "all_day").trim();
+  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
+  const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
+  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
+  const active = raw?.active === undefined ? true : Boolean(raw.active);
+  const code = String(raw?.code || `BF_${category.toUpperCase()}_${price}_${fallbackIndex}`)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, "_")
+    .slice(0, 64);
+
+  if (!name || name.length > 120) throw new Error(`Row ${fallbackIndex}: offer name is required.`);
+  if (!["data", "tunukiwa", "sms", "minutes"].includes(category)) {
+    throw new Error(`Row ${fallbackIndex}: category must be data, tunukiwa, sms, or minutes.`);
+  }
+  if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: price must be a positive number.`);
+  }
+  if (!Number.isFinite(agentKes) || agentKes < 0 || agentKes > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: agent_kes must be zero or positive.`);
+  }
+  if (!["12am-7pm", "7pm-11pm", "all_day"].includes(timeWindow)) {
+    throw new Error(`Row ${fallbackIndex}: time_window must be 12am-7pm, 7pm-11pm, or all_day.`);
+  }
+  if (!/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
+    throw new Error(`Row ${fallbackIndex}: ussd_code contains unsupported characters.`);
+  }
+
+  return {
+    code,
+    name,
+    category,
+    price,
+    agent_kes: agentKes,
+    ussd_code: ussdCode,
+    time_window: timeWindow,
+    sim_slot: simSlot,
+    validity,
+    active
+  };
 }
 
 async function readJson(request) {
@@ -944,6 +997,113 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", order: updated });
   }
 
+  if (path === "/api/admin/offers/import" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const list = Array.isArray(body) ? body : body.offers;
+    if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
+      return sendError(request, env, 400, "Provide a JSON array containing 1 to 200 offers.");
+    }
+    const validated = [];
+    const activeKeys = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      let item;
+      try {
+        item = validateOfferInput(list[i], i + 1);
+      } catch (err) {
+        return sendError(request, env, 400, err.message);
+      }
+      if (item.active) {
+        const key = `${item.price}|${item.time_window}`;
+        if (activeKeys.has(key)) {
+          return sendError(request, env, 409, `Duplicate active price/window (${item.price} KES · ${item.time_window}) in import.`);
+        }
+        activeKeys.add(key);
+      }
+      validated.push(item);
+    }
+
+    const statements = validated.map((item) =>
+      env.DB.prepare(
+        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
+         ON CONFLICT(code) DO UPDATE SET
+           name = excluded.name,
+           category = excluded.category,
+           price = excluded.price,
+           agent_kes = excluded.agent_kes,
+           ussd_code = excluded.ussd_code,
+           time_window = excluded.time_window,
+           sim_slot = excluded.sim_slot,
+           validity = excluded.validity,
+           active = excluded.active,
+           updated_at = datetime('now')`
+      ).bind(
+        item.code,
+        item.name,
+        item.category,
+        item.price,
+        item.agent_kes,
+        item.ussd_code,
+        item.time_window,
+        item.sim_slot,
+        item.validity,
+        item.active ? 1 : 0
+      )
+    );
+    await env.DB.batch(statements);
+    await logSyncEvent(env, {
+      deviceId: "admin-console",
+      direction: "admin_action",
+      syncState: "synced",
+      message: `Imported ${validated.length} offers (BF template normalized)`
+    });
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
+    return jsonResponse(request, env, {
+      status: "OK",
+      imported: validated.length,
+      offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))
+    });
+  }
+
+  if (path === "/api/admin/offers/reset-seed" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const statements = BINGWA_OFFERS.map((item) =>
+      env.DB.prepare(
+        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
+         ON CONFLICT(code) DO UPDATE SET
+           name = excluded.name,
+           category = excluded.category,
+           price = excluded.price,
+           agent_kes = excluded.agent_kes,
+           ussd_code = excluded.ussd_code,
+           time_window = excluded.time_window,
+           sim_slot = excluded.sim_slot,
+           validity = excluded.validity,
+           active = excluded.active,
+           updated_at = datetime('now')`
+      ).bind(
+        item.code,
+        item.name,
+        item.category,
+        item.price,
+        item.agent_kes,
+        item.ussd_code,
+        item.time_window,
+        item.sim_slot,
+        item.validity,
+        item.active ? 1 : 0
+      )
+    );
+    await env.DB.batch(statements);
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
+    return jsonResponse(request, env, {
+      status: "OK",
+      offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))
+    });
+  }
+
   const offerPatchMatch = path.match(/^\/api\/admin\/offers\/(\d+)$/);
   if (offerPatchMatch && method === "PATCH") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
@@ -957,7 +1117,7 @@ async function handleApi(request, env, url) {
     const newWindow = ["12am-7pm", "7pm-11pm", "all_day"].includes(body.time_window) ? body.time_window : existing.time_window;
     const newSim = Number(body.sim_slot) === 2 ? 2 : Number(body.sim_slot) === 1 ? 1 : existing.sim_slot;
     const newActive = typeof body.active === "boolean" ? (body.active ? 1 : 0) : existing.active;
-    const newUssd = typeof body.ussd_code === "string" && body.ussd_code.trim() ? body.ussd_code.trim() : existing.ussd_code;
+    const newUssd = typeof body.ussd_code === "string" && body.ussd_code.trim() ? normalizeUssdTemplate(body.ussd_code) : existing.ussd_code;
 
     if (!Number.isFinite(newPrice) || newPrice <= 0 || !Number.isFinite(newAgent) || newAgent < 0) {
       return sendError(request, env, 400, "Invalid price or agent KES value.");

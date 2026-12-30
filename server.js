@@ -84,10 +84,64 @@ function normalizePhone(phone) {
   return "254" + digits;
 }
 
+function normalizeUssdTemplate(template) {
+  return String(template || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
+}
+
 function expandUssd(template, msisdn) {
   const digits = String(msisdn || "").replace(/\D/g, "");
   const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : digits;
-  return String(template || "*180*1*1*{PHONE}#").replaceAll("{PHONE}", local);
+  return String(template || "*180*1*1*BF#")
+    .replaceAll("{PHONE}", local)
+    .replace(/\bBF\b/g, local);
+}
+
+function validateOfferInput(raw, fallbackIndex = 1) {
+  const name = String(raw?.name || "").trim();
+  const category = String(raw?.category || "").trim().toLowerCase();
+  const price = Number(raw?.price);
+  const agentKes = Number(raw?.agent_kes ?? 0);
+  const timeWindow = String(raw?.time_window || "all_day").trim();
+  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
+  const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
+  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
+  const active = raw?.active === undefined ? true : Boolean(raw.active);
+  const code = String(raw?.code || `BF_${category.toUpperCase()}_${price}_${fallbackIndex}`)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, "_")
+    .slice(0, 64);
+
+  if (!name || name.length > 120) throw new Error(`Row ${fallbackIndex}: offer name is required.`);
+  if (!["data", "tunukiwa", "sms", "minutes"].includes(category)) {
+    throw new Error(`Row ${fallbackIndex}: category must be data, tunukiwa, sms, or minutes.`);
+  }
+  if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: price must be a positive number.`);
+  }
+  if (!Number.isFinite(agentKes) || agentKes < 0 || agentKes > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: agent_kes must be zero or positive.`);
+  }
+  if (!["12am-7pm", "7pm-11pm", "all_day"].includes(timeWindow)) {
+    throw new Error(`Row ${fallbackIndex}: time_window must be 12am-7pm, 7pm-11pm, or all_day.`);
+  }
+  if (!/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
+    throw new Error(`Row ${fallbackIndex}: ussd_code contains unsupported characters.`);
+  }
+
+  return {
+    code,
+    name,
+    category,
+    price,
+    agent_kes: agentKes,
+    ussd_code: ussdCode,
+    time_window: timeWindow,
+    sim_slot: simSlot,
+    validity,
+    active,
+    approval_status: "approved"
+  };
 }
 
 function getCurrentEatWindow() {
@@ -563,6 +617,50 @@ app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
   res.json({ status: "OK", order });
 });
 
+app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : req.body?.offers;
+  if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
+    return sendError(res, 400, "Provide a JSON array containing 1 to 200 offers.");
+  }
+  const validated = [];
+  const activeKeys = new Set();
+  for (let i = 0; i < list.length; i += 1) {
+    let item;
+    try {
+      item = validateOfferInput(list[i], i + 1);
+    } catch (err) {
+      return sendError(res, 400, err.message);
+    }
+    if (item.active) {
+      const key = `${item.price}|${item.time_window}`;
+      if (activeKeys.has(key)) {
+        return sendError(res, 409, `Duplicate active price/window (${item.price} KES · ${item.time_window}) in import.`);
+      }
+      activeKeys.add(key);
+    }
+    validated.push(item);
+  }
+  for (const item of validated) {
+    const existing = store.offers.find((o) => o.code === item.code);
+    if (existing) {
+      Object.assign(existing, item);
+    } else {
+      store.offers.push({ id: store.nextOfferId++, ...item });
+    }
+  }
+  store.offers.sort((a, b) => a.category.localeCompare(b.category) || a.price - b.price);
+  logSync(null, "admin-console", "admin_action", "synced", `Imported ${validated.length} offers (BF template normalized)`);
+  res.json({ status: "OK", imported: validated.length, offers: store.offers });
+});
+
+app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, async (_req, res) => {
+  const mod = await import("./src/offers-data.js");
+  store.offers = mod.BINGWA_OFFERS.map((o) => ({ ...o }));
+  store.nextOfferId = Math.max(32, ...store.offers.map((o) => o.id + 1));
+  logSync(null, "admin-console", "admin_action", "synced", "Restored canonical 31 Bingwa Sokoni seed offers");
+  res.json({ status: "OK", offers: store.offers });
+});
+
 app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   const offer = store.offers.find((o) => o.id === Number(req.params.id));
   if (!offer) return sendError(res, 404, "Offer not found.");
@@ -580,7 +678,7 @@ app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   offer.agent_kes = nextAgent;
   offer.time_window = nextWindow;
   if (Number(b.sim_slot) === 1 || Number(b.sim_slot) === 2) offer.sim_slot = Number(b.sim_slot);
-  if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = b.ussd_code.trim();
+  if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = normalizeUssdTemplate(b.ussd_code);
   if (typeof b.active === "boolean") offer.active = b.active;
   res.json({ status: "OK", offer });
 });

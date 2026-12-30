@@ -1,226 +1,350 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scanford Zion Enterprise — Bingwa Auto Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SCANFORDZION ENTERPRISE — Bingwa Flash Console</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --canvas: #f4f6f8;
-    --surface: #ffffff;
-    --surface-subtle: #f8fafc;
-    --border: #e2e8f0;
-    --border-strong: #cbd5e1;
-    --text: #0f172a;
-    --text-muted: #475569;
-    --text-soft: #64748b;
-    --accent: #0b7a43;
-    --accent-hover: #096437;
-    --accent-soft: #ecfdf3;
-    --ok: #15803d;
-    --warn: #b45309;
-    --danger: #b91c1c;
-    --danger-hover: #991b1b;
-    --radius: 10px;
+  /* ==============================
+     DUAL THEME TOKENS (DARK DEFAULT: LIQUID GLASS)
+     ============================== */
+  :root,
+  html[data-theme="dark"] {
+    --bg: #050911;
+    --bg-glow-1: rgba(16, 185, 129, 0.16);
+    --bg-glow-2: rgba(34, 211, 238, 0.13);
+    --glass: rgba(13, 21, 36, 0.68);
+    --glass-strong: rgba(11, 18, 32, 0.86);
+    --glass-subtle: rgba(30, 41, 59, 0.42);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-strong: rgba(148, 163, 184, 0.28);
+    --text: #f8fafc;
+    --text-muted: #cbd5e1;
+    --text-soft: #94a3b8;
+    --accent: #10b981;
+    --accent-2: #22d3ee;
+    --accent-hover: #059669;
+    --accent-soft: rgba(16, 185, 129, 0.14);
+    --accent-glow: 0 0 22px rgba(16, 185, 129, 0.34), 0 0 42px rgba(34, 211, 238, 0.14);
+    --accent-grad: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --danger-bg: rgba(239, 68, 68, 0.12);
+    --danger-border: rgba(248, 113, 113, 0.35);
+    --row-hover: rgba(148, 163, 184, 0.06);
+    --input-bg: rgba(7, 12, 22, 0.72);
+    --shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+    --radius: 14px;
     --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
+  html[data-theme="light"] {
+    --bg: #eef2f6;
+    --bg-glow-1: rgba(16, 185, 129, 0.12);
+    --bg-glow-2: rgba(6, 182, 212, 0.11);
+    --glass: rgba(255, 255, 255, 0.80);
+    --glass-strong: rgba(255, 255, 255, 0.94);
+    --glass-subtle: rgba(241, 245, 249, 0.85);
+    --border: rgba(15, 23, 42, 0.10);
+    --border-strong: rgba(15, 23, 42, 0.20);
+    --text: #0f172a;
+    --text-muted: #334155;
+    --text-soft: #475569;
+    --accent: #059669;
+    --accent-2: #0891b2;
+    --accent-hover: #047857;
+    --accent-soft: rgba(5, 150, 105, 0.11);
+    --accent-glow: 0 6px 20px rgba(5, 150, 105, 0.24);
+    --accent-grad: linear-gradient(135deg, #059669 0%, #0891b2 100%);
+    --ok: #047857;
+    --warn: #b45309;
+    --danger: #b91c1c;
+    --danger-bg: rgba(220, 38, 38, 0.08);
+    --danger-border: rgba(220, 38, 38, 0.28);
+    --row-hover: rgba(15, 23, 42, 0.03);
+    --input-bg: rgba(255, 255, 255, 0.96);
+    --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+  }
+
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--canvas); color: var(--text); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
-  button, input, select, textarea { font-family: inherit; font-size: 13px; }
-  button { cursor: pointer; transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease; }
-  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100vh;
+    background: var(--bg);
+    background-image:
+      radial-gradient(64rem 34rem at 12% -6%, var(--bg-glow-1), transparent 62%),
+      radial-gradient(56rem 32rem at 92% 4%, var(--bg-glow-2), transparent 60%);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select, textarea { font-family: inherit; font-size: 13px; color: var(--text); }
+  button { cursor: pointer; transition: transform 140ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease, opacity 140ms ease; }
+  button:active { transform: scale(0.985); }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--accent-2); outline-offset: 2px;
+  }
   .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   .num { font-variant-numeric: tabular-nums; }
   .hidden { display: none !important; }
-  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Frosted glass card primitive */
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
 
   /* Buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    min-height: 36px; padding: 7px 14px; border-radius: 7px; border: 1px solid transparent;
+    min-height: 36px; padding: 7px 14px; border-radius: 9px; border: 1px solid transparent;
     font-weight: 600; white-space: nowrap; flex-shrink: 0;
   }
-  .btn-primary { background: var(--accent); color: #fff; }
-  .btn-primary:hover { background: var(--accent-hover); }
-  .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
-  .btn-secondary:hover { background: var(--surface-subtle); }
-  .btn-danger { background: var(--surface); color: var(--danger); border-color: #fecaca; }
-  .btn-danger:hover { background: #fef2f2; }
-  .btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+  .btn-primary {
+    background: var(--accent-grad); color: #ffffff;
+    box-shadow: 0 4px 16px rgba(16, 185, 129, 0.28);
+  }
+  .btn-primary:hover { filter: brightness(1.06); box-shadow: var(--accent-glow); }
+  .btn-secondary {
+    background: var(--glass-subtle); color: var(--text); border-color: var(--border-strong);
+  }
+  .btn-secondary:hover { border-color: var(--accent-2); }
+  .btn-danger {
+    background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);
+  }
+  .btn-danger:hover { filter: brightness(1.08); }
+  .btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 7px; }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
   /* Inputs */
   .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
-  .input, .select {
-    width: 100%; min-height: 38px; padding: 8px 11px; border-radius: 7px;
-    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  .input, .select, .textarea {
+    width: 100%; min-height: 38px; padding: 8px 11px; border-radius: 9px;
+    border: 1px solid var(--border-strong); background: var(--input-bg); color: var(--text);
   }
-  .input:focus, .select:focus { border-color: var(--accent); }
+  .textarea { min-height: 180px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--accent-2); }
+  .select option { background: #0f172a; color: #f8fafc; }
+  html[data-theme="light"] .select option { background: #ffffff; color: #0f172a; }
 
   /* Auth Shell */
-  .auth-wrap {
-    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px;
-  }
-  .auth-panel {
-    width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 12px; padding: 32px;
-  }
-  .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .auth-panel { width: 100%; max-width: 440px; padding: 30px; }
+  .auth-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
   .logo-box {
-    width: 44px; height: 44px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
-    background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 16px;
+    width: 46px; height: 46px; border-radius: 12px; overflow: hidden; flex-shrink: 0;
+    background: var(--accent-grad); color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 15px; box-shadow: 0 0 20px rgba(16, 185, 129, 0.25);
   }
   .logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .auth-title { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; }
-  .auth-meta { margin: 2px 0 0; font-size: 12px; color: var(--text-soft); }
-  .auth-fields { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+  .auth-title { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: 0.01em; }
+  .auth-meta { margin: 3px 0 0; font-size: 12px; color: var(--text-soft); }
+  .auth-fields { display: flex; flex-direction: column; gap: 13px; margin-top: 16px; }
   .auth-note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-soft); }
-  .banner { padding: 10px 12px; border-radius: 7px; font-size: 13px; margin-bottom: 14px; }
-  .banner-error { background: #fef2f2; color: var(--danger); border: 1px solid #fecaca; }
-  .banner-ok { background: var(--accent-soft); color: var(--ok); border: 1px solid #bbf7d0; }
-  .banner-info { background: #f8fafc; color: var(--text-muted); border: 1px solid var(--border); }
+  .banner { padding: 10px 12px; border-radius: 9px; font-size: 13px; margin-bottom: 12px; }
+  .banner-error { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+  .banner-ok { background: var(--accent-soft); color: var(--ok); border: 1px solid rgba(16, 185, 129, 0.35); }
+  .banner-info { background: var(--glass-subtle); color: var(--text-muted); border: 1px solid var(--border); }
 
   /* App Shell */
-  .app-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+  .app-shell { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-height: 100vh; }
   .sidebar {
-    background: var(--surface); border-right: 1px solid var(--border);
+    background: var(--glass-strong); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    border-right: 1px solid var(--border);
     display: flex; flex-direction: column; padding: 20px 14px; position: sticky; top: 0; height: 100vh;
   }
-  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 20px; border-bottom: 1px solid var(--border); }
-  .side-brand .logo-box { width: 34px; height: 34px; font-size: 13px; }
-  .side-brand-name { font-size: 14px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .nav-list { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; flex: 1; }
+  .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 4px 18px; border-bottom: 1px solid var(--border); }
+  .side-brand .logo-box { width: 36px; height: 36px; font-size: 13px; border-radius: 10px; }
+  .side-brand-name { font-size: 13px; font-weight: 800; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-list { display: flex; flex-direction: column; gap: 5px; margin-top: 16px; flex: 1; }
   .nav-btn {
-    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 12px;
-    border-radius: 7px; border: 0; background: transparent; color: var(--text-muted);
-    font-weight: 500; text-align: left; white-space: nowrap;
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 41px; padding: 8px 12px;
+    border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text-soft);
+    font-weight: 600; text-align: left; white-space: nowrap;
   }
-  .nav-btn:hover { background: var(--surface-subtle); color: var(--text); }
-  .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nav-btn:hover { background: var(--glass-subtle); color: var(--text); }
+  .nav-btn.active {
+    background: var(--accent-soft); color: var(--ok);
+    border-color: rgba(16, 185, 129, 0.35);
+    box-shadow: inset 0 0 14px rgba(16, 185, 129, 0.12);
+  }
   .nav-btn svg { width: 17px; height: 17px; flex-shrink: 0; }
   .side-foot { border-top: 1px solid var(--border); padding: 14px 6px 0; font-size: 12px; color: var(--text-soft); }
-  .side-foot strong { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+  .side-foot strong { display: block; color: var(--text); font-weight: 700; margin-bottom: 2px; font-size: 12px; }
 
   .main-col { display: flex; flex-direction: column; min-width: 0; }
   .topbar {
-    background: var(--surface); border-bottom: 1px solid var(--border);
-    padding: 0 24px; height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 24px;
-    position: sticky; top: 0; z-index: 20;
+    background: var(--glass-strong); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px; height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    position: sticky; top: 0; z-index: 25;
   }
   .topbar-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
-  .topbar-crumb .root { color: var(--text-soft); white-space: nowrap; }
+  .topbar-crumb .root { color: var(--text-soft); white-space: nowrap; font-weight: 600; }
   .topbar-crumb .sep { color: var(--border-strong); }
   .topbar-crumb .current { color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-  .sync-readout { font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ok); }
-  .sync-readout.offline { color: var(--warn); }
+  .sync-readout { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--ok); }
+  .sync-readout.warn { color: var(--warn); }
+  .sync-readout.danger { color: var(--danger); }
 
-  .content { padding: 24px; max-width: 1280px; width: 100%; }
-  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
-  .page-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .content { padding: 22px 24px 32px; max-width: 1320px; width: 100%; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+  .page-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--text-soft); }
 
-  /* Single-elevation surfaces */
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+  .panel { padding: 20px; }
   .panel-flush { padding: 0; overflow: hidden; }
-  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
   .panel-title { margin: 0; font-size: 15px; font-weight: 700; }
   .panel-meta { font-size: 12px; color: var(--text-soft); }
 
   /* Grids */
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
-  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
-  .kpi-label { font-size: 12px; font-weight: 600; color: var(--text-soft); margin-bottom: 6px; }
-  .kpi-value { font-size: 26px; font-weight: 700; letter-spacing: -0.025em; font-family: var(--font-mono); font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .kpi-foot { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .kpi { padding: 18px; }
+  .kpi-label { font-size: 12px; font-weight: 600; color: var(--text-soft); margin-bottom: 8px; }
+  .kpi-value {
+    font-size: 28px; font-weight: 700; letter-spacing: -0.03em;
+    font-family: var(--font-mono); font-variant-numeric: tabular-nums; line-height: 1.1;
+    color: var(--text);
+  }
+  .kpi-value.accent { color: var(--ok); }
+  .kpi-value.cyan { color: var(--accent-2); }
+  .kpi-foot { margin-top: 8px; font-size: 12px; color: var(--text-soft); }
 
-  .split-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; margin-bottom: 20px; align-items: stretch; }
-  .equal-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
-  .form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .split-2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; margin-bottom: 18px; align-items: stretch; }
+  .equal-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
   .form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
-  /* Master Toggle Row */
+  /* Glowing Master Control Slider */
+  .master-hero {
+    display: flex; flex-direction: column; justify-content: space-between;
+    background:
+      linear-gradient(155deg, rgba(16, 185, 129, 0.10) 0%, rgba(13, 21, 36, 0.72) 55%, rgba(34, 211, 238, 0.08) 100%);
+  }
+  html[data-theme="light"] .master-hero {
+    background:
+      linear-gradient(155deg, rgba(5, 150, 105, 0.09) 0%, rgba(255, 255, 255, 0.88) 55%, rgba(8, 145, 178, 0.08) 100%);
+  }
   .master-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
     padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
   }
-  .master-state { font-size: 15px; font-weight: 700; margin: 0 0 2px; }
+  .master-state { font-size: 18px; font-weight: 800; margin: 0 0 4px; letter-spacing: -0.015em; }
   .master-desc { font-size: 13px; color: var(--text-soft); margin: 0; }
+  .master-status-line { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--accent-2); }
+
+  .master-switch {
+    position: relative; width: 68px; height: 36px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: rgba(71, 85, 105, 0.45);
+    flex-shrink: 0; padding: 0;
+  }
+  .master-switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 28px; height: 28px;
+    border-radius: 50%; background: #f8fafc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .master-switch[aria-checked="true"] {
+    background: var(--accent-grad); border-color: rgba(52, 211, 153, 0.7);
+    box-shadow: var(--accent-glow);
+  }
+  .master-switch[aria-checked="true"]::after { transform: translateX(32px); }
+
+  /* Standard Settings Switch */
   .switch {
-    position: relative; width: 50px; height: 28px; border-radius: 999px;
-    border: 0; background: #cbd5e1; flex-shrink: 0; padding: 0;
+    position: relative; width: 48px; height: 26px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: rgba(71, 85, 105, 0.45);
+    flex-shrink: 0; padding: 0;
   }
   .switch::after {
-    content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
-    border-radius: 50%; background: #fff; transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+    border-radius: 50%; background: #fff; transition: transform 170ms cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"] {
+    background: var(--accent-grad); border-color: rgba(52, 211, 153, 0.6);
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+  }
   .switch[aria-checked="true"]::after { transform: translateX(22px); }
 
   /* Health Strip */
-  .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-  .health-item-label { font-size: 12px; color: var(--text-soft); margin-bottom: 3px; }
-  .health-item-val { font-size: 13px; font-weight: 600; color: var(--text); }
+  .health-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .health-item-label { font-size: 11px; font-weight: 600; color: var(--text-soft); margin-bottom: 3px; }
+  .health-item-val { font-size: 13px; font-weight: 700; color: var(--text); }
   .health-item-val.ok { color: var(--ok); }
   .health-item-val.warn { color: var(--warn); }
   .health-item-val.danger { color: var(--danger); }
 
-  /* Segmented Controls / Filter Tabs */
+  /* Quick BF Card accent */
+  .quick-bf-card {
+    background:
+      linear-gradient(160deg, rgba(34, 211, 238, 0.08) 0%, rgba(13, 21, 36, 0.72) 60%);
+  }
+  html[data-theme="light"] .quick-bf-card {
+    background: linear-gradient(160deg, rgba(8, 145, 178, 0.07) 0%, rgba(255, 255, 255, 0.90) 60%);
+  }
+
+  /* Segmented Controls */
   .segmented {
-    display: inline-flex; align-items: center; gap: 2px; padding: 3px;
-    background: var(--canvas); border: 1px solid var(--border); border-radius: 8px; flex-wrap: wrap;
+    display: inline-flex; align-items: center; gap: 3px; padding: 3px;
+    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 10px; flex-wrap: wrap;
   }
   .seg-btn {
-    border: 0; background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 600;
-    padding: 6px 11px; border-radius: 6px; white-space: nowrap; min-height: 30px;
+    border: 1px solid transparent; background: transparent; color: var(--text-soft);
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 7px; white-space: nowrap; min-height: 30px;
   }
   .seg-btn:hover { color: var(--text); }
-  .seg-btn.active { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+  .seg-btn.active {
+    background: var(--accent-soft); color: var(--ok);
+    border-color: rgba(16, 185, 129, 0.35);
+  }
 
-  /* Toolbar */
-  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-  .search-box { max-width: 300px; flex: 1; min-width: 200px; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .search-box { max-width: 280px; flex: 1; min-width: 180px; }
 
   /* Tables */
-  .table-wrap { width: 100%; overflow-x: auto; }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   table { width: 100%; border-collapse: collapse; min-width: 680px; }
   th {
-    text-align: left; font-size: 12px; font-weight: 600; color: var(--text-soft);
-    padding: 11px 16px; border-bottom: 1px solid var(--border); background: var(--surface-subtle);
+    text-align: left; font-size: 11px; font-weight: 700; color: var(--text-soft);
+    padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--glass-subtle);
     white-space: nowrap;
   }
-  td {
-    padding: 11px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text);
-    vertical-align: middle;
-  }
+  td { padding: 11px 14px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text); vertical-align: middle; }
   tbody tr:last-child td { border-bottom: 0; }
-  tbody tr:hover td { background: #f8fafc; }
+  tbody tr:hover td { background: var(--row-hover); }
   .right { text-align: right; }
   .muted { color: var(--text-soft); }
   .st-ok { color: var(--ok); font-weight: 600; }
   .st-warn { color: var(--warn); font-weight: 600; }
   .st-danger { color: var(--danger); font-weight: 600; }
-  .empty-state { padding: 36px 20px; text-align: center; color: var(--text-soft); }
+  .empty-state { padding: 34px 18px; text-align: center; color: var(--text-soft); }
   .empty-state strong { display: block; color: var(--text); font-size: 14px; margin-bottom: 4px; }
 
-  /* USSD preview strip */
+  /* USSD Preview Strip */
   .ussd-box {
-    margin-top: 12px; padding: 10px 12px; border-radius: 7px;
-    background: var(--surface-subtle); border: 1px solid var(--border);
+    margin-top: 2px; padding: 10px 12px; border-radius: 9px;
+    background: var(--input-bg); border: 1px solid rgba(34, 211, 238, 0.28);
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
   }
-  .ussd-code { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); word-break: break-all; }
+  .ussd-code { font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--accent-2); word-break: break-all; }
 
   /* Settings rows */
   .setting-row {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 14px 0; border-bottom: 1px solid var(--border);
+    padding: 13px 0; border-bottom: 1px solid var(--border);
   }
   .setting-row:last-child { border-bottom: 0; }
   .setting-title { font-size: 13px; font-weight: 600; color: var(--text); }
@@ -228,7 +352,8 @@
 
   /* Checklist */
   .check-row {
-    display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); cursor: pointer;
+    display: flex; align-items: flex-start; gap: 11px; padding: 11px 0;
+    border-bottom: 1px solid var(--border); cursor: pointer;
   }
   .check-row:last-child { border-bottom: 0; }
   .check-row input[type="checkbox"] { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
@@ -236,36 +361,35 @@
   .check-desc { font-size: 12px; color: var(--text-soft); margin-top: 2px; }
   .check-done .check-title { color: var(--ok); }
 
-  /* Category Bar Chart */
+  /* Bar Chart */
   .bar-row { margin-bottom: 14px; }
   .bar-row:last-child { margin-bottom: 0; }
-  .bar-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
-  .bar-track { height: 8px; background: var(--canvas); border-radius: 4px; overflow: hidden; }
-  .bar-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width 220ms ease; }
+  .bar-top { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+  .bar-track { height: 8px; background: var(--glass-subtle); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent-grad); border-radius: 999px; transition: width 240ms ease; }
 
-  /* Modal */
+  /* Modals */
   .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
-    display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60;
+    position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 70;
   }
-  .modal {
-    width: 100%; max-width: 480px; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 12px; padding: 24px;
-  }
-  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .modal { width: 100%; max-width: 520px; padding: 22px; max-height: 90vh; overflow-y: auto; }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
   .modal-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
-  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
   /* Toast */
-  .toast-stack { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 80; }
+  .toast-stack { position: fixed; bottom: 72px; right: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 90; }
   .toast {
-    background: var(--text); color: #fff; padding: 10px 14px; border-radius: 8px;
-    font-size: 13px; max-width: 340px; border: 1px solid #334155;
+    background: var(--glass-strong); backdrop-filter: blur(16px); color: var(--text);
+    padding: 10px 14px; border-radius: 10px; font-size: 13px; max-width: 340px;
+    border: 1px solid var(--border-strong); box-shadow: var(--shadow);
   }
-  .toast.error { background: var(--danger); border-color: #ef4444; }
-  .toast.ok { background: var(--accent); border-color: #16a34a; }
+  .toast.error { border-color: var(--danger-border); color: var(--danger); }
+  .toast.ok { border-color: rgba(16, 185, 129, 0.5); color: var(--ok); }
 
-  /* Mobile bottom nav */
+  /* Mobile bottom tabs (compact for Redmi 14C, <= 60px) */
   .mobile-nav { display: none; }
 
   @media (max-width: 1080px) {
@@ -274,21 +398,35 @@
     .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 780px) {
-    .app-shell { grid-template-columns: 1fr; padding-bottom: 64px; }
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 66px; }
     .sidebar { display: none; }
-    .topbar { padding: 0 14px; height: 54px; }
-    .content { padding: 14px; }
-    .form-grid-3, .form-grid-2 { grid-template-columns: 1fr; }
+    .topbar { padding: 0 12px; height: 52px; }
+    .topbar-crumb .root, .topbar-crumb .sep { display: none; }
+    .content { padding: 12px 12px 24px; }
+    .panel { padding: 14px; }
+    .panel-flush { padding: 0; }
+    .kpi-grid { gap: 10px; }
+    .kpi { padding: 13px; }
+    .kpi-value { font-size: 22px; }
+    .form-grid-2 { grid-template-columns: 1fr; }
+    .page-title { font-size: 19px; }
     .mobile-nav {
       display: grid; grid-template-columns: repeat(5, 1fr);
-      position: fixed; left: 0; right: 0; bottom: 0; height: 58px;
-      background: var(--surface); border-top: 1px solid var(--border); z-index: 40;
+      position: fixed; left: 0; right: 0; bottom: 0;
+      height: calc(58px + env(safe-area-inset-bottom));
+      padding-bottom: env(safe-area-inset-bottom);
+      background: var(--glass-strong);
+      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      border-top: 1px solid var(--border);
+      z-index: 45;
     }
     .mobile-nav button {
-      border: 0; background: transparent; color: var(--text-soft); font-size: 11px; font-weight: 600;
-      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px;
+      border: 0; background: transparent; color: var(--text-soft);
+      font-size: 11px; font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      padding: 4px 2px;
     }
-    .mobile-nav button.active { color: var(--accent); }
+    .mobile-nav button.active { color: var(--ok); }
     .mobile-nav svg { width: 18px; height: 18px; }
   }
 </style>
@@ -297,14 +435,14 @@
 
 <!-- AUTH SCREEN -->
 <section id="authView" class="auth-wrap">
-  <div class="auth-panel">
+  <div class="auth-panel glass">
     <div class="auth-brand">
       <div class="logo-box" id="authLogoBox">
-        <img src="/logo.png" alt="Scanford Zion Enterprise logo" referrerpolicy="no-referrer" id="authLogoImg">
+        <img src="/logo.png" alt="SCANFORDZION ENTERPRISE logo" referrerpolicy="no-referrer" id="authLogoImg">
       </div>
       <div>
-        <h1 class="auth-title">Scanford Zion Enterprise</h1>
-        <p class="auth-meta">Till <span class="mono">1731432</span> · Shortcode <span class="mono">1260696</span> · Bingwa Auto</p>
+        <h1 class="auth-title">SCANFORDZION ENTERPRISE</h1>
+        <p class="auth-meta">Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Bingwa Flash</p>
       </div>
     </div>
 
@@ -324,7 +462,7 @@
 
     <form id="bootstrapForm" class="auth-fields hidden">
       <div class="banner banner-info">
-        First-run setup: create your administrator phone and password to claim this preview instance. Setting <span class="mono">ADMIN_PASSWORD</span> in Worker secrets overrides it.
+        First-run setup: claim your admin phone and password for this preview instance. Configured <span class="mono">ADMIN_PASSWORD</span> secrets always override it.
       </div>
       <div class="field">
         <label for="bootPhone">Admin phone number</label>
@@ -338,7 +476,7 @@
     </form>
 
     <div class="auth-note">
-      Cloudflare Worker + D1 sync console for Safaricom Bingwa Sokoni automation. Session tokens are kept in memory only.
+      Cloudflare Worker + D1 sync console with offline Redmi 14C SMS ledger. Auth tokens remain strictly in memory.
     </div>
   </div>
 </section>
@@ -348,36 +486,36 @@
   <aside class="sidebar">
     <div class="side-brand">
       <div class="logo-box" id="sideLogoBox">
-        <img src="/logo.png" alt="Scanford Zion Enterprise" referrerpolicy="no-referrer" id="sideLogoImg">
+        <img src="/logo.png" alt="SCANFORDZION ENTERPRISE" referrerpolicy="no-referrer" id="sideLogoImg">
       </div>
-      <div class="side-brand-name">Scanford Zion</div>
+      <div class="side-brand-name">SCANFORDZION</div>
     </div>
 
     <nav class="nav-list" aria-label="Primary navigation">
       <button class="nav-btn active" data-screen="home">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-        <span>Home & Control</span>
+        <span>Home</span>
       </button>
       <button class="nav-btn" data-screen="orders">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-        <span>Orders & Ledger</span>
+        <span>Orders</span>
       </button>
       <button class="nav-btn" data-screen="offers">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>
-        <span>Offers Catalog</span>
+        <span>Offers</span>
       </button>
       <button class="nav-btn" data-screen="stats">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>
-        <span>Stats & Clients</span>
+        <span>Stats</span>
       </button>
       <button class="nav-btn" data-screen="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span>Settings & Redmi 14C</span>
+        <span>Settings</span>
       </button>
     </nav>
 
     <div class="side-foot">
-      <strong>Scanford Zion Enterprise</strong>
+      <strong>SCANFORDZION ENTERPRISE</strong>
       <div>Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span></div>
       <div id="sideAdminPhone" class="mono" style="margin-top:4px;"></div>
     </div>
@@ -386,12 +524,12 @@
   <div class="main-col">
     <header class="topbar">
       <div class="topbar-crumb">
-        <span class="root">Bingwa Auto</span>
+        <span class="root">Bingwa Flash</span>
         <span class="sep">/</span>
-        <span class="current" id="topbarTitle">Home & Control</span>
+        <span class="current" id="topbarTitle">Home</span>
       </div>
       <div class="topbar-actions">
-        <span class="sync-readout" id="syncBadge">Sync ready</span>
+        <span class="sync-readout" id="syncBadge">Online · D1 Synced</span>
         <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
         <button class="btn btn-danger btn-sm" id="logoutBtn">Sign out</button>
       </div>
@@ -403,18 +541,19 @@
         <div class="page-head">
           <div>
             <h2 class="page-title">Dispatch Control</h2>
-            <p class="page-sub">Scanford Zion Enterprise · Till <span class="mono">1731432</span> · Shortcode <span class="mono">1260696</span> · Active window <span class="mono" id="activeWindowText">12am-7pm</span></p>
+            <p class="page-sub">SCANFORDZION ENTERPRISE · Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Window <span class="mono" id="activeWindowText">12am-7pm</span></p>
           </div>
         </div>
 
         <div class="split-2">
-          <div class="panel">
+          <div class="glass panel master-hero">
             <div class="master-row">
               <div>
                 <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
-                <p class="master-desc">Automatically matches incoming M-Pesa Till payments and dispatches single-shot Bingwa Flash USSD codes.</p>
+                <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
+                <div class="master-status-line" id="liveNetD1Status">Network Online · Checking sync layer...</div>
               </div>
-              <button type="button" class="switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
+              <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
             </div>
             <div class="health-strip">
               <div>
@@ -426,7 +565,7 @@
                 <div class="health-item-val" id="healthDaraja">Not configured</div>
               </div>
               <div>
-                <div class="health-item-label">SIM Slots</div>
+                <div class="health-item-label">SIM Routing</div>
                 <div class="health-item-val mono" id="healthSims">SIM 1 / SIM 2</div>
               </div>
               <div>
@@ -436,15 +575,15 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="glass panel quick-bf-card">
             <div class="panel-head">
               <h3 class="panel-title">Quick BF Dial</h3>
-              <span class="panel-meta">Single-shot queue dispatch</span>
+              <span class="panel-meta mono">BF / {PHONE} alias</span>
             </div>
             <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
               <div class="form-grid-2">
                 <div class="field">
-                  <label for="qfPhone">Customer phone</label>
+                  <label for="qfPhone">Customer MSISDN</label>
                   <input id="qfPhone" class="input mono" type="tel" placeholder="0712345678" required>
                 </div>
                 <div class="field">
@@ -462,41 +601,41 @@
         </div>
 
         <div class="kpi-grid">
-          <div class="kpi">
+          <div class="glass kpi">
             <div class="kpi-label">Fulfilled Orders</div>
-            <div class="kpi-value" id="kpiFulfilled">0</div>
+            <div class="kpi-value accent" id="kpiFulfilled">0</div>
             <div class="kpi-foot"><span class="num" id="kpiTotal">0</span> total ledger rows</div>
           </div>
-          <div class="kpi">
+          <div class="glass kpi">
             <div class="kpi-label">Revenue (KSh)</div>
             <div class="kpi-value" id="kpiRevenue">0</div>
-            <div class="kpi-foot">Agent cost KSh <span class="mono" id="kpiCost">0</span></div>
+            <div class="kpi-foot">Agent KES <span class="mono" id="kpiCost">0</span></div>
           </div>
-          <div class="kpi">
+          <div class="glass kpi">
             <div class="kpi-label">Net Margin (KSh)</div>
-            <div class="kpi-value" id="kpiProfit">0</div>
-            <div class="kpi-foot"><span class="num" id="kpiOfferCount">31</span> catalog offers active</div>
+            <div class="kpi-value cyan" id="kpiProfit">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiOfferCount">31</span> active catalog offers</div>
           </div>
-          <div class="kpi">
+          <div class="glass kpi">
             <div class="kpi-label">Queue & Exceptions</div>
             <div class="kpi-value" id="kpiQueue">0</div>
             <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
           </div>
         </div>
 
-        <div class="panel panel-flush">
-          <div class="panel-head" style="padding:18px 20px 0;">
+        <div class="glass panel panel-flush">
+          <div class="panel-head" style="padding:16px 18px 0;">
             <h3 class="panel-title">Recent Dispatch Activity</h3>
-            <button class="btn btn-secondary btn-sm" data-goto="orders">Open full ledger</button>
+            <button class="btn btn-secondary btn-sm" data-goto="orders">Open ledger</button>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:10px;">
             <table>
               <thead>
                 <tr>
                   <th>TransID</th>
                   <th>Customer</th>
                   <th>Offer</th>
-                  <th class="right">Amount</th>
+                  <th class="right">KSh</th>
                   <th>Status</th>
                   <th>Sync</th>
                 </tr>
@@ -507,19 +646,19 @@
         </div>
       </section>
 
-      <!-- SCREEN 2: ORDERS / LEDGER -->
+      <!-- SCREEN 2: ORDERS & SYNC LEDGER -->
       <section id="screen-orders" class="hidden">
         <div class="page-head">
           <div>
             <h2 class="page-title">Orders & Sync Ledger</h2>
-            <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SMS logs and Cloudflare D1.</p>
+            <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SQLite and Cloudflare D1.</p>
           </div>
           <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
         </div>
 
-        <div class="panel panel-flush">
-          <div style="padding:16px 20px; border-bottom:1px solid var(--border);">
-            <div class="toolbar" style="margin-bottom:0;">
+        <div class="glass panel panel-flush">
+          <div style="padding:14px 16px; border-bottom:1px solid var(--border);">
+            <div class="toolbar">
               <div class="segmented" id="orderStatusTabs">
                 <button class="seg-btn active" data-status="all">All</button>
                 <button class="seg-btn" data-status="queued">Queued</button>
@@ -544,7 +683,7 @@
                 <tr>
                   <th>TransID</th>
                   <th>MSISDN</th>
-                  <th>Offer & Window</th>
+                  <th>Offer & SIM</th>
                   <th class="right">KSh</th>
                   <th>Channel</th>
                   <th>Status</th>
@@ -563,27 +702,34 @@
         <div class="page-head">
           <div>
             <h2 class="page-title">Offers Catalog</h2>
-            <p class="page-sub">31 Bingwa Sokoni offers with unique selling prices, agent KES cost, time windows, and SIM slot routing.</p>
+            <p class="page-sub">31 Bingwa Sokoni offers standardized on <span class="mono">BF</span> (<span class="mono">{PHONE}</span> alias supported).</p>
           </div>
-          <span class="panel-meta mono" id="offersCountLabel">31 offers</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export JSON</button>
+            <button class="btn btn-secondary btn-sm" id="openImportModalBtn">Import JSON</button>
+            <button class="btn btn-secondary btn-sm" id="resetSeedBtn">Reset 31 seed</button>
+          </div>
         </div>
 
-        <div class="panel panel-flush">
-          <div style="padding:16px 20px; border-bottom:1px solid var(--border);">
-            <div class="toolbar" style="margin-bottom:0;">
+        <div class="glass panel panel-flush">
+          <div style="padding:14px 16px; border-bottom:1px solid var(--border);">
+            <div class="toolbar">
               <div class="segmented" id="offerCatTabs">
-                <button class="seg-btn active" data-cat="all">All (31)</button>
-                <button class="seg-btn" data-cat="data">Data</button>
-                <button class="seg-btn" data-cat="tunukiwa">Tunukiwa</button>
-                <button class="seg-btn" data-cat="sms">SMS</button>
-                <button class="seg-btn" data-cat="minutes">Minutes</button>
+                <button class="seg-btn active" data-cat="all" id="catTabAll">All (31)</button>
+                <button class="seg-btn" data-cat="data" id="catTabData">Data (10)</button>
+                <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (8)</button>
+                <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (6)</button>
+                <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (7)</button>
               </div>
-              <select id="offerWindowFilter" class="select" style="width:170px; min-height:36px;">
-                <option value="all">All windows</option>
-                <option value="12am-7pm">12am-7pm</option>
-                <option value="7pm-11pm">7pm-11pm</option>
-                <option value="all_day">All day</option>
-              </select>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="panel-meta mono" id="offersCountLabel">31 offers</span>
+                <select id="offerWindowFilter" class="select" style="width:150px; min-height:36px;">
+                  <option value="all">All windows</option>
+                  <option value="all_day">All day</option>
+                  <option value="12am-7pm">12am-7pm</option>
+                  <option value="7pm-11pm">7pm-11pm</option>
+                </select>
+              </div>
             </div>
           </div>
           <div class="table-wrap">
@@ -597,7 +743,7 @@
                   <th class="right">Margin</th>
                   <th>Window</th>
                   <th>SIM</th>
-                  <th>USSD Code</th>
+                  <th>USSD (BF)</th>
                   <th>State</th>
                   <th class="right">Actions</th>
                 </tr>
@@ -613,12 +759,12 @@
         <div class="page-head">
           <div>
             <h2 class="page-title">Statistics & Clients</h2>
-            <p class="page-sub">Category margins, daily fulfillment throughput, top repeat MSISDNs, and reseller approvals.</p>
+            <p class="page-sub">Category margins, daily fulfillment totals, repeat MSISDNs, and reseller approvals.</p>
           </div>
         </div>
 
         <div class="equal-2">
-          <div class="panel">
+          <div class="glass panel">
             <div class="panel-head">
               <h3 class="panel-title">Revenue by Category</h3>
               <span class="panel-meta">Fulfilled orders only</span>
@@ -626,12 +772,12 @@
             <div id="categoryBars"></div>
           </div>
 
-          <div class="panel panel-flush">
-            <div class="panel-head" style="padding:18px 20px 0;">
+          <div class="glass panel panel-flush">
+            <div class="panel-head" style="padding:16px 18px 0;">
               <h3 class="panel-title">Daily Performance</h3>
-              <span class="panel-meta">Latest 14 active days</span>
+              <span class="panel-meta">Latest 14 days</span>
             </div>
-            <div class="table-wrap" style="margin-top:12px;">
+            <div class="table-wrap" style="margin-top:10px;">
               <table style="min-width:420px;">
                 <thead>
                   <tr>
@@ -647,12 +793,12 @@
           </div>
         </div>
 
-        <div class="panel panel-flush" style="margin-bottom:20px;">
-          <div class="panel-head" style="padding:18px 20px 0;">
+        <div class="glass panel panel-flush" style="margin-bottom:18px;">
+          <div class="panel-head" style="padding:16px 18px 0;">
             <h3 class="panel-title">Top Clients by MSISDN</h3>
             <span class="panel-meta">Sorted by fulfilled spend</span>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:10px;">
             <table>
               <thead>
                 <tr>
@@ -669,12 +815,12 @@
           </div>
         </div>
 
-        <div class="panel panel-flush">
-          <div class="panel-head" style="padding:18px 20px 0;">
+        <div class="glass panel panel-flush">
+          <div class="panel-head" style="padding:16px 18px 0;">
             <h3 class="panel-title">Reseller Accounts</h3>
             <span class="panel-meta">Approve or suspend sub-agents</span>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:10px;">
             <table>
               <thead>
                 <tr>
@@ -695,22 +841,33 @@
         <div class="page-head">
           <div>
             <h2 class="page-title">Settings & Redmi 14C Keep-Alive</h2>
-            <p class="page-sub">Configure USSD fulfillment defaults, Route B aggregator hook, Daraja verification, and HyperOS battery hardening.</p>
+            <p class="page-sub">Appearance, USSD routing defaults, Route B hook, Daraja check, and 7-item HyperOS checklist.</p>
           </div>
           <button class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
         </div>
 
         <div class="equal-2">
-          <div class="panel">
+          <div class="glass panel">
             <div class="panel-head">
-              <h3 class="panel-title">Automation & SIM Routing</h3>
-              <span class="panel-meta">Saved to D1</span>
+              <h3 class="panel-title">Appearance & Automation</h3>
+              <span class="panel-meta">Synced to D1</span>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Interface theme</div>
+                <div class="setting-desc">Switch between Bingwa Flash dark frosted glass and crisp light mode.</div>
+              </div>
+              <div class="segmented" id="themeSwitcher">
+                <button type="button" class="seg-btn active" data-theme-choice="dark">Dark</button>
+                <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
+              </div>
             </div>
 
             <div class="setting-row">
               <div>
                 <div class="setting-title">SMS_RECEIVED offline parser</div>
-                <div class="setting-desc">Parse Safaricom M-Pesa confirmation SMS locally into SQLite with TransID deduplication.</div>
+                <div class="setting-desc">Parse Safaricom M-Pesa SMS into local SQLite with TransID deduplication.</div>
               </div>
               <button type="button" class="switch" id="setSmsParse" role="switch" aria-checked="true"></button>
             </div>
@@ -718,7 +875,7 @@
             <div class="setting-row">
               <div>
                 <div class="setting-title">Accessibility fallback</div>
-                <div class="setting-desc">Use AccessibilityService only if TelephonyManager.sendUssdRequest fails or returns multi-step prompt.</div>
+                <div class="setting-desc">Trigger AccessibilityService only if sendUssdRequest fails or opens a menu.</div>
               </div>
               <button type="button" class="switch" id="setAccessFallback" role="switch" aria-checked="true"></button>
             </div>
@@ -726,12 +883,12 @@
             <div class="setting-row">
               <div>
                 <div class="setting-title">Route B aggregator adapter</div>
-                <div class="setting-desc">Disabled by default. Enables future fulfillWithAggregator(order) testing hook on Android.</div>
+                <div class="setting-desc">Disabled by default. Future fulfillWithAggregator(order) hook on Android.</div>
               </div>
               <button type="button" class="switch" id="setRouteB" role="switch" aria-checked="false"></button>
             </div>
 
-            <div class="form-grid-2" style="margin-top:16px;">
+            <div class="form-grid-2" style="margin-top:14px;">
               <div class="field">
                 <label for="setSimData">Data / SMS default SIM slot</label>
                 <select id="setSimData" class="select">
@@ -761,21 +918,21 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="glass panel">
             <div class="panel-head">
-              <h3 class="panel-title">Redmi 14C (HyperOS) Keep-Alive Checklist</h3>
+              <h3 class="panel-title">Redmi 14C (HyperOS) Checklist</h3>
               <span class="panel-meta mono" id="checklistCount">0 / 7 done</span>
             </div>
             <div id="keepAliveChecklist"></div>
           </div>
         </div>
 
-        <div class="panel panel-flush">
-          <div class="panel-head" style="padding:18px 20px 0;">
-            <h3 class="panel-title">Recent Sync Audit Logs</h3>
+        <div class="glass panel panel-flush">
+          <div class="panel-head" style="padding:16px 18px 0;">
+            <h3 class="panel-title">Sync Audit Logs</h3>
             <span class="panel-meta">Cloudflare D1 & Android queue events</span>
           </div>
-          <div class="table-wrap" style="margin-top:12px;">
+          <div class="table-wrap" style="margin-top:10px;">
             <table>
               <thead>
                 <tr>
@@ -795,7 +952,7 @@
     </main>
   </div>
 
-  <!-- Mobile Bottom Nav (compact <= 58px) -->
+  <!-- Compact 5-Tab Bottom Bar for Redmi 14C -->
   <nav class="mobile-nav" aria-label="Mobile navigation">
     <button class="active" data-screen="home">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -814,7 +971,7 @@
       <span>Stats</span>
     </button>
     <button data-screen="settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
       <span>Settings</span>
     </button>
   </nav>
@@ -822,7 +979,7 @@
 
 <!-- Offer Edit Modal -->
 <div id="editOfferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editOfferTitle">
-  <div class="modal">
+  <div class="modal glass">
     <div class="modal-head">
       <h3 id="editOfferTitle">Edit Bingwa Sokoni Offer</h3>
       <button type="button" class="btn btn-secondary btn-sm" id="closeOfferModalBtn">Close</button>
@@ -845,9 +1002,9 @@
         <div class="field">
           <label for="eoWindow">Active time window</label>
           <select id="eoWindow" class="select">
+            <option value="all_day">All day</option>
             <option value="12am-7pm">12am-7pm</option>
             <option value="7pm-11pm">7pm-11pm</option>
-            <option value="all_day">All day</option>
           </select>
         </div>
         <div class="field">
@@ -859,14 +1016,44 @@
         </div>
       </div>
       <div class="field">
-        <label for="eoUssd">Single-shot USSD template</label>
-        <input id="eoUssd" class="input mono" required>
+        <label for="eoUssd">USSD template (BF standard, {PHONE} alias accepted)</label>
+        <input id="eoUssd" class="input mono" placeholder="*180*1*1*BF#" required>
+      </div>
+      <div class="ussd-box">
+        <span class="ussd-code" id="eoUssdPreview">*180*1*1*0712345678#</span>
+        <span class="panel-meta">Live preview</span>
       </div>
       <div class="modal-foot">
         <button type="button" class="btn btn-secondary" id="cancelOfferModalBtn">Cancel</button>
         <button type="submit" class="btn btn-primary">Save offer</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- Offers JSON Import Modal -->
+<div id="importOffersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importOffersTitle">
+  <div class="modal glass">
+    <div class="modal-head">
+      <h3 id="importOffersTitle">Import Offers JSON</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="closeImportModalBtn">Close</button>
+    </div>
+    <p class="page-sub" style="margin-bottom:10px;">
+      Paste a JSON array (up to 200 offers) or upload a <span class="mono">.json</span> file. Any <span class="mono">{PHONE}</span> placeholders are automatically normalized to <span class="mono">BF</span>.
+    </p>
+    <div class="field" style="margin-bottom:10px;">
+      <label for="importFileInput">Load JSON file (optional)</label>
+      <input id="importFileInput" class="input" type="file" accept=".json,application/json">
+    </div>
+    <div class="field">
+      <label for="importJsonArea">Offers JSON payload</label>
+      <textarea id="importJsonArea" class="textarea" placeholder='[{"code":"BF_DATA_1GB_1H","name":"1GB 1 Hour","category":"data","price":19,"agent_kes":15,"ussd_code":"*180*1*1*BF#","time_window":"12am-7pm","sim_slot":1,"validity":"1 Hour","active":true}]'></textarea>
+    </div>
+    <div id="importBanner" class="banner hidden" style="margin-top:10px;"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" id="cancelImportModalBtn">Cancel</button>
+      <button type="button" class="btn btn-primary" id="submitImportBtn">Validate & Import</button>
+    </div>
   </div>
 </div>
 
@@ -877,6 +1064,8 @@
   // Auth token kept strictly in JS memory (never localStorage / sessionStorage).
   let authToken = "";
   let currentScreen = "home";
+  const THEME_KEY = "sz_ui_theme";
+
   let state = {
     overview: null,
     settings: {},
@@ -894,23 +1083,37 @@
   };
 
   const SCREEN_TITLES = {
-    home: "Home & Control",
-    orders: "Orders & Ledger",
-    offers: "Offers Catalog",
-    stats: "Stats & Clients",
-    settings: "Settings & Redmi 14C"
+    home: "Home",
+    orders: "Orders",
+    offers: "Offers",
+    stats: "Stats",
+    settings: "Settings"
   };
 
   const REDMI_CHECKLIST = [
-    { id: "autostart", title: "Enable Background Autostart", desc: "Settings → Apps → Permissions → Background autostart → Allow Bingwa Auto." },
+    { id: "autostart", title: "Enable Background Autostart", desc: "Settings → Apps → Permissions → Background autostart → Allow Bingwa Flash." },
     { id: "battery_no_restrict", title: "Set Battery Saver to No restrictions", desc: "App info → Battery saver → Select 'No restrictions' to stop HyperOS killing the foreground service." },
-    { id: "lock_recents", title: "Lock app in Recents tray", desc: "Open Recents, long-press Bingwa Auto card, and tap the padlock icon." },
+    { id: "lock_recents", title: "Lock app in Recents tray", desc: "Open Recents, long-press SCANFORDZION card, and tap the padlock icon." },
     { id: "sleep_standby", title: "Disable Sleep standby optimization", desc: "Settings → Battery → Additional features → Turn off overnight network throttling." },
-    { id: "sms_permission", title: "Grant SMS & Phone call permissions", desc: "Allow RECEIVE_SMS, READ_SMS, CALL_PHONE, and READ_PHONE_STATE for SIM slot selection." },
-    { id: "accessibility", title: "Enable Accessibility fallback only when needed", desc: "Keep AccessibilityService toggled ON as fallback for multi-step USSD menus." },
-    { id: "dual_sim_pin", title: "Disable SIM PIN prompts on SIM 1 & SIM 2", desc: "Ensure automatic re-registration on network reconnect without manual unlock." }
+    { id: "sms_permission", title: "Grant SMS & Phone call permissions", desc: "Allow RECEIVE_SMS, READ_SMS, CALL_PHONE, and READ_PHONE_STATE for SIM slot routing." },
+    { id: "accessibility", title: "Keep Accessibility fallback scoped", desc: "Enable AccessibilityService strictly as fallback for multi-step USSD menus." },
+    { id: "dual_sim_pin", title: "Disable SIM PIN prompts on SIM 1 & SIM 2", desc: "Allows automatic cellular recovery without manual unlock." }
   ];
   const checklistState = {};
+
+  function applyTheme(theme) {
+    const mode = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", mode);
+    try { localStorage.setItem(THEME_KEY, mode); } catch { /* ignore storage errors */ }
+    document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-theme-choice") === mode);
+    });
+  }
+
+  // Default to sleek dark Liquid Glass theme unless user saved light mode.
+  let savedTheme = "dark";
+  try { savedTheme = localStorage.getItem(THEME_KEY) || "dark"; } catch { savedTheme = "dark"; }
+  applyTheme(savedTheme);
 
   function esc(val) {
     return String(val ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -924,8 +1127,15 @@
 
   function fmtTime(val) {
     if (!val) return "—";
-    const s = String(val).replace("T", " ").slice(0, 16);
-    return s;
+    return String(val).replace("T", " ").slice(0, 16);
+  }
+
+  function expandUssdLocal(template, phoneRaw) {
+    const digits = String(phoneRaw || "0712345678").replace(/\D/g, "");
+    const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : (digits || "0712345678");
+    return String(template || "*180*1*1*BF#")
+      .replaceAll("{PHONE}", local)
+      .replace(/\bBF\b/g, local);
   }
 
   function statusClass(status) {
@@ -945,7 +1155,7 @@
       pending_sync: "Pending sync",
       local_only: "Local only",
       duplicate_ignored: "Duplicate skipped",
-      ussd_single_shot: "USSD single-shot",
+      ussd_single_shot: "USSD BF",
       accessibility_fallback: "Accessibility",
       aggregator_route_b: "Route B",
       manual: "Manual"
@@ -965,22 +1175,39 @@
     const img = document.getElementById(imgId);
     const box = document.getElementById(boxId);
     if (!img || !box) return;
-    img.addEventListener("error", () => {
-      box.textContent = "SZ";
-    }, { once: true });
+    img.addEventListener("error", () => { box.textContent = "SZ"; }, { once: true });
   }
   bindLogoFallback("authLogoImg", "authLogoBox");
   bindLogoFallback("sideLogoImg", "sideLogoBox");
 
   function setAuthBanner(msg, isError = false) {
     const el = document.getElementById("authBanner");
-    if (!msg) {
-      el.classList.add("hidden");
-      return;
-    }
+    if (!msg) { el.classList.add("hidden"); return; }
     el.textContent = msg;
     el.className = "banner " + (isError ? "banner-error" : "banner-ok");
   }
+
+  function updateOnlineIndicators() {
+    const isOnline = navigator.onLine;
+    const d1Bound = Boolean(state.overview && state.overview.d1_bound);
+    const badge = document.getElementById("syncBadge");
+    const line = document.getElementById("liveNetD1Status");
+    if (!isOnline) {
+      badge.textContent = "Offline · Queuing Local";
+      badge.className = "sync-readout danger";
+      line.textContent = "Offline mode — SMS orders queue locally until reconnect";
+    } else if (d1Bound) {
+      badge.textContent = "Online · D1 Synced";
+      badge.className = "sync-readout";
+      line.textContent = "Network Online · Cloudflare D1 bound & ready";
+    } else {
+      badge.textContent = "Online · Local Preview";
+      badge.className = "sync-readout warn";
+      line.textContent = "Network Online · Using local preview store (bind D1 for cloud sync)";
+    }
+  }
+  window.addEventListener("online", updateOnlineIndicators);
+  window.addEventListener("offline", updateOnlineIndicators);
 
   async function api(path, options = {}) {
     const headers = {
@@ -1023,12 +1250,11 @@
   }
 
   function updateUssdPreview() {
-    const raw = (document.getElementById("qfPhone").value || "0712345678").replace(/\D/g, "");
-    const local = raw.startsWith("254") ? "0" + raw.slice(3) : raw;
+    const raw = document.getElementById("qfPhone").value || "0712345678";
     const offerId = Number(document.getElementById("qfOffer").value);
     const offer = state.offers.find((o) => Number(o.id) === offerId);
-    const tpl = offer ? offer.ussd_code : "*180*1*1*{PHONE}#";
-    document.getElementById("qfUssdPreview").textContent = tpl.replaceAll("{PHONE}", local || "0712345678");
+    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
+    document.getElementById("qfUssdPreview").textContent = expandUssdLocal(tpl, raw);
   }
 
   function renderOverview() {
@@ -1049,17 +1275,10 @@
       dbEl.textContent = "D1 Connected";
       dbEl.className = "health-item-val ok";
     } else {
-      dbEl.textContent = "Local preview store";
+      dbEl.textContent = "Local Preview";
       dbEl.className = "health-item-val warn";
     }
-    const badge = document.getElementById("syncBadge");
-    if (ov.d1_bound) {
-      badge.textContent = "D1 Synced";
-      badge.className = "sync-readout";
-    } else {
-      badge.textContent = "Offline / Local Store";
-      badge.className = "sync-readout offline";
-    }
+    updateOnlineIndicators();
 
     const darajaEl = document.getElementById("healthDaraja");
     darajaEl.textContent = ov.daraja_configured ? "Configured" : "Not configured";
@@ -1102,7 +1321,7 @@
     const body = document.getElementById("ordersBody");
     const rows = state.orders;
     if (!rows.length) {
-      body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><strong>No matching orders</strong>Try clearing your status filter or queue a Quick BF order from Home.</div></td></tr>`;
+      body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><strong>No matching orders</strong>Clear your filter or queue a Quick BF order from Home.</div></td></tr>`;
       return;
     }
     body.innerHTML = rows.map((o) => `
@@ -1123,14 +1342,27 @@
     `).join("");
   }
 
+  function updateCategoryCounts() {
+    const counts = { all: state.offers.length, data: 0, tunukiwa: 0, sms: 0, minutes: 0 };
+    state.offers.forEach((o) => {
+      if (counts[o.category] !== undefined) counts[o.category] += 1;
+    });
+    document.getElementById("catTabAll").textContent = `All (${counts.all})`;
+    document.getElementById("catTabData").textContent = `Data (${counts.data})`;
+    document.getElementById("catTabTunukiwa").textContent = `Tunukiwa (${counts.tunukiwa})`;
+    document.getElementById("catTabSms").textContent = `SMS (${counts.sms})`;
+    document.getElementById("catTabMinutes").textContent = `Minutes (${counts.minutes})`;
+  }
+
   function renderOffers() {
+    updateCategoryCounts();
     const body = document.getElementById("offersBody");
     const filtered = state.offers.filter((o) => {
       const catOk = state.offerCategory === "all" || o.category === state.offerCategory;
       const winOk = state.offerWindow === "all" || o.time_window === state.offerWindow;
       return catOk && winOk;
     });
-    document.getElementById("offersCountLabel").textContent = `${filtered.length} of ${state.offers.length} offers`;
+    document.getElementById("offersCountLabel").textContent = `${filtered.length} of ${state.offers.length}`;
 
     if (!filtered.length) {
       body.innerHTML = `<tr><td colspan="10"><div class="empty-state"><strong>No offers match filter</strong>Adjust category or time window above.</div></td></tr>`;
@@ -1164,7 +1396,7 @@
     const maxRev = Math.max(1, ...cats.map((c) => Number(c.revenue_kes || 0)));
     const barsEl = document.getElementById("categoryBars");
     if (!cats.length) {
-      barsEl.innerHTML = `<div class="empty-state"><strong>No fulfilled data yet</strong>Category revenue breakdown will populate once orders are fulfilled.</div>`;
+      barsEl.innerHTML = `<div class="empty-state"><strong>No fulfilled data yet</strong>Category breakdown appears once orders are fulfilled.</div>`;
     } else {
       barsEl.innerHTML = cats.map((c) => {
         const rev = Number(c.revenue_kes || 0);
@@ -1185,7 +1417,7 @@
     const dailyBody = document.getElementById("dailyStatsBody");
     const daily = state.stats.daily || [];
     if (!daily.length) {
-      dailyBody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><strong>No daily history</strong>Daily totals will appear automatically.</div></td></tr>`;
+      dailyBody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><strong>No daily history</strong>Daily totals appear automatically.</div></td></tr>`;
     } else {
       dailyBody.innerHTML = daily.map((d) => `
         <tr>
@@ -1377,7 +1609,7 @@
     try {
       const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
       authToken = data.token;
-      toast("Admin account claimed for Scanford Zion Enterprise.", "ok");
+      toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
       await enterDashboard(data.phone || phone);
     } catch (err) {
       setAuthBanner(err.message, true);
@@ -1404,6 +1636,13 @@
     btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-goto")));
   });
 
+  document.getElementById("themeSwitcher").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-theme-choice]");
+    if (!btn) return;
+    applyTheme(btn.getAttribute("data-theme-choice"));
+    toast("Theme updated to " + (btn.getAttribute("data-theme-choice") === "light" ? "Light" : "Dark Liquid Glass") + ".");
+  });
+
   document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
     const next = e.currentTarget.getAttribute("aria-checked") !== "true";
     try {
@@ -1423,7 +1662,7 @@
     const code = document.getElementById("qfUssdPreview").textContent;
     try {
       await navigator.clipboard.writeText(code);
-      toast("USSD code copied: " + code, "ok");
+      toast("USSD copied: " + code, "ok");
     } catch {
       toast("Copy failed — select code manually.", "error");
     }
@@ -1485,7 +1724,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "scanford-zion-orders.csv";
+    a.download = "scanfordzion-orders.csv";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1493,7 +1732,7 @@
     toast("Exported orders CSV.", "ok");
   });
 
-  // Offers filters & modal actions
+  // Offers filters, edit, JSON import/export, reset seed
   document.getElementById("offerCatTabs").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-cat]");
     if (!btn) return;
@@ -1532,8 +1771,13 @@
       document.getElementById("eoWindow").value = offer.time_window;
       document.getElementById("eoSim").value = String(offer.sim_slot);
       document.getElementById("eoUssd").value = offer.ussd_code;
+      document.getElementById("eoUssdPreview").textContent = expandUssdLocal(offer.ussd_code, "0712345678");
       document.getElementById("editOfferModal").classList.remove("hidden");
     }
+  });
+
+  document.getElementById("eoUssd").addEventListener("input", (e) => {
+    document.getElementById("eoUssdPreview").textContent = expandUssdLocal(e.target.value, "0712345678");
   });
 
   function closeModal() {
@@ -1557,8 +1801,88 @@
         })
       });
       closeModal();
-      toast("Offer updated.", "ok");
+      toast("Offer updated (normalized to BF).", "ok");
       await loadOffers();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Export JSON
+  document.getElementById("exportOffersJsonBtn").addEventListener("click", () => {
+    const clean = state.offers.map(({ id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active }) => ({
+      id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active
+    }));
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "scanfordzion-31-offers.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast("Exported " + clean.length + " offers JSON.", "ok");
+  });
+
+  // Import JSON modal
+  function closeImportModal() {
+    document.getElementById("importOffersModal").classList.add("hidden");
+    document.getElementById("importBanner").classList.add("hidden");
+  }
+  document.getElementById("openImportModalBtn").addEventListener("click", () => {
+    document.getElementById("importOffersModal").classList.remove("hidden");
+    if (!document.getElementById("importJsonArea").value.trim() && state.offers.length) {
+      document.getElementById("importJsonArea").value = JSON.stringify(
+        state.offers.map(({ code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active }) => ({
+          code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active
+        })),
+        null,
+        2
+      );
+    }
+  });
+  document.getElementById("closeImportModalBtn").addEventListener("click", closeImportModal);
+  document.getElementById("cancelImportModalBtn").addEventListener("click", closeImportModal);
+  document.getElementById("importFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    document.getElementById("importJsonArea").value = await file.text();
+  });
+  document.getElementById("submitImportBtn").addEventListener("click", async () => {
+    const banner = document.getElementById("importBanner");
+    banner.classList.add("hidden");
+    let parsed;
+    try {
+      parsed = JSON.parse(document.getElementById("importJsonArea").value);
+    } catch {
+      banner.textContent = "Invalid JSON syntax. Check commas, quotes, and brackets.";
+      banner.className = "banner banner-error";
+      return;
+    }
+    try {
+      const res = await api("/api/admin/offers/import", {
+        method: "POST",
+        body: JSON.stringify({ offers: Array.isArray(parsed) ? parsed : parsed.offers })
+      });
+      state.offers = res.offers || state.offers;
+      renderOffers();
+      renderQuickOfferSelect();
+      closeImportModal();
+      toast(`Imported ${res.imported} offers (BF template normalized).`, "ok");
+    } catch (err) {
+      banner.textContent = err.message;
+      banner.className = "banner banner-error";
+    }
+  });
+
+  document.getElementById("resetSeedBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/admin/offers/reset-seed", { method: "POST" });
+      state.offers = res.offers || [];
+      renderOffers();
+      renderQuickOfferSelect();
+      toast("Restored canonical 31 Bingwa Sokoni offers.", "ok");
     } catch (err) {
       toast(err.message, "error");
     }
