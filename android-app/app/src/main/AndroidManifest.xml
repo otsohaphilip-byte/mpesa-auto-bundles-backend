@@ -15,10 +15,12 @@
 
     <application
         android:allowBackup="false"
-        android:label="Scanford Zion Bingwa Auto"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Scanford Zion"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
-        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+        android:theme="@style/Theme.ScanfordZion">
 
         <activity
             android:name=".MainActivity"
