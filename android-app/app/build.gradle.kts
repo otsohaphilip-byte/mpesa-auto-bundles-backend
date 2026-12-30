@@ -14,8 +14,15 @@ android {
         versionCode = 2
         versionName = "2.0.0"
 
-        // Read strictly from environment at build time — zero hardcoded secrets.
-        val workerUrl = (System.getenv("CF_WORKER_BASE_URL") ?: "").replace("\"", "")
+        // Read from Gradle property or environment at build time; keep secrets out of source code.
+        val rawWorkerUrl = (project.findProperty("CF_WORKER_BASE_URL") as? String)
+            ?.takeIf { it.isNotBlank() }
+            ?: System.getenv("CF_WORKER_BASE_URL")
+        val workerUrl = (rawWorkerUrl ?: "")
+            .replace("\"", "")
+            .trim()
+            .trimEnd('/')
+            .ifBlank { "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev" }
         val syncToken = (System.getenv("DEVICE_SYNC_TOKEN") ?: "").replace("\"", "")
         val aggUrl = (System.getenv("AGGREGATOR_ROUTE_B_URL") ?: "").replace("\"", "")
 
