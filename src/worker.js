@@ -13,9 +13,66 @@ const EPHEMERAL_SECRET_KEY = (() => {
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
+function getEnvString(env, ...keys) {
+  if (!env) return "";
+  for (const key of keys) {
+    const val = env[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return "";
+}
+
+function getAllowedOrigin(env) {
+  return getEnvString(env, "ALLOWED_ORIGIN");
+}
+
+function getEnterpriseName(env) {
+  return getEnvString(env, "ENTERPRISE_NAME") || DEFAULT_SETTINGS.enterprise_name;
+}
+
+function getMpesaTill(env) {
+  return getEnvString(env, "MPESA_TILL") || DEFAULT_SETTINGS.mpesa_till;
+}
+
+function getMpesaShortcode(env) {
+  return getEnvString(env, "MPESA_SHORTCODE") || DEFAULT_SETTINGS.mpesa_shortcode;
+}
+
+function getDarajaBaseUrl(env) {
+  return (getEnvString(env, "DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+}
+
+function getDarajaConsumerKey(env) {
+  return getEnvString(env, "CONSUMER_KEY", "DARAJA_CONSUMER_KEY");
+}
+
+function getDarajaConsumerSecret(env) {
+  return getEnvString(env, "CONSUMER_SECRET", "DARAJA_CONSUMER_SECRET");
+}
+
+function getMpesaPasskey(env) {
+  return getEnvString(env, "PASSKEY", "DARAJA_PASSKEY", "MPESA_PASSKEY");
+}
+
+function isDarajaConfigured(env) {
+  return Boolean(getDarajaConsumerKey(env) && getDarajaConsumerSecret(env));
+}
+
+function getAdminPhone(env) {
+  return getEnvString(env, "ADMIN_PHONE");
+}
+
+function getAdminPassword(env) {
+  return env && typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length > 0 ? env.ADMIN_PASSWORD : "";
+}
+
+function getDeviceSyncToken(env) {
+  return getEnvString(env, "DEVICE_SYNC_TOKEN");
+}
+
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
-  const allowedOrigin = env.ALLOWED_ORIGIN || "";
+  const allowedOrigin = getAllowedOrigin(env);
   const headers = {
     "Vary": "Origin",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -75,7 +132,7 @@ function timingSafeEqual(a, b) {
 
 function getSigningSecret(env) {
   // Always prefer configured Wrangler secret; ephemeral random key only prevents boot crash in unconfigured dev.
-  return env.JWT_SECRET && env.JWT_SECRET.trim() ? env.JWT_SECRET.trim() : EPHEMERAL_SECRET_KEY;
+  return getEnvString(env, "JWT_SECRET") || EPHEMERAL_SECRET_KEY;
 }
 
 async function importHmacKey(secret) {
@@ -255,7 +312,8 @@ async function authenticateRequest(request, env) {
   const token = auth.slice(7).trim();
   if (!token) return null;
 
-  if (env.DEVICE_SYNC_TOKEN && env.DEVICE_SYNC_TOKEN.trim() && timingSafeEqual(token, env.DEVICE_SYNC_TOKEN.trim())) {
+  const deviceSyncToken = getDeviceSyncToken(env);
+  if (deviceSyncToken && timingSafeEqual(token, deviceSyncToken)) {
     return { role: "device", deviceId: request.headers.get("X-Device-Id") || "redmi-14c" };
   }
 
@@ -290,9 +348,9 @@ function formatExecutionLine(settings, overrideSim = null) {
 async function loadSettingsMap(env) {
   const out = {
     ...DEFAULT_SETTINGS,
-    enterprise_name: env.ENTERPRISE_NAME || DEFAULT_SETTINGS.enterprise_name,
-    mpesa_till: env.MPESA_TILL || DEFAULT_SETTINGS.mpesa_till,
-    mpesa_shortcode: env.MPESA_SHORTCODE || DEFAULT_SETTINGS.mpesa_shortcode
+    enterprise_name: getEnterpriseName(env),
+    mpesa_till: getMpesaTill(env),
+    mpesa_shortcode: getMpesaShortcode(env)
   };
   if (!hasD1(env)) return out;
   const { results } = await env.DB.prepare("SELECT key, value FROM admin_settings").all();
@@ -327,13 +385,13 @@ async function logSyncEvent(env, { transId = null, deviceId = "cloud-worker", di
 }
 
 async function getDarajaAccessToken(env) {
-  const key = env.DARAJA_CONSUMER_KEY;
-  const secret = env.DARAJA_CONSUMER_SECRET;
+  const key = getDarajaConsumerKey(env);
+  const secret = getDarajaConsumerSecret(env);
   if (!key || !secret) {
     throw new Error("Daraja credentials are not configured in Worker secrets.");
   }
   const credentials = btoa(`${key}:${secret}`);
-  const baseUrl = (env.DARAJA_BASE_URL || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+  const baseUrl = getDarajaBaseUrl(env);
   const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
     method: "GET",
     headers: { Authorization: `Basic ${credentials}` }
@@ -387,32 +445,37 @@ async function handleApi(request, env, url) {
     }
     return jsonResponse(request, env, {
       status: "OK",
-      enterprise: env.ENTERPRISE_NAME || "Scanford Zion Enterprise",
-      till: env.MPESA_TILL || "1731432",
-      shortcode: env.MPESA_SHORTCODE || "1260696",
+      enterprise: getEnterpriseName(env),
+      till: getMpesaTill(env),
+      shortcode: getMpesaShortcode(env),
       d1_bound: dbReady,
       master_enabled: masterEnabled,
       active_window: getCurrentEatWindow(),
-      daraja_configured: Boolean(env.DARAJA_CONSUMER_KEY && env.DARAJA_CONSUMER_SECRET),
-      jwt_configured: Boolean(env.JWT_SECRET)
+      daraja_configured: isDarajaConfigured(env),
+      passkey_configured: Boolean(getMpesaPasskey(env)),
+      jwt_configured: Boolean(getEnvString(env, "JWT_SECRET"))
     });
   }
 
   // Bootstrap status (allows preview first-run claim when ADMIN_PASSWORD secret is unset)
   if (path === "/api/admin/bootstrap-status" && method === "GET") {
-    const envConfigured = Boolean(env.ADMIN_PHONE && env.ADMIN_PASSWORD);
+    const envConfigured = Boolean(getAdminPhone(env) && getAdminPassword(env));
     let claimed = false;
     if (hasD1(env)) {
-      claimed = Boolean(await getSetting(env, "admin_password_hash"));
+      try {
+        claimed = Boolean(await getSetting(env, "admin_password_hash"));
+      } catch {
+        // schema may not be migrated yet
+      }
     }
     return jsonResponse(request, env, {
       status: "OK",
       env_configured: envConfigured,
       needs_bootstrap: !envConfigured && !claimed && hasD1(env),
       d1_bound: hasD1(env),
-      enterprise: env.ENTERPRISE_NAME || "Scanford Zion Enterprise",
-      till: env.MPESA_TILL || "1731432",
-      shortcode: env.MPESA_SHORTCODE || "1260696"
+      enterprise: getEnterpriseName(env),
+      till: getMpesaTill(env),
+      shortcode: getMpesaShortcode(env)
     });
   }
 
@@ -420,7 +483,7 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) {
       return sendError(request, env, 503, "D1 database binding DB is required for initial admin setup.");
     }
-    if (env.ADMIN_PHONE && env.ADMIN_PASSWORD) {
+    if (getAdminPhone(env) && getAdminPassword(env)) {
       return sendError(request, env, 403, "Admin credentials are already configured via environment secrets.");
     }
     const existingHash = await getSetting(env, "admin_password_hash");
@@ -469,19 +532,21 @@ async function handleApi(request, env, url) {
     let resolvedPhone = rawPhone;
 
     // Configured env secrets ALWAYS override any claimed fallback hash.
-    if (env.ADMIN_PHONE && env.ADMIN_PASSWORD) {
+    const adminPhone = getAdminPhone(env);
+    const adminPassword = getAdminPassword(env);
+    if (adminPhone && adminPassword) {
       const phoneMatches =
-        timingSafeEqual(rawPhone, env.ADMIN_PHONE) ||
+        timingSafeEqual(rawPhone, adminPhone) ||
         (() => {
           try {
-            return timingSafeEqual(normalizePhone(rawPhone), normalizePhone(env.ADMIN_PHONE));
+            return timingSafeEqual(normalizePhone(rawPhone), normalizePhone(adminPhone));
           } catch {
             return false;
           }
         })();
-      if (phoneMatches && timingSafeEqual(password, env.ADMIN_PASSWORD)) {
+      if (phoneMatches && timingSafeEqual(password, adminPassword)) {
         authorized = true;
-        resolvedPhone = env.ADMIN_PHONE;
+        resolvedPhone = adminPhone;
       }
     } else if (hasD1(env)) {
       const claimedPhone = await getSetting(env, "admin_phone_override");
@@ -551,7 +616,7 @@ async function handleApi(request, env, url) {
           String(payload.TransactionType || "Pay Bill/Till"),
           String(payload.TransTime || ""),
           amount,
-          String(payload.BusinessShortCode || env.MPESA_SHORTCODE || "1260696"),
+          String(payload.BusinessShortCode || getMpesaShortcode(env)),
           String(payload.BillRefNumber || ""),
           msisdn,
           String(payload.FirstName || ""),
@@ -838,9 +903,9 @@ async function handleApi(request, env, url) {
       status: "OK",
       role: "admin",
       phone: user.phone,
-      enterprise: env.ENTERPRISE_NAME || "Scanford Zion Enterprise",
-      till: env.MPESA_TILL || "1731432",
-      shortcode: env.MPESA_SHORTCODE || "1260696"
+      enterprise: getEnterpriseName(env),
+      till: getMpesaTill(env),
+      shortcode: getMpesaShortcode(env)
     });
   }
 
@@ -938,7 +1003,8 @@ async function handleApi(request, env, url) {
       shortcode: settings.mpesa_shortcode,
       active_window: getCurrentEatWindow(),
       d1_bound: hasD1(env),
-      daraja_configured: Boolean(env.DARAJA_CONSUMER_KEY && env.DARAJA_CONSUMER_SECRET),
+      daraja_configured: isDarajaConfigured(env),
+      passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,
       settings,
       summary,

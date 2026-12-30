@@ -1,18 +1,15 @@
-name = "scanford-zion-bingwa-auto"
+name = "mpesa-auto-bundles-backend"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"
 # Pure Web-standard APIs (fetch, crypto.subtle, Response) — nodejs_compat intentionally omitted.
 
 [vars]
-ENTERPRISE_NAME = "SCANFORDZION ENTERPRISE"
-MPESA_TILL = "1731432"
-MPESA_SHORTCODE = "1260696"
-DARAJA_BASE_URL = "https://sandbox.safaricom.co.ke"
+ALLOWED_ORIGIN = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "scanford_zion_bingwa_db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_name = "scanfordzion_db"
+database_id = "b69f24a9-4379-46df-9499-b4cc8e02353a"
 migrations_dir = "migrations"
 
 [assets]
@@ -20,11 +17,15 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/health", "/logo.png", "/app-logo.png", "/admin", "/"]
 
-# Secrets (set via `wrangler secret put <NAME>`, never commit values):
-# - JWT_SECRET
-# - ADMIN_PHONE
+# Secrets & dashboard-managed env vars (configure via Cloudflare Dashboard or `wrangler secret put <NAME>`; never commit values):
 # - ADMIN_PASSWORD
-# - DARAJA_CONSUMER_KEY
-# - DARAJA_CONSUMER_SECRET
-# - DEVICE_SYNC_TOKEN (optional dedicated Android device Bearer token)
-# - ALLOWED_ORIGIN (optional exact CORS origin for cross-origin dashboards)
+# - ADMIN_PHONE
+# - CONSUMER_KEY (alias: DARAJA_CONSUMER_KEY)
+# - CONSUMER_SECRET (alias: DARAJA_CONSUMER_SECRET)
+# - DARAJA_BASE_URL
+# - DEVICE_SYNC_TOKEN
+# - ENTERPRISE_NAME
+# - JWT_SECRET
+# - MPESA_SHORTCODE
+# - MPESA_TILL
+# - PASSKEY (aliases: DARAJA_PASSKEY, MPESA_PASSKEY)

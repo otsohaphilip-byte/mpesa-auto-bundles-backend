@@ -10,7 +10,7 @@
     "build": "npm run sync:assets && node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
     "lint": "node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
     "cf:deploy": "npm run build && wrangler deploy",
-    "cf:d1:migrate": "wrangler d1 migrations apply scanford_zion_bingwa_db --remote"
+    "cf:d1:migrate": "wrangler d1 migrations apply scanfordzion_db --remote"
   },
   "dependencies": {
     "express": "^4.21.2",

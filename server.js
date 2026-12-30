@@ -12,12 +12,34 @@ require("dotenv").config();
 const app = express();
 app.use(express.json({ limit: "120kb" }));
 
+function getEnvString(...keys) {
+  for (const key of keys) {
+    const val = process.env[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return "";
+}
+
+function getDarajaConsumerKey() {
+  return getEnvString("CONSUMER_KEY", "DARAJA_CONSUMER_KEY");
+}
+
+function getDarajaConsumerSecret() {
+  return getEnvString("CONSUMER_SECRET", "DARAJA_CONSUMER_SECRET");
+}
+
+function getMpesaPasskey() {
+  return getEnvString("PASSKEY", "DARAJA_PASSKEY", "MPESA_PASSKEY");
+}
+
+function isDarajaConfigured() {
+  return Boolean(getDarajaConsumerKey() && getDarajaConsumerSecret());
+}
+
 // Ephemeral in-memory signing secret fallback for unconfigured local preview only.
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString("base64");
 function getJwtSecret() {
-  return process.env.JWT_SECRET && process.env.JWT_SECRET.trim()
-    ? process.env.JWT_SECRET.trim()
-    : EPHEMERAL_JWT_SECRET;
+  return getEnvString("JWT_SECRET") || EPHEMERAL_JWT_SECRET;
 }
 
 // Strict CORS: never send wildcard '*' on authenticated endpoints.
@@ -240,8 +262,9 @@ app.get("/health", (_req, res) => {
     mode: "local_preview",
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
-    daraja_configured: Boolean(process.env.DARAJA_CONSUMER_KEY && process.env.DARAJA_CONSUMER_SECRET),
-    jwt_configured: Boolean(process.env.JWT_SECRET)
+    daraja_configured: isDarajaConfigured(),
+    passkey_configured: Boolean(getMpesaPasskey()),
+    jwt_configured: Boolean(getEnvString("JWT_SECRET"))
   });
 });
 
@@ -521,11 +544,11 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
 });
 
 app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
-  const key = process.env.DARAJA_CONSUMER_KEY;
-  const secret = process.env.DARAJA_CONSUMER_SECRET;
+  const key = getDarajaConsumerKey();
+  const secret = getDarajaConsumerSecret();
   if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
   try {
-    const baseUrl = (process.env.DARAJA_BASE_URL || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
     const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
       headers: { Authorization: `Basic ${creds}` }
@@ -549,7 +572,8 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     shortcode: store.settings.mpesa_shortcode,
     active_window: getCurrentEatWindow(),
     d1_bound: false,
-    daraja_configured: Boolean(process.env.DARAJA_CONSUMER_KEY && process.env.DARAJA_CONSUMER_SECRET),
+    daraja_configured: isDarajaConfigured(),
+    passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,
     settings: store.settings,
     summary: {
