@@ -17,7 +17,8 @@ data class LocalOrder(
     val status: String,
     val channel: String,
     val syncState: String,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val executionLine: String? = null
 )
 
 /**
@@ -25,7 +26,7 @@ data class LocalOrder(
  * SMS_RECEIVED broadcasts or retries never trigger double bundle fulfillment.
  */
 class OrderDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 1) {
+    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -43,6 +44,7 @@ class OrderDatabaseHelper(context: Context) :
                 channel TEXT NOT NULL DEFAULT 'ussd_single_shot',
                 sync_state TEXT NOT NULL DEFAULT 'pending_sync',
                 last_error TEXT,
+                execution_line TEXT,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -52,6 +54,13 @@ class OrderDatabaseHelper(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Additive migrations only in production.
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE local_orders ADD COLUMN execution_line TEXT")
+            } catch (_: Exception) {
+                // Column may already exist on upgraded dev builds.
+            }
+        }
     }
 
     /** Returns rowId > 0 if newly inserted, or -1L if TransID already exists (deduplicated). */
@@ -68,6 +77,7 @@ class OrderDatabaseHelper(context: Context) :
             put("channel", order.channel)
             put("sync_state", order.syncState)
             put("last_error", order.lastError)
+            put("execution_line", order.executionLine)
             put("created_at", System.currentTimeMillis())
         }
         return writableDatabase.insertWithOnConflict(
@@ -78,11 +88,20 @@ class OrderDatabaseHelper(context: Context) :
         )
     }
 
-    fun updateStatus(transId: String, status: String, channel: String, lastError: String? = null) {
+    fun updateStatus(
+        transId: String,
+        status: String,
+        channel: String,
+        lastError: String? = null,
+        executionLine: String? = null
+    ) {
         val values = ContentValues().apply {
             put("status", status)
             put("channel", channel)
             put("last_error", lastError)
+            if (!executionLine.isNullOrBlank()) {
+                put("execution_line", executionLine)
+            }
             put("sync_state", "pending_sync")
         }
         writableDatabase.update(
@@ -113,7 +132,7 @@ class OrderDatabaseHelper(context: Context) :
         val cursor = readableDatabase.rawQuery(
             """
             SELECT id, trans_id, customer_phone, customer_name, amount, offer_name,
-                   ussd_code, sim_slot, status, channel, sync_state, last_error
+                   ussd_code, sim_slot, status, channel, sync_state, last_error, execution_line
             FROM local_orders
             WHERE sync_state IN ('pending_sync', 'local_only')
             ORDER BY created_at ASC
@@ -136,7 +155,8 @@ class OrderDatabaseHelper(context: Context) :
                         status = c.getString(8),
                         channel = c.getString(9),
                         syncState = c.getString(10),
-                        lastError = c.getString(11)
+                        lastError = c.getString(11),
+                        executionLine = c.getString(12)
                     )
                 )
             }

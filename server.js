@@ -153,13 +153,21 @@ function sendError(res, status, message) {
   return res.status(status).json({ status: "ERROR", message });
 }
 
-function logSync(transId, deviceId, direction, syncState, message) {
+function formatExecutionLine(overrideSim = null) {
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
+  const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
+  const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · Agent Line ${sim}`).trim();
+  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+}
+
+function logSync(transId, deviceId, direction, syncState, message, executionLine = null) {
   store.syncLogs.unshift({
     id: store.nextLogId++,
     trans_id: transId || null,
     device_id: deviceId || "local-preview",
     direction,
     sync_state: syncState,
+    execution_line: executionLine || formatExecutionLine(),
     message: String(message || "").slice(0, 400),
     created_at: new Date().toISOString()
   });
@@ -342,6 +350,7 @@ app.post("/api/mpesa/confirmation", (req, res) => {
   }
   const matched = matchOfferByAmount(amount);
   const customerName = [payload.FirstName, payload.MiddleName, payload.LastName].filter(Boolean).join(" ").trim() || null;
+  const execLine = formatExecutionLine(matched ? matched.sim_slot : store.settings.ussd_execution_line_sim);
   store.orders.unshift({
     id: store.nextOrderId++,
     order_reference: `SZE-${transId}`,
@@ -358,13 +367,14 @@ app.post("/api/mpesa/confirmation", (req, res) => {
     status: matched ? "queued" : "manual_review",
     channel: "ussd_single_shot",
     sync_state: "synced",
+    execution_line: execLine,
     retry_count: 0,
     last_error: null,
     source_device: "daraja_c2b",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   });
-  logSync(transId, "safaricom-daraja", "daraja_c2b", "synced", matched ? `Matched ${matched.name}` : "Queued for manual review");
+  logSync(transId, "safaricom-daraja", "daraja_c2b", "synced", matched ? `Matched ${matched.name}` : "Queued for manual review", execLine);
   res.json({ ResultCode: 0, ResultDesc: "Confirmation received" });
 });
 
@@ -437,6 +447,8 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
         : matchOfferByAmount(amount);
+      const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
+      const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
       store.orders.unshift({
         id: store.nextOrderId++,
         order_reference: `DEV-${transId}`,
@@ -448,11 +460,12 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         customer_name: item.customer_name || null,
         amount,
         agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
-        sim_slot: Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1,
+        sim_slot: itemSim,
         ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
         status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",
         channel: ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot",
         sync_state: "synced",
+        execution_line: execLine,
         retry_count: 0,
         last_error: item.last_error || null,
         source_device: deviceId,
@@ -460,7 +473,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         updated_at: new Date().toISOString()
       });
       synced += 1;
-      logSync(transId, deviceId, "device_to_d1", "synced", `Synced offline SMS order ${transId}`);
+      logSync(transId, deviceId, "device_to_d1", "synced", `Synced offline SMS order ${transId}`, execLine);
     } catch {
       failed += 1;
     }
@@ -497,10 +510,13 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["active_sim_data", "active_sim_tunukiwa", "wake_lock_seconds", "max_retries"].forEach((k) => {
+  ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
-  logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`);
+  ["ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
+    if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
+  });
+  logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`, formatExecutionLine());
   res.json({ status: "OK", settings: store.settings });
 });
 
@@ -579,6 +595,8 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   if (!offer) return sendError(res, 404, "Selected offer not found.");
   const transId = String(req.body?.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
   const expanded = expandUssd(offer.ussd_code, msisdn);
+  const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
+  const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
   const order = {
     id: store.nextOrderId++,
     order_reference: `SZE-${transId}`,
@@ -590,11 +608,12 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     customer_name: customerName ? String(customerName).trim().slice(0, 100) : null,
     amount: offer.price,
     agent_kes: offer.agent_kes,
-    sim_slot: offer.sim_slot,
+    sim_slot: execSim,
     ussd_code: expanded,
     status: "queued",
     channel: "ussd_single_shot",
     sync_state: "synced",
+    execution_line: execLine,
     retry_count: 0,
     last_error: null,
     source_device: "admin_quick_bf",
@@ -602,8 +621,8 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     updated_at: new Date().toISOString()
   };
   store.orders.unshift(order);
-  logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`);
-  res.status(201).json({ status: "OK", order, ussd: expanded });
+  logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`, execLine);
+  res.status(201).json({ status: "OK", order, ussd: expanded, execution_line: execLine });
 });
 
 app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
@@ -661,6 +680,46 @@ app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, async (_req
   res.json({ status: "OK", offers: store.offers });
 });
 
+app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
+  let item;
+  try {
+    item = validateOfferInput(req.body || {}, store.nextOfferId);
+  } catch (err) {
+    return sendError(res, 400, err.message);
+  }
+  const retryLimit = Math.max(0, Math.min(5, Number(req.body?.retry_limit ?? 2) || 2));
+  const dup = store.offers.some((o) => o.active && item.active && o.price === item.price && o.time_window === item.time_window);
+  if (dup) return sendError(res, 409, "Another active offer already uses this price and time window.");
+  const created = { id: store.nextOfferId++, ...item, retry_limit: retryLimit };
+  store.offers.push(created);
+  store.offers.sort((a, b) => a.category.localeCompare(b.category) || a.price - b.price);
+  logSync(null, "admin-console", "admin_action", "synced", `Added offer ${created.name} (KSh ${created.price})`, formatExecutionLine(created.sim_slot));
+  res.status(201).json({ status: "OK", offer: created });
+});
+
+app.post("/api/admin/offers/transfer", authenticate, requireAdmin, (req, res) => {
+  const targetSim = Number(req.body?.target_sim) === 2 ? 2 : 1;
+  const category = String(req.body?.category || "all").toLowerCase();
+  let updated = 0;
+  for (const o of store.offers) {
+    if (category === "all" || o.category === category) {
+      o.sim_slot = targetSim;
+      updated += 1;
+    }
+  }
+  logSync(null, "admin-console", "admin_action", "synced", `Transferred ${updated} (${category}) offers to SIM ${targetSim}`, formatExecutionLine(targetSim));
+  res.json({ status: "OK", updated, offers: store.offers });
+});
+
+app.delete("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const idx = store.offers.findIndex((o) => o.id === id);
+  if (idx === -1) return sendError(res, 404, "Offer not found.");
+  const [removed] = store.offers.splice(idx, 1);
+  logSync(null, "admin-console", "admin_action", "synced", `Deleted offer ${removed.name}`, formatExecutionLine());
+  res.json({ status: "OK", deleted_id: id });
+});
+
 app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   const offer = store.offers.find((o) => o.id === Number(req.params.id));
   if (!offer) return sendError(res, 404, "Offer not found.");
@@ -680,6 +739,7 @@ app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   if (Number(b.sim_slot) === 1 || Number(b.sim_slot) === 2) offer.sim_slot = Number(b.sim_slot);
   if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = normalizeUssdTemplate(b.ussd_code);
   if (typeof b.active === "boolean") offer.active = b.active;
+  if (b.retry_limit !== undefined) offer.retry_limit = Math.max(0, Math.min(5, Number(b.retry_limit) || 0));
   res.json({ status: "OK", offer });
 });
 
@@ -694,6 +754,12 @@ app.patch("/api/admin/offers/:id/active", authenticate, requireAdmin, (req, res)
 app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
   const byCat = new Map();
   const byDay = new Map();
+  const hourly = [];
+  for (let h = 0; h < 24; h += 2) {
+    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+  }
+  const todayUtc = new Date().toISOString().slice(0, 10);
+
   for (const o of store.orders) {
     const c = byCat.get(o.category) || { category: o.category, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0 };
     c.orders += 1;
@@ -705,18 +771,47 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     byCat.set(o.category, c);
 
     const day = String(o.created_at).slice(0, 10);
-    const d = byDay.get(day) || { day, orders: 0, revenue_kes: 0, profit_kes: 0 };
+    const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 };
     d.orders += 1;
     if (o.status === "fulfilled") {
+      d.fulfilled += 1;
       d.revenue_kes += Number(o.amount || 0);
       d.profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
     }
     byDay.set(day, d);
+
+    if (day === todayUtc) {
+      const eatHour = (new Date(o.created_at).getUTCHours() + 3) % 24;
+      const idx = Math.floor(eatHour / 2);
+      if (hourly[idx]) {
+        hourly[idx].orders += 1;
+        if (o.status === "fulfilled") {
+          hourly[idx].fulfilled += 1;
+          hourly[idx].revenue_kes += Number(o.amount || 0);
+          hourly[idx].profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
+        }
+      }
+    }
   }
+
+  const daily7 = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const dt = new Date(Date.now() - i * 86400000);
+    const dayKey = dt.toISOString().slice(0, 10);
+    const hit = byDay.get(dayKey);
+    daily7.push(
+      hit
+        ? { ...hit, label: dayKey.slice(5) }
+        : { day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 }
+    );
+  }
+
   res.json({
     status: "OK",
     by_category: Array.from(byCat.values()),
-    daily: Array.from(byDay.values()).slice(-14)
+    daily: Array.from(byDay.values()).slice(-14),
+    daily_7: daily7,
+    hourly
   });
 });
 

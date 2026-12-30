@@ -368,6 +368,88 @@
   .bar-track { height: 8px; background: var(--glass-subtle); border-radius: 999px; overflow: hidden; }
   .bar-fill { height: 100%; background: var(--accent-grad); border-radius: 999px; transition: width 240ms ease; }
 
+  /* Home Sales & Fulfillment SVG Chart */
+  .chart-panel { margin-bottom: 18px; }
+  .chart-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chart-legend {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin: 6px 0 12px; font-size: 12px; color: var(--text-soft);
+  }
+  .legend-items { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .legend-dot { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-muted); }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .chart-wrap { width: 100%; overflow: hidden; position: relative; }
+  .chart-svg { width: 100%; height: 220px; display: block; }
+  .chart-grid-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 4; }
+  .chart-axis-text { fill: var(--text-soft); font-size: 10px; font-family: var(--font-mono); }
+  .chart-bar-primary, .chart-bar-secondary { transition: opacity 160ms ease; cursor: pointer; }
+  .chart-bar-primary:hover, .chart-bar-secondary:hover { opacity: 0.85; }
+  .chart-readout { font-family: var(--font-mono); font-size: 12px; color: var(--accent-2); font-weight: 600; }
+
+  /* Execution line callout */
+  .exec-line-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 9px 12px; border-radius: 9px;
+    background: var(--glass-subtle); border: 1px solid var(--border);
+    font-size: 12px; margin-bottom: 4px;
+  }
+  .exec-line-bar strong { color: var(--accent-2); font-family: var(--font-mono); font-weight: 600; }
+
+  /* Offers 3-Card Summary & Vertical Frosted Card Stack */
+  .offer-summary-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px;
+  }
+  .offer-sum-card { padding: 14px 16px; }
+  .offer-sum-label { font-size: 11px; font-weight: 700; color: var(--text-soft); text-transform: uppercase; letter-spacing: 0.05em; }
+  .offer-sum-val { font-size: 24px; font-weight: 800; font-family: var(--font-mono); margin-top: 4px; line-height: 1.1; }
+  .offer-sum-sub { font-size: 11px; color: var(--text-soft); margin-top: 4px; }
+
+  .offers-toolbar-card { padding: 14px 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .offers-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .offers-card-list { display: flex; flex-direction: column; gap: 12px; }
+
+  .offer-card {
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    transition: border-color 160ms ease, transform 140ms ease;
+  }
+  .offer-card:hover { border-color: var(--border-strong); }
+  .offer-card.is-paused { opacity: 0.72; }
+  .offer-card-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  }
+  .offer-card-title-wrap { min-width: 0; flex: 1; }
+  .offer-card-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); word-break: break-word; }
+  .offer-card-meta { margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    border: 1px solid var(--border-strong); background: var(--glass-subtle); color: var(--text-muted);
+    letter-spacing: 0.02em; white-space: nowrap;
+  }
+  .badge-cat { color: var(--accent-2); border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.10); text-transform: uppercase; }
+  .badge-win { color: var(--ok); border-color: rgba(16, 185, 129, 0.32); background: var(--accent-soft); }
+  .badge-retry { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.10); }
+  .badge-muted { color: var(--text-soft); border-color: var(--border); }
+
+  .offer-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  }
+  .offer-cell {
+    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px;
+    padding: 9px 11px; min-width: 0;
+  }
+  .offer-cell-label { font-size: 10px; font-weight: 700; color: var(--text-soft); text-transform: uppercase; letter-spacing: 0.04em; }
+  .offer-cell-val { font-size: 13px; font-weight: 700; margin-top: 3px; color: var(--text); word-break: break-word; }
+  .offer-cell-sub { font-size: 11px; color: var(--text-soft); margin-top: 1px; }
+
+  .offer-card-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding-top: 2px;
+  }
+  .offer-foot-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .offer-foot-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
   /* Modals */
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
@@ -410,6 +492,10 @@
     .kpi-value { font-size: 22px; }
     .form-grid-2 { grid-template-columns: 1fr; }
     .page-title { font-size: 19px; }
+    .offer-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .offer-summary-grid { gap: 8px; }
+    .offer-sum-card { padding: 11px 12px; }
+    .offer-sum-val { font-size: 20px; }
     .mobile-nav {
       display: grid; grid-template-columns: repeat(5, 1fr);
       position: fixed; left: 0; right: 0; bottom: 0;
@@ -524,7 +610,7 @@
   <div class="main-col">
     <header class="topbar">
       <div class="topbar-crumb">
-        <span class="root">Bingwa Flash</span>
+        <span class="root">SCANFORDZION ENTERPRISE</span>
         <span class="sep">/</span>
         <span class="current" id="topbarTitle">Home</span>
       </div>
@@ -565,8 +651,8 @@
                 <div class="health-item-val" id="healthDaraja">Not configured</div>
               </div>
               <div>
-                <div class="health-item-label">SIM Routing</div>
-                <div class="health-item-val mono" id="healthSims">SIM 1 / SIM 2</div>
+                <div class="health-item-label">USSD Execution Line</div>
+                <div class="health-item-val mono" id="healthSims">SIM 1 · sub-1</div>
               </div>
               <div>
                 <div class="health-item-label">Route B Hook</div>
@@ -578,7 +664,7 @@
           <div class="glass panel quick-bf-card">
             <div class="panel-head">
               <h3 class="panel-title">Quick BF Dial</h3>
-              <span class="panel-meta mono">BF / {PHONE} alias</span>
+              <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
             </div>
             <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
               <div class="form-grid-2">
@@ -590,6 +676,13 @@
                   <label for="qfOffer">Bingwa Sokoni offer</label>
                   <select id="qfOffer" class="select" required></select>
                 </div>
+              </div>
+              <div class="field">
+                <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
+                <select id="qfExecSim" class="select mono">
+                  <option value="1">SIM 1 · Agent Execution Line</option>
+                  <option value="2">SIM 2 · Agent Execution Line</option>
+                </select>
               </div>
               <div class="ussd-box">
                 <span class="ussd-code" id="qfUssdPreview">*180*1*1*0712345678#</span>
@@ -621,6 +714,33 @@
             <div class="kpi-value" id="kpiQueue">0</div>
             <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
           </div>
+        </div>
+
+        <div class="glass panel chart-panel">
+          <div class="panel-head" style="margin-bottom:8px;">
+            <div>
+              <h3 class="panel-title">Sales & Fulfillment</h3>
+              <div class="panel-meta" id="homeChartSubtitle">Fulfilled orders & KSh revenue/margin from live ledger</div>
+            </div>
+            <div class="chart-controls">
+              <div class="segmented" id="chartRangeTabs">
+                <button type="button" class="seg-btn active" data-chart-range="daily">Daily</button>
+                <button type="button" class="seg-btn" data-chart-range="7d">7-Day</button>
+              </div>
+              <div class="segmented" id="chartMetricTabs">
+                <button type="button" class="seg-btn active" data-chart-metric="orders">Orders</button>
+                <button type="button" class="seg-btn" data-chart-metric="kes">KSh Rev / Margin</button>
+              </div>
+            </div>
+          </div>
+          <div class="chart-legend">
+            <div class="legend-items" id="homeChartLegend">
+              <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
+              <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
+            </div>
+            <div class="chart-readout" id="homeChartReadout">Hover a bar to inspect</div>
+          </div>
+          <div class="chart-wrap" id="homeChartWrap"></div>
         </div>
 
         <div class="glass panel panel-flush">
@@ -682,8 +802,8 @@
               <thead>
                 <tr>
                   <th>TransID</th>
-                  <th>MSISDN</th>
-                  <th>Offer & SIM</th>
+                  <th>Customer MSISDN</th>
+                  <th>Offer & Execution Line</th>
                   <th class="right">KSh</th>
                   <th>Channel</th>
                   <th>Status</th>
@@ -697,61 +817,66 @@
         </div>
       </section>
 
-      <!-- SCREEN 3: OFFERS CATALOG (31 BINGWA SOKONI OFFERS) -->
+      <!-- SCREEN 3: OFFERS CATALOG (VERTICAL DARK FROSTED CARDS, ZERO CLIPPING) -->
       <section id="screen-offers" class="hidden">
         <div class="page-head">
           <div>
             <h2 class="page-title">Offers Catalog</h2>
-            <p class="page-sub">31 Bingwa Sokoni offers standardized on <span class="mono">BF</span> (<span class="mono">{PHONE}</span> alias supported).</p>
+            <p class="page-sub">SCANFORDZION ENTERPRISE · Payment Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Standardized on <span class="mono">BF</span> (<span class="mono">{PHONE}</span> alias supported).</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export JSON</button>
-            <button class="btn btn-secondary btn-sm" id="openImportModalBtn">Import JSON</button>
-            <button class="btn btn-secondary btn-sm" id="resetSeedBtn">Reset 31 seed</button>
+            <button type="button" class="btn btn-primary btn-sm" id="openAddOfferBtn">+ Add Offer</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="openTransferModalBtn">Transfer SIM</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="openImportModalBtn">Import JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="resetSeedBtn">Reset 31 seed</button>
           </div>
         </div>
 
-        <div class="glass panel panel-flush">
-          <div style="padding:14px 16px; border-bottom:1px solid var(--border);">
-            <div class="toolbar">
-              <div class="segmented" id="offerCatTabs">
-                <button class="seg-btn active" data-cat="all" id="catTabAll">All (31)</button>
-                <button class="seg-btn" data-cat="data" id="catTabData">Data (10)</button>
-                <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (8)</button>
-                <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (6)</button>
-                <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (7)</button>
-              </div>
-              <div style="display:flex; gap:8px; align-items:center;">
-                <span class="panel-meta mono" id="offersCountLabel">31 offers</span>
-                <select id="offerWindowFilter" class="select" style="width:150px; min-height:36px;">
-                  <option value="all">All windows</option>
-                  <option value="all_day">All day</option>
-                  <option value="12am-7pm">12am-7pm</option>
-                  <option value="7pm-11pm">7pm-11pm</option>
-                </select>
-              </div>
-            </div>
+        <div class="offer-summary-grid">
+          <div class="glass offer-sum-card">
+            <div class="offer-sum-label">Total Offers</div>
+            <div class="offer-sum-val" id="offerSumTotal">31</div>
+            <div class="offer-sum-sub">Full Bingwa Sokoni catalog</div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Offer</th>
-                  <th>Category</th>
-                  <th class="right">Price</th>
-                  <th class="right">Agent KES</th>
-                  <th class="right">Margin</th>
-                  <th>Window</th>
-                  <th>SIM</th>
-                  <th>USSD (BF)</th>
-                  <th>State</th>
-                  <th class="right">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="offersBody"></tbody>
-            </table>
+          <div class="glass offer-sum-card">
+            <div class="offer-sum-label">Active</div>
+            <div class="offer-sum-val" style="color:var(--ok);" id="offerSumActive">31</div>
+            <div class="offer-sum-sub" id="offerSumPausedSub">0 paused</div>
+          </div>
+          <div class="glass offer-sum-card">
+            <div class="offer-sum-label">Advanced</div>
+            <div class="offer-sum-val" style="color:var(--accent-2);" id="offerSumAdvanced">0</div>
+            <div class="offer-sum-sub">Window, SIM 2, or custom retry</div>
           </div>
         </div>
+
+        <div class="glass offers-toolbar-card">
+          <div class="toolbar">
+            <div class="segmented" id="offerCatTabs">
+              <button class="seg-btn active" data-cat="all" id="catTabAll">All (31)</button>
+              <button class="seg-btn" data-cat="data" id="catTabData">Data (10)</button>
+              <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (8)</button>
+              <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (6)</button>
+              <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (7)</button>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <span class="panel-meta mono" id="offersCountLabel">31 of 31</span>
+              <select id="offerWindowFilter" class="select" style="width:150px; min-height:36px;">
+                <option value="all">All windows</option>
+                <option value="all_day">All day</option>
+                <option value="12am-7pm">12am-7pm</option>
+                <option value="7pm-11pm">7pm-11pm</option>
+              </select>
+            </div>
+          </div>
+          <div class="exec-line-bar" id="offersExecLineBar">
+            <span>Payment: <strong>Till 1731432</strong> · Shortcode: <strong>1260696</strong></span>
+            <span>Default Execution Line: <strong id="offersExecLineText">SIM 1 · sub-1 · Safaricom KE · Agent Line 1</strong></span>
+          </div>
+        </div>
+
+        <div id="offersCardList" class="offers-card-list"></div>
       </section>
 
       <!-- SCREEN 4: STATS & CLIENTS -->
@@ -888,6 +1013,35 @@
               <button type="button" class="switch" id="setRouteB" role="switch" aria-checked="false"></button>
             </div>
 
+            <div class="exec-line-bar" style="margin-top:14px;">
+              <span>Enterprise Payment Identity</span>
+              <span><strong>Till 1731432</strong> · <strong>SC 1260696</strong></span>
+            </div>
+
+            <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+              <div class="setting-title" style="margin-bottom:4px;">USSD Execution Line</div>
+              <div class="setting-desc" style="margin-bottom:10px;">
+                Explicit agent SIM line recorded on every USSD dispatch and D1 sync log. Kept strictly separate from customer MSISDN and admin login phone.
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="setExecSim">Execution SIM slot</label>
+                  <select id="setExecSim" class="select mono">
+                    <option value="1">SIM 1</option>
+                    <option value="2">SIM 2</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="setExecSubId">Subscription ID</label>
+                  <input id="setExecSubId" class="input mono" type="text" maxlength="40" placeholder="sub-1">
+                </div>
+              </div>
+              <div class="field" style="margin-top:10px;">
+                <label for="setExecLabel">Carrier / Line label</label>
+                <input id="setExecLabel" class="input" type="text" maxlength="80" placeholder="Safaricom KE · Agent Line 1">
+              </div>
+            </div>
+
             <div class="form-grid-2" style="margin-top:14px;">
               <div class="field">
                 <label for="setSimData">Data / SMS default SIM slot</label>
@@ -939,6 +1093,7 @@
                   <th>Time</th>
                   <th>TransID</th>
                   <th>Device / Source</th>
+                  <th>Execution Line</th>
                   <th>Direction</th>
                   <th>Outcome</th>
                   <th>Details</th>
@@ -977,7 +1132,7 @@
   </nav>
 </div>
 
-<!-- Offer Edit Modal -->
+<!-- Add / Edit Offer Modal -->
 <div id="editOfferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editOfferTitle">
   <div class="modal glass">
     <div class="modal-head">
@@ -986,13 +1141,33 @@
     </div>
     <form id="editOfferForm" class="auth-fields" style="margin-top:0;">
       <input type="hidden" id="eoId">
+      <input type="hidden" id="eoMode" value="edit">
       <div class="field">
         <label for="eoName">Offer name</label>
-        <input id="eoName" class="input" required>
+        <input id="eoName" class="input" placeholder="e.g. 1GB 1 Hour" required>
+      </div>
+      <div class="form-grid-2" id="eoCreateOnlyRow">
+        <div class="field">
+          <label for="eoCategory">Category</label>
+          <select id="eoCategory" class="select">
+            <option value="data">Data</option>
+            <option value="tunukiwa">Tunukiwa</option>
+            <option value="sms">SMS</option>
+            <option value="minutes">Minutes</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="eoValidity">Validity</label>
+          <input id="eoValidity" class="input" placeholder="e.g. 1 Hour, 24 Hours, 7 Days">
+        </div>
+      </div>
+      <div class="field" id="eoCodeRow">
+        <label for="eoCode">Offer code (optional — auto-generated if blank)</label>
+        <input id="eoCode" class="input mono" placeholder="BF_DATA_1GB_1H">
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label for="eoPrice">Selling price (KSh)</label>
+          <label for="eoPrice">Customer / Safaricom price (KSh)</label>
           <input id="eoPrice" class="input mono" type="number" min="1" step="0.01" required>
         </div>
         <div class="field">
@@ -1014,6 +1189,14 @@
             <option value="2">SIM 2</option>
           </select>
         </div>
+        <div class="field">
+          <label for="eoRetryLimit">Retry limit (0–5)</label>
+          <input id="eoRetryLimit" class="input mono" type="number" min="0" max="5" value="2" required>
+        </div>
+        <div class="field">
+          <label>Payment</label>
+          <input class="input mono" value="Till 1731432" disabled>
+        </div>
       </div>
       <div class="field">
         <label for="eoUssd">USSD template (BF standard, {PHONE} alias accepted)</label>
@@ -1025,9 +1208,65 @@
       </div>
       <div class="modal-foot">
         <button type="button" class="btn btn-secondary" id="cancelOfferModalBtn">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save offer</button>
+        <button type="submit" class="btn btn-primary" id="eoSubmitBtn">Save offer</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- Bulk Transfer SIM Modal -->
+<div id="transferOffersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="transferOffersTitle">
+  <div class="modal glass">
+    <div class="modal-head">
+      <h3 id="transferOffersTitle">Transfer Offers to Execution SIM</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="closeTransferModalBtn">Close</button>
+    </div>
+    <p class="page-sub" style="margin-bottom:14px;">
+      Reassign SIM routing across an entire category or all 31 offers in one step. Recorded against the active execution line in sync logs.
+    </p>
+    <form id="transferOffersForm" class="auth-fields" style="margin-top:0;">
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="trCategory">Category to transfer</label>
+          <select id="trCategory" class="select">
+            <option value="all">All categories</option>
+            <option value="data">Data</option>
+            <option value="tunukiwa">Tunukiwa</option>
+            <option value="sms">SMS</option>
+            <option value="minutes">Minutes</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="trTargetSim">Target execution SIM</label>
+          <select id="trTargetSim" class="select mono">
+            <option value="1">SIM 1</option>
+            <option value="2">SIM 2</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="cancelTransferModalBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Transfer offers</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Delete Offer Confirm Modal -->
+<div id="deleteOfferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteOfferTitle">
+  <div class="modal glass">
+    <div class="modal-head">
+      <h3 id="deleteOfferTitle">Delete Offer</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="closeDeleteModalBtn">Close</button>
+    </div>
+    <p class="page-sub" id="deleteOfferCopy" style="margin-bottom:14px;">
+      Remove this offer from the catalog? You can restore the canonical 31-offer seed at any time using Reset 31 seed.
+    </p>
+    <input type="hidden" id="delOfferId">
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" id="cancelDeleteModalBtn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirmDeleteOfferBtn">Delete offer</button>
+    </div>
   </div>
 </div>
 
@@ -1071,7 +1310,7 @@
     settings: {},
     offers: [],
     orders: [],
-    stats: { by_category: [], daily: [] },
+    stats: { by_category: [], daily: [], daily_7: [], hourly: [] },
     clients: [],
     resellers: [],
     syncLogs: [],
@@ -1079,7 +1318,9 @@
     orderSync: "all",
     orderQuery: "",
     offerCategory: "all",
-    offerWindow: "all"
+    offerWindow: "all",
+    chartRange: "daily",
+    chartMetric: "orders"
   };
 
   const SCREEN_TITLES = {
@@ -1091,13 +1332,13 @@
   };
 
   const REDMI_CHECKLIST = [
-    { id: "autostart", title: "Enable Background Autostart", desc: "Settings → Apps → Permissions → Background autostart → Allow Bingwa Flash." },
-    { id: "battery_no_restrict", title: "Set Battery Saver to No restrictions", desc: "App info → Battery saver → Select 'No restrictions' to stop HyperOS killing the foreground service." },
-    { id: "lock_recents", title: "Lock app in Recents tray", desc: "Open Recents, long-press SCANFORDZION card, and tap the padlock icon." },
-    { id: "sleep_standby", title: "Disable Sleep standby optimization", desc: "Settings → Battery → Additional features → Turn off overnight network throttling." },
-    { id: "sms_permission", title: "Grant SMS & Phone call permissions", desc: "Allow RECEIVE_SMS, READ_SMS, CALL_PHONE, and READ_PHONE_STATE for SIM slot routing." },
-    { id: "accessibility", title: "Keep Accessibility fallback scoped", desc: "Enable AccessibilityService strictly as fallback for multi-step USSD menus." },
-    { id: "dual_sim_pin", title: "Disable SIM PIN prompts on SIM 1 & SIM 2", desc: "Allows automatic cellular recovery without manual unlock." }
+    { id: "autostart", title: "Enable Background Autostart", desc: "Settings → Apps → Permissions → Background autostart → Allow SCANFORDZION ENTERPRISE." },
+    { id: "battery_no_restrict", title: "Set Battery Saver to No restrictions", desc: "SCANFORDZION ENTERPRISE App info → Battery saver → Select 'No restrictions' to stop HyperOS killing the foreground service." },
+    { id: "lock_recents", title: "Lock SCANFORDZION ENTERPRISE in Recents tray", desc: "Open Recents, long-press the SCANFORDZION ENTERPRISE card, and tap the padlock icon." },
+    { id: "sleep_standby", title: "Disable Sleep standby optimization", desc: "Settings → Battery → Additional features → Turn off overnight network throttling for SCANFORDZION ENTERPRISE." },
+    { id: "sms_permission", title: "Grant SMS & Phone call permissions", desc: "Allow SCANFORDZION ENTERPRISE RECEIVE_SMS, READ_SMS, CALL_PHONE, and READ_PHONE_STATE for SIM slot routing." },
+    { id: "accessibility", title: "Keep Accessibility fallback scoped", desc: "Enable SCANFORDZION ENTERPRISE AccessibilityService strictly as fallback for multi-step USSD menus." },
+    { id: "dual_sim_pin", title: "Disable SIM PIN prompts on SIM 1 & SIM 2", desc: "Allows SCANFORDZION ENTERPRISE automatic cellular recovery on both SIM slots without manual unlock." }
   ];
   const checklistState = {};
 
@@ -1257,6 +1498,145 @@
     document.getElementById("qfUssdPreview").textContent = expandUssdLocal(tpl, raw);
   }
 
+  function formatExecLine(simOverride) {
+    const s = state.settings || {};
+    const sim = Number(simOverride) === 2 ? 2 : Number(simOverride) === 1 ? 1 : (Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
+    const subId = String(s.ussd_execution_line_sub_id || ("sub-" + sim)).trim();
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · Agent Line " + sim)).trim();
+    return `SIM ${sim} · ${subId} · ${label}`;
+  }
+
+  function syncExecutionLineUi() {
+    const s = state.settings || {};
+    const defaultSim = Number(s.ussd_execution_line_sim) === 2 ? 2 : 1;
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · Agent Line " + defaultSim)).trim();
+    const subId = String(s.ussd_execution_line_sub_id || ("sub-" + defaultSim)).trim();
+    const qfSel = document.getElementById("qfExecSim");
+    if (qfSel) {
+      qfSel.innerHTML = [1, 2].map((slot) => {
+        const slotSub = slot === defaultSim ? subId : ("sub-" + slot);
+        const slotLabel = slot === defaultSim ? label : ("Agent Line " + slot);
+        return `<option value="${slot}">SIM ${slot} · ${esc(slotSub)} · ${esc(slotLabel)}</option>`;
+      }).join("");
+      qfSel.value = String(defaultSim);
+    }
+    const execBar = document.getElementById("offersExecLineText");
+    if (execBar) execBar.textContent = formatExecLine(defaultSim);
+    const healthSims = document.getElementById("healthSims");
+    if (healthSims) healthSims.textContent = `SIM ${defaultSim} · ${subId}`;
+  }
+
+  function renderHomeChart() {
+    const wrap = document.getElementById("homeChartWrap");
+    const legend = document.getElementById("homeChartLegend");
+    const readout = document.getElementById("homeChartReadout");
+    const subtitle = document.getElementById("homeChartSubtitle");
+    if (!wrap) return;
+
+    const isDaily = state.chartRange === "daily";
+    const isKes = state.chartMetric === "kes";
+    const series = isDaily ? (state.stats.hourly || []) : (state.stats.daily_7 || []);
+
+    subtitle.textContent = isDaily
+      ? "Today's 2-hour EAT buckets from live order ledger"
+      : "Last 7 days fulfilled activity from live order ledger";
+
+    if (isKes) {
+      legend.innerHTML = `
+        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#22d3ee,#0ea5e9);"></span>Revenue (KSh)</span>
+        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#34d399);"></span>Margin (KSh)</span>
+      `;
+    } else {
+      legend.innerHTML = `
+        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
+        <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
+      `;
+    }
+
+    const totalVal = series.reduce((acc, p) => {
+      return acc + (isKes ? Number(p.revenue_kes || 0) + Number(p.profit_kes || 0) : Number(p.orders || 0) + Number(p.fulfilled || 0));
+    }, 0);
+
+    if (!series.length || totalVal === 0) {
+      readout.textContent = isDaily ? "0 orders today" : "0 orders in last 7 days";
+      wrap.innerHTML = `
+        <div class="empty-state" style="padding:26px 14px; border:1px dashed var(--border-strong); border-radius:10px;">
+          <strong>No fulfillment activity yet</strong>
+          ${isDaily ? "Today's" : "7-day"} chart bars populate automatically as Till 1731432 orders or Quick BF dispatches are recorded.
+        </div>`;
+      return;
+    }
+
+    const vals = series.map((p) =>
+      isKes
+        ? Math.max(Number(p.revenue_kes || 0), Number(p.profit_kes || 0))
+        : Math.max(Number(p.orders || 0), Number(p.fulfilled || 0))
+    );
+    const maxVal = Math.max(1, ...vals);
+    const W = 720;
+    const H = 210;
+    const padL = 44;
+    const padR = 14;
+    const padT = 16;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const slotW = plotW / series.length;
+    const barW = Math.min(18, Math.max(6, (slotW - 8) / 2));
+
+    const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+      const y = padT + plotH - t * plotH;
+      const lbl = Math.round(t * maxVal);
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" class="chart-grid-line" />
+        <text x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="chart-axis-text">${lbl}</text>
+      `;
+    }).join("");
+
+    const bars = series.map((p, i) => {
+      const cx = padL + i * slotW + slotW / 2;
+      const v1 = isKes ? Number(p.revenue_kes || 0) : Number(p.fulfilled || 0);
+      const v2 = isKes ? Number(p.profit_kes || 0) : Number(p.orders || 0);
+      const h1 = (v1 / maxVal) * plotH;
+      const h2 = (v2 / maxVal) * plotH;
+      const y1 = padT + plotH - h1;
+      const y2 = padT + plotH - h2;
+      const tip = isKes
+        ? `${p.label} · Rev KSh ${fmtNum(p.revenue_kes)} · Margin +${fmtNum(p.profit_kes)}`
+        : `${p.label} · ${fmtNum(p.fulfilled)} fulfilled / ${fmtNum(p.orders)} total`;
+      const showLabel = !isDaily || i % 2 === 0 || series.length <= 8;
+      return `
+        <g data-chart-tip="${esc(tip)}">
+          <rect x="${(cx - barW - 1.5).toFixed(1)}" y="${y2.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v2 > 0 ? 3 : 0, h2).toFixed(1)}" rx="3"
+            fill="${isKes ? "url(#gradPrimary)" : "rgba(148,163,184,0.45)"}" class="chart-bar-secondary" />
+          <rect x="${(cx + 1.5).toFixed(1)}" y="${y1.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v1 > 0 ? 3 : 0, h1).toFixed(1)}" rx="3"
+            fill="${isKes ? "url(#gradSecondary)" : "url(#gradPrimary)"}" class="chart-bar-primary" />
+          ${showLabel ? `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text">${esc(p.label)}</text>` : ""}
+        </g>
+      `;
+    }).join("");
+
+    wrap.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Sales and fulfillment chart">
+        <defs>
+          <linearGradient id="gradPrimary" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10b981" />
+            <stop offset="100%" stop-color="#06b6d4" />
+          </linearGradient>
+          <linearGradient id="gradSecondary" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#22d3ee" />
+            <stop offset="100%" stop-color="#0284c7" />
+          </linearGradient>
+        </defs>
+        ${gridLines}
+        ${bars}
+      </svg>
+    `;
+    readout.textContent = isKes
+      ? `Peak KSh ${fmtNum(maxVal)}`
+      : `Peak ${fmtNum(maxVal)} orders`;
+  }
+
   function renderOverview() {
     const ov = state.overview;
     if (!ov) return;
@@ -1284,7 +1664,7 @@
     darajaEl.textContent = ov.daraja_configured ? "Configured" : "Not configured";
     darajaEl.className = "health-item-val " + (ov.daraja_configured ? "ok" : "warn");
 
-    document.getElementById("healthSims").textContent = `SIM ${s.active_sim_data || 1} / SIM ${s.active_sim_tunukiwa || 2}`;
+    syncExecutionLineUi();
     const rbEl = document.getElementById("healthRouteB");
     rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
     rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
@@ -1299,6 +1679,8 @@
     document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
     document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
 
+    renderHomeChart();
+
     const body = document.getElementById("recentOrdersBody");
     const rows = ov.recent_orders || [];
     if (!rows.length) {
@@ -1309,7 +1691,7 @@
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}</td>
-        <td>${esc(o.offer_name)}</td>
+        <td>${esc(o.offer_name)}${o.execution_line ? `<div class="muted mono" style="font-size:11px;">${esc(o.execution_line)}</div>` : ""}</td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
         <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
@@ -1328,7 +1710,7 @@
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}${o.customer_name ? `<div class="muted" style="font-size:11px;font-family:var(--font-sans);">${esc(o.customer_name)}</div>` : ""}</td>
-        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">SIM ${Number(o.sim_slot || 1)}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div></td>
+        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">${esc(o.execution_line || ("SIM " + Number(o.sim_slot || 1)))}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div></td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="muted">${esc(statusLabel(o.channel))}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
@@ -1356,37 +1738,98 @@
 
   function renderOffers() {
     updateCategoryCounts();
-    const body = document.getElementById("offersBody");
+    syncExecutionLineUi();
+
+    const total = state.offers.length;
+    const activeCount = state.offers.filter((o) => Boolean(o.active)).length;
+    const pausedCount = total - activeCount;
+    const advancedCount = state.offers.filter((o) =>
+      o.time_window !== "all_day" || Number(o.sim_slot) === 2 || Number(o.retry_limit ?? 2) !== 2
+    ).length;
+
+    document.getElementById("offerSumTotal").textContent = fmtNum(total);
+    document.getElementById("offerSumActive").textContent = fmtNum(activeCount);
+    document.getElementById("offerSumPausedSub").textContent = `${fmtNum(pausedCount)} paused`;
+    document.getElementById("offerSumAdvanced").textContent = fmtNum(advancedCount);
+
+    const listEl = document.getElementById("offersCardList");
     const filtered = state.offers.filter((o) => {
       const catOk = state.offerCategory === "all" || o.category === state.offerCategory;
       const winOk = state.offerWindow === "all" || o.time_window === state.offerWindow;
       return catOk && winOk;
     });
-    document.getElementById("offersCountLabel").textContent = `${filtered.length} of ${state.offers.length}`;
+    document.getElementById("offersCountLabel").textContent = `${filtered.length} of ${total}`;
 
     if (!filtered.length) {
-      body.innerHTML = `<tr><td colspan="10"><div class="empty-state"><strong>No offers match filter</strong>Adjust category or time window above.</div></td></tr>`;
+      listEl.innerHTML = `<div class="glass panel"><div class="empty-state"><strong>No offers match filter</strong>Adjust category or time window above, or tap + Add Offer.</div></div>`;
       return;
     }
-    body.innerHTML = filtered.map((o) => {
+
+    const defaultExecSim = Number(state.settings?.ussd_execution_line_sim) === 2 ? 2 : 1;
+    const defaultExecSub = String(state.settings?.ussd_execution_line_sub_id || ("sub-" + defaultExecSim)).trim();
+
+    listEl.innerHTML = filtered.map((o) => {
       const margin = Number(o.price) - Number(o.agent_kes || 0);
       const winLabel = o.time_window === "all_day" ? "All day" : o.time_window;
+      const retryLimit = Number(o.retry_limit ?? 2);
+      const simSlot = Number(o.sim_slot || 1);
+      const lineSub = simSlot === defaultExecSim ? defaultExecSub : ("sub-" + simSlot);
       return `
-        <tr>
-          <td><strong>${esc(o.name)}</strong><div class="muted mono" style="font-size:11px;">${esc(o.validity || "")}</div></td>
-          <td style="text-transform:capitalize;">${esc(o.category)}</td>
-          <td class="right mono">${fmtNum(o.price)}</td>
-          <td class="right mono">${fmtNum(o.agent_kes)}</td>
-          <td class="right mono ${margin >= 0 ? "st-ok" : "st-danger"}">+${fmtNum(margin)}</td>
-          <td class="mono muted">${esc(winLabel)}</td>
-          <td class="mono">SIM ${Number(o.sim_slot)}</td>
-          <td class="mono muted" style="font-size:11px;">${esc(o.ussd_code)}</td>
-          <td class="${o.active ? "st-ok" : "muted"}">${o.active ? "Active" : "Paused"}</td>
-          <td class="right" style="white-space:nowrap;">
-            <button class="btn btn-secondary btn-sm" data-toggle-offer="${Number(o.id)}" data-next-active="${o.active ? "false" : "true"}">${o.active ? "Disable" : "Enable"}</button>
-            <button class="btn btn-secondary btn-sm" data-edit-offer="${Number(o.id)}">Edit</button>
-          </td>
-        </tr>
+        <article class="glass offer-card ${o.active ? "" : "is-paused"}">
+          <div class="offer-card-head">
+            <div class="offer-card-title-wrap">
+              <h3 class="offer-card-title">${esc(o.name)}</h3>
+              <div class="offer-card-meta">
+                <span class="badge badge-cat">${esc(o.category)}</span>
+                <span class="badge badge-win mono">${esc(winLabel)}</span>
+                ${o.validity ? `<span class="badge badge-muted">${esc(o.validity)}</span>` : ""}
+                <span class="badge badge-muted mono">${o.active ? "Active" : "Paused"}</span>
+              </div>
+            </div>
+            <button type="button" class="switch" role="switch" aria-checked="${o.active ? "true" : "false"}"
+              aria-label="Toggle ${esc(o.name)}"
+              data-toggle-offer="${Number(o.id)}" data-next-active="${o.active ? "false" : "true"}"></button>
+          </div>
+
+          <div class="offer-strip">
+            <div class="offer-cell">
+              <div class="offer-cell-label">Agent KES</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(o.agent_kes)}</div>
+              <div class="offer-cell-sub">Buy cost</div>
+            </div>
+            <div class="offer-cell">
+              <div class="offer-cell-label">Customer Price</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(o.price)}</div>
+              <div class="offer-cell-sub ${margin >= 0 ? "st-ok" : "st-danger"} mono">+${fmtNum(margin)} margin</div>
+            </div>
+            <div class="offer-cell">
+              <div class="offer-cell-label">SIM Slot</div>
+              <div class="offer-cell-val mono">SIM ${simSlot}</div>
+              <div class="offer-cell-sub mono">${esc(lineSub)}</div>
+            </div>
+            <div class="offer-cell">
+              <div class="offer-cell-label">Payment</div>
+              <div class="offer-cell-val mono">Till 1731432</div>
+              <div class="offer-cell-sub mono">SC 1260696</div>
+            </div>
+          </div>
+
+          <div class="ussd-box">
+            <span class="ussd-code">${esc(o.ussd_code)}</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-ussd="${esc(o.ussd_code)}">Copy</button>
+          </div>
+
+          <div class="offer-card-foot">
+            <div class="offer-foot-left">
+              <span class="badge badge-retry mono">Retry: ${retryLimit}x</span>
+              <span class="muted mono" style="font-size:11px;">${esc(o.code || ("OFFER_" + o.id))}</span>
+            </div>
+            <div class="offer-foot-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-edit-offer="${Number(o.id)}">Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" data-delete-offer="${Number(o.id)}" data-delete-name="${esc(o.name)}">Delete</button>
+            </div>
+          </div>
+        </article>
       `;
     }).join("");
   }
@@ -1468,6 +1911,9 @@
     document.getElementById("setSmsParse").setAttribute("aria-checked", String(Boolean(s.sms_auto_parse_enabled)));
     document.getElementById("setAccessFallback").setAttribute("aria-checked", String(Boolean(s.accessibility_fallback_enabled)));
     document.getElementById("setRouteB").setAttribute("aria-checked", String(Boolean(s.aggregator_route_b_enabled)));
+    document.getElementById("setExecSim").value = String(Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
+    document.getElementById("setExecSubId").value = String(s.ussd_execution_line_sub_id || "sub-1");
+    document.getElementById("setExecLabel").value = String(s.ussd_execution_line_label || "Safaricom KE · Agent Line 1");
     document.getElementById("setSimData").value = String(s.active_sim_data || 1);
     document.getElementById("setSimTunukiwa").value = String(s.active_sim_tunukiwa || 2);
     document.getElementById("setWakeLock").value = String(s.wake_lock_seconds || 25);
@@ -1491,13 +1937,14 @@
 
     const logsBody = document.getElementById("syncLogsBody");
     if (!state.syncLogs.length) {
-      logsBody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No sync events yet</strong>Device queue syncs and Daraja C2B confirmations are audited here.</div></td></tr>`;
+      logsBody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><strong>No sync events yet</strong>Device queue syncs and Daraja C2B confirmations are audited here.</div></td></tr>`;
     } else {
       logsBody.innerHTML = state.syncLogs.map((l) => `
         <tr>
           <td class="mono muted">${esc(fmtTime(l.created_at))}</td>
           <td class="mono">${esc(l.trans_id || "—")}</td>
           <td class="mono">${esc(l.device_id)}</td>
+          <td class="mono muted" style="font-size:11px;">${esc(l.execution_line || "—")}</td>
           <td class="muted">${esc(l.direction)}</td>
           <td class="${statusClass(l.sync_state)}">${esc(statusLabel(l.sync_state))}</td>
           <td>${esc(l.message || "")}</td>
@@ -1507,9 +1954,13 @@
   }
 
   async function loadOverview() {
-    const data = await api("/api/admin/overview");
+    const [data, statsData] = await Promise.all([
+      api("/api/admin/overview"),
+      api("/api/admin/stats").catch(() => null)
+    ]);
     state.overview = data;
     state.settings = data.settings || state.settings;
+    if (statsData) state.stats = statsData;
     renderOverview();
   }
 
@@ -1668,13 +2119,34 @@
     }
   });
 
+  // Home chart toggles & hover readout
+  document.getElementById("chartRangeTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chart-range]");
+    if (!btn) return;
+    state.chartRange = btn.getAttribute("data-chart-range");
+    document.querySelectorAll("#chartRangeTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderHomeChart();
+  });
+  document.getElementById("chartMetricTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-chart-metric]");
+    if (!btn) return;
+    state.chartMetric = btn.getAttribute("data-chart-metric");
+    document.querySelectorAll("#chartMetricTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderHomeChart();
+  });
+  document.getElementById("homeChartWrap").addEventListener("pointermove", (e) => {
+    const grp = e.target.closest("[data-chart-tip]");
+    if (grp) document.getElementById("homeChartReadout").textContent = grp.getAttribute("data-chart-tip");
+  });
+
   document.getElementById("quickDialForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const customer_phone = document.getElementById("qfPhone").value.trim();
     const offer_id = Number(document.getElementById("qfOffer").value);
+    const execution_sim = Number(document.getElementById("qfExecSim").value || 1);
     try {
-      const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone, offer_id }) });
-      toast("Queued Quick BF: " + data.ussd, "ok");
+      const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone, offer_id, execution_sim }) });
+      toast(`Queued Quick BF: ${data.ussd} (${data.execution_line || "SIM " + execution_sim})`, "ok");
       document.getElementById("qfPhone").value = "";
       updateUssdPreview();
       await loadOverview();
@@ -1715,9 +2187,9 @@
   });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
-    const header = ["TransID", "MSISDN", "Offer", "Amount_KES", "Agent_KES", "Channel", "Status", "SyncState"];
+    const header = ["TransID", "CustomerMSISDN", "Offer", "ExecutionLine", "Amount_KES", "Agent_KES", "Channel", "Status", "SyncState"];
     const lines = state.orders.map((o) =>
-      [o.trans_id || o.order_reference, o.customer_phone, o.offer_name, o.amount, o.agent_kes, o.channel, o.status, o.sync_state]
+      [o.trans_id || o.order_reference, o.customer_phone, o.offer_name, o.execution_line || ("SIM " + (o.sim_slot || 1)), o.amount, o.agent_kes, o.channel, o.status, o.sync_state]
         .map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")
     );
     const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
@@ -1732,7 +2204,7 @@
     toast("Exported orders CSV.", "ok");
   });
 
-  // Offers filters, edit, JSON import/export, reset seed
+  // Offers filters, add/edit/delete/transfer, JSON import/export, reset seed
   document.getElementById("offerCatTabs").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-cat]");
     if (!btn) return;
@@ -1745,14 +2217,51 @@
     renderOffers();
   });
 
-  document.getElementById("offersBody").addEventListener("click", async (e) => {
+  function openOfferModal(mode, offer = null) {
+    const isCreate = mode === "create";
+    document.getElementById("eoMode").value = isCreate ? "create" : "edit";
+    document.getElementById("editOfferTitle").textContent = isCreate ? "Add Bingwa Sokoni Offer" : "Edit Bingwa Sokoni Offer";
+    document.getElementById("eoSubmitBtn").textContent = isCreate ? "Create offer" : "Save offer";
+    document.getElementById("eoCreateOnlyRow").classList.toggle("hidden", !isCreate);
+    document.getElementById("eoCodeRow").classList.toggle("hidden", !isCreate);
+
+    document.getElementById("eoId").value = offer ? offer.id : "";
+    document.getElementById("eoName").value = offer ? offer.name : "";
+    document.getElementById("eoCategory").value = offer ? offer.category : (state.offerCategory !== "all" ? state.offerCategory : "data");
+    document.getElementById("eoValidity").value = offer ? (offer.validity || "") : "";
+    document.getElementById("eoCode").value = "";
+    document.getElementById("eoPrice").value = offer ? offer.price : "";
+    document.getElementById("eoAgent").value = offer ? offer.agent_kes : "";
+    document.getElementById("eoWindow").value = offer ? offer.time_window : "all_day";
+    document.getElementById("eoSim").value = String(offer ? offer.sim_slot : (Number(state.settings?.ussd_execution_line_sim) === 2 ? 2 : 1));
+    document.getElementById("eoRetryLimit").value = String(offer ? (offer.retry_limit ?? 2) : 2);
+    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
+    document.getElementById("eoUssd").value = tpl;
+    document.getElementById("eoUssdPreview").textContent = expandUssdLocal(tpl, "0712345678");
+    document.getElementById("editOfferModal").classList.remove("hidden");
+  }
+
+  document.getElementById("openAddOfferBtn").addEventListener("click", () => openOfferModal("create"));
+
+  document.getElementById("offersCardList").addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest("[data-copy-ussd]");
+    if (copyBtn) {
+      const code = copyBtn.getAttribute("data-copy-ussd");
+      try {
+        await navigator.clipboard.writeText(code);
+        toast("Copied USSD: " + code, "ok");
+      } catch {
+        toast("Copy failed — select code manually.", "error");
+      }
+      return;
+    }
     const toggleBtn = e.target.closest("[data-toggle-offer]");
     if (toggleBtn) {
       const id = Number(toggleBtn.getAttribute("data-toggle-offer"));
       const active = toggleBtn.getAttribute("data-next-active") === "true";
       try {
         await api(`/api/admin/offers/${id}/active`, { method: "PATCH", body: JSON.stringify({ active }) });
-        toast(active ? "Offer enabled." : "Offer disabled.", "ok");
+        toast(active ? "Offer enabled." : "Offer paused.", "ok");
         await loadOffers();
       } catch (err) {
         toast(err.message, "error");
@@ -1763,16 +2272,16 @@
     if (editBtn) {
       const id = Number(editBtn.getAttribute("data-edit-offer"));
       const offer = state.offers.find((o) => Number(o.id) === id);
-      if (!offer) return;
-      document.getElementById("eoId").value = offer.id;
-      document.getElementById("eoName").value = offer.name;
-      document.getElementById("eoPrice").value = offer.price;
-      document.getElementById("eoAgent").value = offer.agent_kes;
-      document.getElementById("eoWindow").value = offer.time_window;
-      document.getElementById("eoSim").value = String(offer.sim_slot);
-      document.getElementById("eoUssd").value = offer.ussd_code;
-      document.getElementById("eoUssdPreview").textContent = expandUssdLocal(offer.ussd_code, "0712345678");
-      document.getElementById("editOfferModal").classList.remove("hidden");
+      if (offer) openOfferModal("edit", offer);
+      return;
+    }
+    const delBtn = e.target.closest("[data-delete-offer]");
+    if (delBtn) {
+      const id = Number(delBtn.getAttribute("data-delete-offer"));
+      const name = delBtn.getAttribute("data-delete-name") || "this offer";
+      document.getElementById("delOfferId").value = String(id);
+      document.getElementById("deleteOfferCopy").textContent = `Delete "${name}" from the catalog? You can restore the canonical 31-offer seed anytime using Reset 31 seed.`;
+      document.getElementById("deleteOfferModal").classList.remove("hidden");
     }
   });
 
@@ -1787,21 +2296,80 @@
   document.getElementById("cancelOfferModalBtn").addEventListener("click", closeModal);
   document.getElementById("editOfferForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const mode = document.getElementById("eoMode").value;
     const id = Number(document.getElementById("eoId").value);
+    const payload = {
+      name: document.getElementById("eoName").value.trim(),
+      price: Number(document.getElementById("eoPrice").value),
+      agent_kes: Number(document.getElementById("eoAgent").value),
+      time_window: document.getElementById("eoWindow").value,
+      sim_slot: Number(document.getElementById("eoSim").value),
+      retry_limit: Number(document.getElementById("eoRetryLimit").value),
+      ussd_code: document.getElementById("eoUssd").value.trim()
+    };
     try {
-      await api(`/api/admin/offers/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          name: document.getElementById("eoName").value.trim(),
-          price: Number(document.getElementById("eoPrice").value),
-          agent_kes: Number(document.getElementById("eoAgent").value),
-          time_window: document.getElementById("eoWindow").value,
-          sim_slot: Number(document.getElementById("eoSim").value),
-          ussd_code: document.getElementById("eoUssd").value.trim()
-        })
-      });
+      if (mode === "create") {
+        payload.category = document.getElementById("eoCategory").value;
+        payload.validity = document.getElementById("eoValidity").value.trim() || "24 Hours";
+        const codeRaw = document.getElementById("eoCode").value.trim();
+        if (codeRaw) payload.code = codeRaw;
+        payload.active = true;
+        await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
+        toast("Offer added (normalized to BF).", "ok");
+      } else {
+        await api(`/api/admin/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        toast("Offer updated (normalized to BF).", "ok");
+      }
       closeModal();
-      toast("Offer updated (normalized to BF).", "ok");
+      await loadOffers();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Bulk Transfer SIM modal
+  function closeTransferModal() {
+    document.getElementById("transferOffersModal").classList.add("hidden");
+  }
+  document.getElementById("openTransferModalBtn").addEventListener("click", () => {
+    document.getElementById("trCategory").value = state.offerCategory || "all";
+    document.getElementById("trTargetSim").value = Number(state.settings?.ussd_execution_line_sim) === 2 ? "2" : "1";
+    document.getElementById("transferOffersModal").classList.remove("hidden");
+  });
+  document.getElementById("closeTransferModalBtn").addEventListener("click", closeTransferModal);
+  document.getElementById("cancelTransferModalBtn").addEventListener("click", closeTransferModal);
+  document.getElementById("transferOffersForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const category = document.getElementById("trCategory").value;
+    const target_sim = Number(document.getElementById("trTargetSim").value);
+    try {
+      const res = await api("/api/admin/offers/transfer", {
+        method: "POST",
+        body: JSON.stringify({ category, target_sim })
+      });
+      state.offers = res.offers || state.offers;
+      renderOffers();
+      renderQuickOfferSelect();
+      closeTransferModal();
+      toast(`Transferred ${res.updated} offer(s) to SIM ${target_sim}.`, "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Delete Offer modal
+  function closeDeleteModal() {
+    document.getElementById("deleteOfferModal").classList.add("hidden");
+  }
+  document.getElementById("closeDeleteModalBtn").addEventListener("click", closeDeleteModal);
+  document.getElementById("cancelDeleteModalBtn").addEventListener("click", closeDeleteModal);
+  document.getElementById("confirmDeleteOfferBtn").addEventListener("click", async () => {
+    const id = Number(document.getElementById("delOfferId").value);
+    if (!id) return;
+    try {
+      await api(`/api/admin/offers/${id}`, { method: "DELETE" });
+      closeDeleteModal();
+      toast("Offer deleted.", "ok");
       await loadOffers();
     } catch (err) {
       toast(err.message, "error");
@@ -1810,8 +2378,8 @@
 
   // Export JSON
   document.getElementById("exportOffersJsonBtn").addEventListener("click", () => {
-    const clean = state.offers.map(({ id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active }) => ({
-      id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active
+    const clean = state.offers.map(({ id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active }) => ({
+      id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit: retry_limit ?? 2, active
     }));
     const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1834,8 +2402,8 @@
     document.getElementById("importOffersModal").classList.remove("hidden");
     if (!document.getElementById("importJsonArea").value.trim() && state.offers.length) {
       document.getElementById("importJsonArea").value = JSON.stringify(
-        state.offers.map(({ code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active }) => ({
-          code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active
+        state.offers.map(({ code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active }) => ({
+          code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit: retry_limit ?? 2, active
         })),
         null,
         2
@@ -1917,6 +2485,9 @@
         sms_auto_parse_enabled: document.getElementById("setSmsParse").getAttribute("aria-checked") === "true",
         accessibility_fallback_enabled: document.getElementById("setAccessFallback").getAttribute("aria-checked") === "true",
         aggregator_route_b_enabled: document.getElementById("setRouteB").getAttribute("aria-checked") === "true",
+        ussd_execution_line_sim: Number(document.getElementById("setExecSim").value),
+        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + document.getElementById("setExecSim").value),
+        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · Agent Line " + document.getElementById("setExecSim").value),
         active_sim_data: Number(document.getElementById("setSimData").value),
         active_sim_tunukiwa: Number(document.getElementById("setSimTunukiwa").value),
         wake_lock_seconds: Number(document.getElementById("setWakeLock").value),
@@ -1926,7 +2497,8 @@
       state.settings = data.settings;
       if (state.overview) state.overview.settings = data.settings;
       renderOverview();
-      toast("Settings saved.", "ok");
+      renderOffers();
+      toast("Settings & USSD Execution Line saved.", "ok");
     } catch (err) {
       toast(err.message, "error");
     }

@@ -16,8 +16,25 @@ import android.util.Log
 class UssdDispatcher(private val context: Context) {
 
     interface Callback {
-        fun onSuccess(transId: String, responseText: String, channel: String)
-        fun onFailure(transId: String, error: String, triggerAccessibilityFallback: Boolean)
+        fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String)
+        fun onFailure(transId: String, error: String, triggerAccessibilityFallback: Boolean, executionLine: String)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun resolveExecutionLineLabel(simSlot: Int): String {
+        val safeSlot = simSlot.coerceIn(1, 2)
+        return try {
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(safeSlot - 1)
+            if (info != null) {
+                val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Safaricom KE"
+                "SIM $safeSlot · sub-${info.subscriptionId} · $carrier"
+            } else {
+                "SIM $safeSlot · sub-$safeSlot · Safaricom KE"
+            }
+        } catch (_: Exception) {
+            "SIM $safeSlot · sub-$safeSlot · Safaricom KE"
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -30,6 +47,7 @@ class UssdDispatcher(private val context: Context) {
     ) {
         val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
         val telephony = resolveSimTelephony(baseTelephony, simSlot)
+        val executionLine = resolveExecutionLineLabel(simSlot)
         val mainHandler = Handler(Looper.getMainLooper())
 
         try {
@@ -42,8 +60,8 @@ class UssdDispatcher(private val context: Context) {
                         response: CharSequence?
                     ) {
                         val text = response?.toString().orEmpty()
-                        Log.i("UssdDispatcher", "[$transId] USSD OK: $text")
-                        callback.onSuccess(transId, text, "ussd_single_shot")
+                        Log.i("UssdDispatcher", "[$transId] [$executionLine] USSD OK: $text")
+                        callback.onSuccess(transId, text, "ussd_single_shot", executionLine)
                     }
 
                     override fun onReceiveUssdResponseFailed(
@@ -52,19 +70,19 @@ class UssdDispatcher(private val context: Context) {
                         failureCode: Int
                     ) {
                         val msg = "sendUssdRequest failed (code=$failureCode)"
-                        Log.w("UssdDispatcher", "[$transId] $msg")
+                        Log.w("UssdDispatcher", "[$transId] [$executionLine] $msg")
                         if (allowAccessibilityFallback) {
                             BingwaAccessibilityService.enqueueFallbackDialog(transId, ussdCode)
                         }
-                        callback.onFailure(transId, msg, allowAccessibilityFallback)
+                        callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
                     }
                 },
                 mainHandler
             )
         } catch (ex: Exception) {
             val msg = ex.message ?: "USSD dispatch exception"
-            Log.e("UssdDispatcher", "[$transId] $msg", ex)
-            callback.onFailure(transId, msg, allowAccessibilityFallback)
+            Log.e("UssdDispatcher", "[$transId] [$executionLine] $msg", ex)
+            callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
         }
     }
 

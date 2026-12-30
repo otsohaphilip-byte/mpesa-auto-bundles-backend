@@ -280,6 +280,13 @@ async function setSetting(env, key, value) {
     .run();
 }
 
+function formatExecutionLine(settings, overrideSim = null) {
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.ussd_execution_line_sim || 1);
+  const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
+  const label = String(settings?.ussd_execution_line_label || `Safaricom KE · Agent Line ${sim}`).trim();
+  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+}
+
 async function loadSettingsMap(env) {
   const out = {
     ...DEFAULT_SETTINGS,
@@ -293,7 +300,7 @@ async function loadSettingsMap(env) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
     if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["active_sim_data", "active_sim_tunukiwa", "wake_lock_seconds", "max_retries"].includes(row.key)) {
+    } else if (["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
       out[row.key] = Number(row.value);
     } else {
       out[row.key] = row.value;
@@ -302,13 +309,21 @@ async function loadSettingsMap(env) {
   return out;
 }
 
-async function logSyncEvent(env, { transId = null, deviceId = "cloud-worker", direction, syncState, message }) {
+async function logSyncEvent(env, { transId = null, deviceId = "cloud-worker", direction, syncState, message, executionLine = null }) {
   if (!hasD1(env)) return;
-  await env.DB.prepare(
-    "INSERT INTO sync_logs (trans_id, device_id, direction, sync_state, message) VALUES (?, ?, ?, ?, ?)"
-  )
-    .bind(transId, deviceId, direction, syncState, String(message || "").slice(0, 400))
-    .run();
+  try {
+    await env.DB.prepare(
+      "INSERT INTO sync_logs (trans_id, device_id, direction, sync_state, message, execution_line) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(transId, deviceId, direction, syncState, String(message || "").slice(0, 400), executionLine)
+      .run();
+  } catch {
+    await env.DB.prepare(
+      "INSERT INTO sync_logs (trans_id, device_id, direction, sync_state, message) VALUES (?, ?, ?, ?, ?)"
+    )
+      .bind(transId, deviceId, direction, syncState, String(message || "").slice(0, 400))
+      .run();
+  }
 }
 
 async function getDarajaAccessToken(env) {
@@ -564,10 +579,13 @@ async function handleApi(request, env, url) {
       const offerName = matched ? matched.name : `Unmatched KSh ${amount}`;
       const ussdExpanded = matched && /^254[17]\d{8}$/.test(msisdn) ? expandUssd(matched.ussd_code, msisdn) : null;
 
+      const settings = await loadSettingsMap(env);
+      const execLine = formatExecutionLine(settings, matched ? matched.sim_slot : settings.ussd_execution_line_sim);
+
       await env.DB.prepare(
         `INSERT OR IGNORE INTO orders
-         (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ussd_single_shot', 'synced', 'daraja_c2b')`
+         (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ussd_single_shot', 'synced', 'daraja_c2b', ?)`
       )
         .bind(
           orderRef,
@@ -581,7 +599,8 @@ async function handleApi(request, env, url) {
           matched ? matched.agent_kes : 0,
           matched ? matched.sim_slot : 1,
           ussdExpanded,
-          status
+          status,
+          execLine
         )
         .run();
 
@@ -590,7 +609,8 @@ async function handleApi(request, env, url) {
         deviceId: "safaricom-daraja",
         direction: "daraja_c2b",
         syncState: "synced",
-        message: matched ? `Matched ${matched.name} (${transId})` : `Queued for manual review (${transId})`
+        executionLine: execLine,
+        message: matched ? `Matched ${matched.name} (${transId}) · ${execLine}` : `Queued for manual review (${transId})`
       });
 
       return jsonResponse(request, env, { ResultCode: 0, ResultDesc: "Confirmation received" });
@@ -713,10 +733,14 @@ async function handleApi(request, env, url) {
           ? item.channel
           : "ussd_single_shot";
 
+        const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
+        const settingsMap = await loadSettingsMap(env);
+        const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
+
         const res = await env.DB.prepare(
           `INSERT OR IGNORE INTO orders
-           (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`
+           (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`
         )
           .bind(
             `DEV-${transId}`,
@@ -728,12 +752,13 @@ async function handleApi(request, env, url) {
             item.customer_name ? String(item.customer_name).slice(0, 120) : null,
             amount,
             matched ? matched.agent_kes : Number(item.agent_kes || 0),
-            Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1,
+            itemSim,
             item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
             validStatus,
             validChannel,
             item.last_error ? String(item.last_error).slice(0, 300) : null,
-            deviceId
+            deviceId,
+            execLine
           )
           .run();
 
@@ -744,7 +769,8 @@ async function handleApi(request, env, url) {
             deviceId,
             direction: "device_to_d1",
             syncState: "synced",
-            message: `Synced offline SMS order ${transId}`
+            executionLine: execLine,
+            message: `Synced offline SMS order ${transId} via ${execLine}`
           });
         } else {
           duplicates += 1;
@@ -753,6 +779,7 @@ async function handleApi(request, env, url) {
             deviceId,
             direction: "device_to_d1",
             syncState: "duplicate_ignored",
+            executionLine: execLine,
             message: `Duplicate TransID ${transId} skipped`
           });
         }
@@ -826,7 +853,8 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
     const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"];
-    const allowedNum = ["active_sim_data", "active_sim_tunukiwa", "wake_lock_seconds", "max_retries"];
+    const allowedNum = ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
+    const allowedStr = ["ussd_execution_line_sub_id", "ussd_execution_line_label"];
 
     for (const key of allowedBool) {
       if (typeof body[key] === "boolean") {
@@ -838,13 +866,19 @@ async function handleApi(request, env, url) {
         await setSetting(env, key, Number(body[key]));
       }
     }
+    for (const key of allowedStr) {
+      if (typeof body[key] === "string" && body[key].trim()) {
+        await setSetting(env, key, body[key].trim().slice(0, 80));
+      }
+    }
+    const settings = await loadSettingsMap(env);
     await logSyncEvent(env, {
       deviceId: "admin-console",
       direction: "admin_action",
       syncState: "synced",
+      executionLine: formatExecutionLine(settings),
       message: `Updated settings: ${Object.keys(body).join(", ")}`
     });
-    const settings = await loadSettingsMap(env);
     return jsonResponse(request, env, { status: "OK", settings });
   }
 
@@ -952,10 +986,13 @@ async function handleApi(request, env, url) {
     if (!offer) return sendError(request, env, 404, "Selected offer not found.");
     const transId = String(body.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
     const expanded = expandUssd(offer.ussd_code, msisdn);
+    const settings = await loadSettingsMap(env);
+    const execSim = Number(body.execution_sim || settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
+    const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
     const res = await env.DB.prepare(
       `INSERT INTO orders
-       (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'ussd_single_shot', 'synced', 'admin_quick_bf')`
+       (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'ussd_single_shot', 'synced', 'admin_quick_bf', ?)`
     )
       .bind(
         `SZE-${transId}`,
@@ -967,12 +1004,21 @@ async function handleApi(request, env, url) {
         body.customer_name ? String(body.customer_name).trim().slice(0, 100) : null,
         offer.price,
         offer.agent_kes,
-        offer.sim_slot,
-        expanded
+        execSim,
+        expanded,
+        execLine
       )
       .run();
+    await logSyncEvent(env, {
+      transId,
+      deviceId: "admin-console",
+      direction: "admin_action",
+      syncState: "synced",
+      executionLine: execLine,
+      message: `Queued Quick BF ${offer.name} -> ${msisdn} via ${execLine}`
+    });
     const created = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(res.meta?.last_row_id).first();
-    return jsonResponse(request, env, { status: "OK", order: created, ussd: expanded }, 201);
+    return jsonResponse(request, env, { status: "OK", order: created, ussd: expanded, execution_line: execLine }, 201);
   }
 
   const retryMatch = path.match(/^\/api\/orders\/(\d+)\/retry$/);
@@ -1104,6 +1150,64 @@ async function handleApi(request, env, url) {
     });
   }
 
+  if (path === "/api/admin/offers" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    let item;
+    try {
+      item = validateOfferInput(body, 1);
+    } catch (err) {
+      return sendError(request, env, 400, err.message);
+    }
+    const retryLimit = Math.max(0, Math.min(5, Number(body.retry_limit ?? 2) || 2));
+    try {
+      const res = await env.DB.prepare(
+        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, retry_limit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`
+      )
+        .bind(item.code, item.name, item.category, item.price, item.agent_kes, item.ussd_code, item.time_window, item.sim_slot, item.validity, item.active ? 1 : 0, retryLimit)
+        .run();
+      const created = await env.DB.prepare("SELECT * FROM offers WHERE id = ? LIMIT 1").bind(res.meta?.last_row_id).first();
+      return jsonResponse(request, env, { status: "OK", offer: { ...created, active: created.active === 1 } }, 201);
+    } catch {
+      return sendError(request, env, 409, "Offer code or active price/window already exists.");
+    }
+  }
+
+  if (path === "/api/admin/offers/transfer" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const targetSim = Number(body.target_sim) === 2 ? 2 : 1;
+    const category = String(body.category || "all").toLowerCase();
+    const res = category !== "all" && ["data", "tunukiwa", "sms", "minutes"].includes(category)
+      ? await env.DB.prepare("UPDATE offers SET sim_slot = ?, updated_at = datetime('now') WHERE category = ?").bind(targetSim, category).run()
+      : await env.DB.prepare("UPDATE offers SET sim_slot = ?, updated_at = datetime('now')").bind(targetSim).run();
+    const settings = await loadSettingsMap(env);
+    await logSyncEvent(env, {
+      deviceId: "admin-console",
+      direction: "admin_action",
+      syncState: "synced",
+      executionLine: formatExecutionLine(settings, targetSim),
+      message: `Transferred ${category} offers to SIM ${targetSim}`
+    });
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
+    return jsonResponse(request, env, {
+      status: "OK",
+      updated: res.meta?.changes || 0,
+      offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))
+    });
+  }
+
+  const offerDeleteMatch = path.match(/^\/api\/admin\/offers\/(\d+)$/);
+  if (offerDeleteMatch && method === "DELETE") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const id = Number(offerDeleteMatch[1]);
+    const existing = await env.DB.prepare("SELECT * FROM offers WHERE id = ? LIMIT 1").bind(id).first();
+    if (!existing) return sendError(request, env, 404, "Offer not found.");
+    await env.DB.prepare("DELETE FROM offers WHERE id = ?").bind(id).run();
+    return jsonResponse(request, env, { status: "OK", deleted_id: id });
+  }
+
   const offerPatchMatch = path.match(/^\/api\/admin\/offers\/(\d+)$/);
   if (offerPatchMatch && method === "PATCH") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
@@ -1118,6 +1222,7 @@ async function handleApi(request, env, url) {
     const newSim = Number(body.sim_slot) === 2 ? 2 : Number(body.sim_slot) === 1 ? 1 : existing.sim_slot;
     const newActive = typeof body.active === "boolean" ? (body.active ? 1 : 0) : existing.active;
     const newUssd = typeof body.ussd_code === "string" && body.ussd_code.trim() ? normalizeUssdTemplate(body.ussd_code) : existing.ussd_code;
+    const newRetry = body.retry_limit !== undefined ? Math.max(0, Math.min(5, Number(body.retry_limit) || 0)) : Number(existing.retry_limit ?? 2);
 
     if (!Number.isFinite(newPrice) || newPrice <= 0 || !Number.isFinite(newAgent) || newAgent < 0) {
       return sendError(request, env, 400, "Invalid price or agent KES value.");
@@ -1125,10 +1230,10 @@ async function handleApi(request, env, url) {
     try {
       await env.DB.prepare(
         `UPDATE offers
-         SET name = ?, price = ?, agent_kes = ?, time_window = ?, sim_slot = ?, ussd_code = ?, active = ?, updated_at = datetime('now')
+         SET name = ?, price = ?, agent_kes = ?, time_window = ?, sim_slot = ?, ussd_code = ?, active = ?, retry_limit = ?, updated_at = datetime('now')
          WHERE id = ?`
       )
-        .bind(newName, newPrice, newAgent, newWindow, newSim, newUssd, newActive, id)
+        .bind(newName, newPrice, newAgent, newWindow, newSim, newUssd, newActive, newRetry, id)
         .run();
     } catch {
       return sendError(request, env, 409, "Another active offer already uses this price and time window.");
@@ -1151,9 +1256,20 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", offer: { ...updated, active: updated.active === 1 } });
   }
 
-  // Stats & Clients
+  // Stats & Clients (includes hourly + 7-day buckets for Home graph)
   if (path === "/api/admin/stats" && method === "GET") {
-    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", by_category: [], daily: [] });
+    const emptyDaily7 = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const dt = new Date(Date.now() - i * 86400000);
+      const dayKey = dt.toISOString().slice(0, 10);
+      emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+    }
+    const emptyHourly = [];
+    for (let h = 0; h < 24; h += 2) {
+      emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+    }
+    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", by_category: [], daily: [], daily_7: emptyDaily7, hourly: emptyHourly });
+
     const { results: byCategory } = await env.DB.prepare(
       `SELECT category,
               COUNT(*) AS orders,
@@ -1165,11 +1281,51 @@ async function handleApi(request, env, url) {
     const { results: daily } = await env.DB.prepare(
       `SELECT substr(created_at, 1, 10) AS day,
               COUNT(*) AS orders,
+              SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
        FROM orders GROUP BY day ORDER BY day DESC LIMIT 14`
     ).all();
-    return jsonResponse(request, env, { status: "OK", by_category: byCategory || [], daily: (daily || []).reverse() });
+    const { results: hourlyRows } = await env.DB.prepare(
+      `SELECT (CAST(substr(created_at, 12, 2) AS INTEGER) + 3) % 24 AS eat_hour,
+              COUNT(*) AS orders,
+              SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
+              SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
+              SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
+       FROM orders WHERE substr(created_at, 1, 10) = date('now')
+       GROUP BY eat_hour`
+    ).all();
+
+    const dayMap = new Map((daily || []).map((r) => [r.day, r]));
+    const daily7 = emptyDaily7.map((slot) => {
+      const hit = dayMap.get(slot.day);
+      return hit
+        ? {
+            day: slot.day,
+            label: slot.label,
+            orders: Number(hit.orders || 0),
+            fulfilled: Number(hit.fulfilled || 0),
+            revenue_kes: Number(hit.revenue_kes || 0),
+            profit_kes: Number(hit.profit_kes || 0)
+          }
+        : slot;
+    });
+    for (const r of hourlyRows || []) {
+      const idx = Math.floor(Number(r.eat_hour || 0) / 2);
+      if (emptyHourly[idx]) {
+        emptyHourly[idx].orders += Number(r.orders || 0);
+        emptyHourly[idx].fulfilled += Number(r.fulfilled || 0);
+        emptyHourly[idx].revenue_kes += Number(r.revenue_kes || 0);
+        emptyHourly[idx].profit_kes += Number(r.profit_kes || 0);
+      }
+    }
+    return jsonResponse(request, env, {
+      status: "OK",
+      by_category: byCategory || [],
+      daily: (daily || []).reverse(),
+      daily_7: daily7,
+      hourly: emptyHourly
+    });
   }
 
   if (path === "/api/admin/clients" && method === "GET") {

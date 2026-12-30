@@ -41,7 +41,8 @@ class BingwaForegroundService : Service() {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                executor.execute { processOrderWithShortWakeLock(transId, phone, amount) }
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot) }
             }
             ACTION_SYNC_NOW -> {
                 executor.execute { syncPendingQueueToCloudflareD1() }
@@ -53,7 +54,7 @@ class BingwaForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun processOrderWithShortWakeLock(transId: String, phone: String, amount: Double) {
+    private fun processOrderWithShortWakeLock(transId: String, phone: String, amount: Double, simSlot: Int) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
@@ -62,6 +63,7 @@ class BingwaForegroundService : Service() {
             val localPhone = if (phone.startsWith("254") && phone.length == 12) "0${phone.substring(3)}" else phone
             // Resolve USSD template from synced offer table or operator default single-shot pattern
             val ussd = "*180*1*1*$localPhone#"
+            val executionLine = dispatcher.resolveExecutionLineLabel(simSlot)
 
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
@@ -71,14 +73,15 @@ class BingwaForegroundService : Service() {
                     amount = amount,
                     offerName = "Amount KSh $amount",
                     ussdCode = ussd,
-                    simSlot = 1,
+                    simSlot = simSlot,
                     status = "queued",
                     channel = "ussd_single_shot",
-                    syncState = "pending_sync"
+                    syncState = "pending_sync",
+                    executionLine = executionLine
                 )
             )
             if (routeB.ok) {
-                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null)
+                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null, executionLine)
                 syncPendingQueueToCloudflareD1()
                 return
             }
@@ -86,17 +89,22 @@ class BingwaForegroundService : Service() {
             dispatcher.sendSingleShot(
                 transId = transId,
                 ussdCode = ussd,
-                simSlot = 1,
+                simSlot = simSlot,
                 allowAccessibilityFallback = true,
                 callback = object : UssdDispatcher.Callback {
-                    override fun onSuccess(transId: String, responseText: String, channel: String) {
-                        db.updateStatus(transId, "fulfilled", channel, null)
+                    override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
+                        db.updateStatus(transId, "fulfilled", channel, null, executionLine)
                         executor.execute { syncPendingQueueToCloudflareD1() }
                     }
 
-                    override fun onFailure(transId: String, error: String, triggerAccessibilityFallback: Boolean) {
+                    override fun onFailure(
+                        transId: String,
+                        error: String,
+                        triggerAccessibilityFallback: Boolean,
+                        executionLine: String
+                    ) {
                         val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
-                        db.updateStatus(transId, "failed", channel, error)
+                        db.updateStatus(transId, "failed", channel, error, executionLine)
                         executor.execute { syncPendingQueueToCloudflareD1() }
                     }
                 }
@@ -131,6 +139,7 @@ class BingwaForegroundService : Service() {
                         put("sim_slot", o.simSlot)
                         put("status", o.status)
                         put("channel", o.channel)
+                        put("execution_line", o.executionLine ?: "")
                         put("last_error", o.lastError ?: "")
                     }
                 )
@@ -166,7 +175,7 @@ class BingwaForegroundService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Scanford Zion Bingwa Auto")
+            .setContentTitle("SCANFORDZION ENTERPRISE")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
@@ -189,5 +198,6 @@ class BingwaForegroundService : Service() {
         const val EXTRA_TRANS_ID = "trans_id"
         const val EXTRA_PHONE = "customer_phone"
         const val EXTRA_AMOUNT = "amount"
+        const val EXTRA_SIM_SLOT = "sim_slot"
     }
 }
