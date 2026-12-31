@@ -2,6 +2,7 @@ package com.scanfordzion.bingwa
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -9,7 +10,7 @@ import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * Hybrid host activity launching the Scanford Zion Bingwa Auto 5-screen dashboard (served from
+ * Hybrid host activity launching the Scanford Zion 5-screen dashboard (served from
  * Cloudflare Worker HTTPS origin) and ensuring BingwaForegroundService is active on startup.
  */
 class MainActivity : AppCompatActivity() {
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         webView = WebView(this)
+        webView.setBackgroundColor(Color.parseColor("#0B1320"))
         setContentView(webView)
 
         webView.settings.apply {
@@ -28,7 +30,8 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
         }
 
-        val allowedHost = BuildConfig.CF_WORKER_BASE_URL
+        val targetUrl = BuildConfig.CF_WORKER_BASE_URL.trim().trimEnd('/')
+        val allowedHost = targetUrl
             .removePrefix("https://")
             .substringBefore("/")
 
@@ -39,15 +42,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val targetUrl = BuildConfig.CF_WORKER_BASE_URL.trim()
         if (targetUrl.startsWith("https://")) {
             webView.loadUrl("$targetUrl/admin")
         } else {
             val html = """
-                <html><body style="font-family:sans-serif;padding:24px;color:#0f172a;">
+                <html><body style="font-family:sans-serif;padding:24px;background:#0B1320;color:#F8FAFC;">
                 <h2>Scanford Zion Enterprise</h2>
                 <p>Till 1731432 · Shortcode 1260696</p>
-                <p>Configure <code>CF_WORKER_BASE_URL</code> during the GitHub Actions APK build to load the remote dashboard.</p>
+                <p>Unable to resolve worker URL. Check <code>CF_WORKER_BASE_URL</code> build configuration.</p>
                 </body></html>
             """.trimIndent()
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
