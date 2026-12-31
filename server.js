@@ -34,43 +34,24 @@ function getMpesaPasskey() {
 }
 
 const DARAJA_BASE_URL_PROD = "https://api.safaricom.co.ke";
-const DARAJA_OAUTH_PATH = "/oauth/v1/generate?grant_type=client_credentials";
+const DARAJA_OAUTH_URL = "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials";
 const SINGLE_SIM_SLOT = 1;
 const SINGLE_SIM_SUB_ID = "sub-1";
 const SINGLE_SIM_LABEL = "SIM 1 (0181678731)";
 
-function sanitizeUrlText(raw) {
-  let text = String(raw || "").trim();
-  const mdMatch = text.match(/\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
-  if (mdMatch) text = mdMatch[1].trim();
-  text = text.replace(/^["'<>\[\s]+|["'<>\[\]\s]+$/g, "");
-  const firstUrl = text.match(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s\]\)>"']*)?/i);
-  if (firstUrl) text = firstUrl[0];
-  return text.replace(/\/+$/, "");
-}
-
 function getDarajaBaseUrl() {
-  const cleaned = sanitizeUrlText(getEnvString("DARAJA_BASE_URL"));
-  if (!cleaned) return DARAJA_BASE_URL_PROD;
-  try {
-    const parsed = new URL(cleaned);
-    if (parsed.protocol === "https:" && (parsed.hostname === "api.safaricom.co.ke" || parsed.hostname === "sandbox.safaricom.co.ke")) {
-      return `${parsed.protocol}//${parsed.host}`;
-    }
-  } catch {
-    // Fall back strictly to Daraja Production URL
-  }
   return DARAJA_BASE_URL_PROD;
 }
 
 function getDarajaOAuthUrl() {
-  return `${getDarajaBaseUrl()}${DARAJA_OAUTH_PATH}`;
+  return DARAJA_OAUTH_URL;
 }
 
 function cleanErrorMessage(msg, fallback = "OAuth check failed") {
   return String(msg || fallback)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$2")
-    .slice(0, 180);
+    .replace(/\[[^\]]*\]\([^)]*\)/g, DARAJA_OAUTH_URL)
+    .replace(/Invalid URL:[^\n]*/gi, `OAuth failed against ${DARAJA_OAUTH_URL}`)
+    .slice(0, 200);
 }
 
 function isDarajaConfigured() {
@@ -161,7 +142,7 @@ async function checkDarajaLive(forceRefresh = false) {
   }
   try {
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
-    const response = await fetch(oauthUrl, {
+    const response = await fetch(DARAJA_OAUTH_URL, {
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));

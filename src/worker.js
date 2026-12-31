@@ -35,47 +35,25 @@ function getMpesaShortcode(env) {
 }
 
 const DARAJA_BASE_URL_PROD = "https://api.safaricom.co.ke";
-const DARAJA_OAUTH_PATH = "/oauth/v1/generate?grant_type=client_credentials";
+const DARAJA_OAUTH_URL = "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials";
 const SINGLE_SIM_SLOT = 1;
 const SINGLE_SIM_SUB_ID = "sub-1";
 const SINGLE_SIM_LABEL = "SIM 1 (0181678731)";
 
-function sanitizeUrlText(raw) {
-  let text = String(raw || "").trim();
-  // Unwrap markdown link syntax like [https://api.safaricom.co.ke](https://api.safaricom.co.ke)
-  const mdMatch = text.match(/\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
-  if (mdMatch) text = mdMatch[1].trim();
-  // Strip wrapping quotes/angle brackets/brackets and trailing slashes
-  text = text.replace(/^["'<>\[\s]+|["'<>\[\]\s]+$/g, "");
-  // Extract first clean https:// URL if duplicated or concatenated
-  const firstUrl = text.match(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s\]\)>"']*)?/i);
-  if (firstUrl) text = firstUrl[0];
-  return text.replace(/\/+$/, "");
-}
-
-function getDarajaBaseUrl(env) {
-  const cleaned = sanitizeUrlText(getEnvString(env, "DARAJA_BASE_URL"));
-  if (!cleaned) return DARAJA_BASE_URL_PROD;
-  try {
-    const parsed = new URL(cleaned);
-    if (parsed.protocol === "https:" && (parsed.hostname === "api.safaricom.co.ke" || parsed.hostname === "sandbox.safaricom.co.ke")) {
-      return `${parsed.protocol}//${parsed.host}`;
-    }
-  } catch {
-    // Fall back strictly to Daraja Production URL
-  }
+function getDarajaBaseUrl() {
   return DARAJA_BASE_URL_PROD;
 }
 
-function getDarajaOAuthUrl(env) {
-  return `${getDarajaBaseUrl(env)}${DARAJA_OAUTH_PATH}`;
+function getDarajaOAuthUrl() {
+  return DARAJA_OAUTH_URL;
 }
 
 function cleanErrorMessage(msg, fallback = "OAuth check failed") {
   const raw = String(msg || fallback);
   return raw
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$2")
-    .slice(0, 180);
+    .replace(/\[[^\]]*\]\([^)]*\)/g, DARAJA_OAUTH_URL)
+    .replace(/Invalid URL:[^\n]*/gi, `OAuth failed against ${DARAJA_OAUTH_URL}`)
+    .slice(0, 200);
 }
 
 function getDarajaConsumerKey(env) {
@@ -729,8 +707,7 @@ async function getDarajaAccessToken(env) {
     throw new Error("Daraja credentials are not configured in Worker secrets.");
   }
   const credentials = btoa(`${key}:${secret}`);
-  const oauthUrl = getDarajaOAuthUrl(env);
-  const response = await fetch(oauthUrl, {
+  const response = await fetch(DARAJA_OAUTH_URL, {
     method: "GET",
     headers: { Authorization: `Basic ${credentials}` }
   });

@@ -1522,9 +1522,12 @@
     return h === "localhost" || h === "127.0.0.1" || h.includes("run.app") || h.includes("aistudio");
   }
 
+  const DARAJA_OAUTH_URL = "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials";
+
   function cleanDarajaText(raw) {
     return String(raw || "")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$2")
+      .replace(/\[[^\]]*\]\([^)]*\)/g, DARAJA_OAUTH_URL)
+      .replace(/Invalid URL:[^\n]*/gi, `OAuth failed against ${DARAJA_OAUTH_URL}`)
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -1538,7 +1541,7 @@
     if (src.daraja_ok === true) return { text: cleanDarajaText(src.daraja_message || "OAuth Active"), cls: "ok" };
     if (src.daraja_configured === true) {
       return {
-        text: cleanDarajaText(src.daraja_message || "OAuth Error (https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials)"),
+        text: cleanDarajaText(src.daraja_message || `OAuth Error: ${DARAJA_OAUTH_URL}`),
         cls: "danger"
       };
     }
@@ -2775,7 +2778,7 @@
   async function runLiveDarajaCheck() {
     try {
       const data = await api("/api/admin/daraja-check");
-      const msg = cleanDarajaText(data.daraja_message || data.message || "OAuth Active");
+      const msg = cleanDarajaText(data.daraja_message || data.message || `OAuth Active: ${DARAJA_OAUTH_URL}`);
       if (state.overview) {
         state.overview.daraja_ok = Boolean(data.daraja_ok ?? data.ok);
         state.overview.daraja_status = data.daraja_status || "connected";
@@ -2785,7 +2788,7 @@
       updateOnlineIndicators();
       toast(msg, "ok");
     } catch (err) {
-      const cleanErr = cleanDarajaText(err.message || "Daraja OAuth check failed");
+      const cleanErr = cleanDarajaText(err.message || `OAuth failed against ${DARAJA_OAUTH_URL}`);
       if (state.overview) {
         state.overview.daraja_ok = false;
         state.overview.daraja_message = cleanErr;
