@@ -19,11 +19,13 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Persistent foreground worker hardened for Redmi 14C / HyperOS (Android 14):
- * - Respects AutomationState (RUNNING vs PAUSED) persisted in SharedPreferences.
- * - Acquires SHORT partial WakeLocks strictly during active USSD/sync execution and releases in finally.
- * - Syncs offline SQLite orders to Cloudflare D1 (/api/device/sync) using DEVICE_SYNC_TOKEN when online.
- * - Keeps Aggregator Route B disabled by default (BuildConfig.ROUTE_B_ENABLED_DEFAULT == false).
+ * Persistent foreground service hardened for Redmi 14C / HyperOS (Android 14):
+ * - Keeps SMS listener and USSD runner alive while automation is active.
+ * - Matches dual pricing (bingwa_price_kes vs safaricom_price_kes), dispatches expanded USSD
+ *   templates (with ACTION_CALL fallback), and logs MMI responses without overwriting templates.
+ * - Runs airtime balance checks (*144#), native Test USSD diagnostics, and syncs orders +
+ *   airtime metrics to Cloudflare D1 (/api/device/sync) using DEVICE_SYNC_TOKEN.
+ * - Keeps Aggregator Route B disabled by default.
  */
 class BingwaForegroundService : Service() {
 
@@ -47,8 +49,9 @@ class BingwaForegroundService : Service() {
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
                 val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val ussdOverride = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
                 if (AutomationState.isRunning(applicationContext)) {
-                    executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot) }
+                    executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot, ussdOverride) }
                 } else {
                     Log.i("BingwaFgService", "Paused — keeping $transId queued locally")
                 }
@@ -60,6 +63,19 @@ class BingwaForegroundService : Service() {
                 if (isValidUssdCode(rawCode)) {
                     executor.execute { dialManualUssd(transId, rawCode, simSlot) }
                 }
+            }
+            ACTION_CHECK_BALANCE -> {
+                val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim().ifBlank { "*144#" }
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                if (isValidUssdCode(rawCode)) {
+                    executor.execute { runBalanceCheck(rawCode, simSlot) }
+                }
+            }
+            ACTION_TEST_USSD -> {
+                val offerId = intent.getIntExtra(EXTRA_OFFER_ID, 1)
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val phone = intent.getStringExtra(EXTRA_PHONE).orEmpty().trim().ifBlank { "0700000000" }
+                executor.execute { runTestUssd(offerId, phone, simSlot) }
             }
             ACTION_SYNC_NOW -> {
                 executor.execute {
@@ -88,7 +104,13 @@ class BingwaForegroundService : Service() {
         val queued = db.getQueuedOrders(10)
         for (order in queued) {
             if (!AutomationState.isRunning(applicationContext)) break
-            processOrderWithShortWakeLock(order.transId, order.customerPhone, order.amount, order.simSlot)
+            processOrderWithShortWakeLock(
+                order.transId,
+                order.customerPhone,
+                order.amount,
+                order.simSlot,
+                order.ussdCode.orEmpty()
+            )
         }
     }
 
@@ -103,9 +125,11 @@ class BingwaForegroundService : Service() {
                 ussdCode = ussdCode,
                 simSlot = simSlot,
                 allowAccessibilityFallback = true,
+                allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        Log.i("BingwaFgService", "Manual USSD OK [$transId] $responseText")
+                        Log.i("BingwaFgService", "Manual USSD OK [$transId] [$channel] $responseText")
+                        AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Dialed $ussdCode → $responseText")
                     }
 
                     override fun onFailure(
@@ -115,6 +139,7 @@ class BingwaForegroundService : Service() {
                         executionLine: String
                     ) {
                         Log.w("BingwaFgService", "Manual USSD failed [$transId]: $error")
+                        AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Failed $ussdCode: $error")
                     }
                 }
             )
@@ -123,19 +148,112 @@ class BingwaForegroundService : Service() {
         }
     }
 
-    private fun processOrderWithShortWakeLock(transId: String, phone: String, amount: Double, simSlot: Int) {
+    private fun runBalanceCheck(ussdCode: String, simSlot: Int) {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::BalanceWakeLock")
+        wakeLock.setReferenceCounted(false)
+        try {
+            wakeLock.acquire(SHORT_WAKELOCK_MS)
+            dispatcher.sendSingleShot(
+                transId = "BAL_${System.currentTimeMillis()}",
+                ussdCode = ussdCode,
+                simSlot = simSlot,
+                allowAccessibilityFallback = false,
+                allowCallFallback = true,
+                callback = object : UssdDispatcher.Callback {
+                    override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
+                        val summary = responseText.ifBlank { "Balance request sent ($ussdCode)" }
+                        AutomationState.recordAirtimeBalance(applicationContext, summary)
+                    }
+
+                    override fun onFailure(
+                        transId: String,
+                        error: String,
+                        triggerAccessibilityFallback: Boolean,
+                        executionLine: String
+                    ) {
+                        AutomationState.recordAirtimeBalance(applicationContext, "Balance check failed: $error")
+                    }
+                }
+            )
+        } finally {
+            if (wakeLock.isHeld) wakeLock.release()
+        }
+    }
+
+    /** Logs dialed code + MMI response strictly as a test run without overwriting saved offer USSD codes. */
+    private fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
+        val offer = BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
+        val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, phone)
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::TestUssdWakeLock")
+        wakeLock.setReferenceCounted(false)
+        try {
+            wakeLock.acquire(SHORT_WAKELOCK_MS)
+            dispatcher.sendSingleShot(
+                transId = "TEST_${offer.id}_${System.currentTimeMillis()}",
+                ussdCode = dialed,
+                simSlot = simSlot,
+                allowAccessibilityFallback = true,
+                allowCallFallback = false,
+                callback = object : UssdDispatcher.Callback {
+                    override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
+                        val msg = responseText.ifBlank { "Sent ($channel)" }
+                        db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, msg, "ok")
+                        AutomationState.recordTestLog(
+                            applicationContext,
+                            "TEST OK · ${offer.name} (SIM $simSlot)\nDialed: $dialed\nMMI: $msg"
+                        )
+                    }
+
+                    override fun onFailure(
+                        transId: String,
+                        error: String,
+                        triggerAccessibilityFallback: Boolean,
+                        executionLine: String
+                    ) {
+                        db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, error, "failed")
+                        AutomationState.recordTestLog(
+                            applicationContext,
+                            "TEST FAIL · ${offer.name} (SIM $simSlot)\nDialed: $dialed\nErr: $error"
+                        )
+                    }
+                }
+            )
+        } finally {
+            if (wakeLock.isHeld) wakeLock.release()
+        }
+    }
+
+    private fun processOrderWithShortWakeLock(
+        transId: String,
+        phone: String,
+        amount: Double,
+        simSlot: Int,
+        ussdOverride: String
+    ) {
         if (!AutomationState.isRunning(applicationContext)) {
             Log.i("BingwaFgService", "Skipping dispatch for $transId while PAUSED")
             return
         }
+        val matched = BingwaOffersCatalog.matchByAmount(amount)
+        val ussd = when {
+            ussdOverride.isNotBlank() && isValidUssdCode(ussdOverride) -> ussdOverride
+            matched != null -> BingwaOffersCatalog.expandUssd(matched.ussdTemplate, phone)
+            else -> {
+                db.updateStatus(transId, "manual_review", "ussd_single_shot", "No matching offer for KSh $amount")
+                AutomationState.notifyUi(applicationContext)
+                return
+            }
+        }
+        val effectiveSim = matched?.simSlot ?: simSlot
+
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
         try {
             wakeLock.acquire(SHORT_WAKELOCK_MS)
-            val localPhone = if (phone.startsWith("254") && phone.length == 12) "0${phone.substring(3)}" else phone
-            val ussd = "*180*1*1*$localPhone#"
-            val executionLine = dispatcher.resolveExecutionLineLabel(simSlot)
+            val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
 
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
@@ -143,17 +261,19 @@ class BingwaForegroundService : Service() {
                     customerPhone = phone,
                     customerName = null,
                     amount = amount,
-                    offerName = "Amount KSh $amount",
+                    offerName = matched?.name ?: "Amount KSh $amount",
                     ussdCode = ussd,
-                    simSlot = simSlot,
+                    simSlot = effectiveSim,
                     status = "queued",
                     channel = "ussd_single_shot",
                     syncState = "pending_sync",
-                    executionLine = executionLine
+                    executionLine = executionLine,
+                    bingwaPriceKes = matched?.bingwaPriceKes ?: amount,
+                    safaricomPriceKes = matched?.safaricomPriceKes ?: 0.0
                 )
             )
             if (routeB.ok) {
-                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null, executionLine)
+                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null, executionLine, routeB.reference)
                 AutomationState.notifyUi(applicationContext)
                 syncPendingQueueToCloudflareD1()
                 return
@@ -162,11 +282,12 @@ class BingwaForegroundService : Service() {
             dispatcher.sendSingleShot(
                 transId = transId,
                 ussdCode = ussd,
-                simSlot = simSlot,
+                simSlot = effectiveSim,
                 allowAccessibilityFallback = true,
+                allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        db.updateStatus(transId, "fulfilled", channel, null, executionLine)
+                        db.updateStatus(transId, "fulfilled", channel, null, executionLine, responseText)
                         AutomationState.notifyUi(applicationContext)
                         executor.execute { syncPendingQueueToCloudflareD1() }
                     }
@@ -178,7 +299,7 @@ class BingwaForegroundService : Service() {
                         executionLine: String
                     ) {
                         val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
-                        db.updateStatus(transId, "failed", channel, error, executionLine)
+                        db.updateStatus(transId, "failed", channel, error, executionLine, error)
                         AutomationState.notifyUi(applicationContext)
                         executor.execute { syncPendingQueueToCloudflareD1() }
                     }
@@ -212,8 +333,12 @@ class BingwaForegroundService : Service() {
                         put("customer_phone", o.customerPhone)
                         put("customer_name", o.customerName ?: "")
                         put("amount", o.amount)
+                        put("bingwa_price_kes", o.bingwaPriceKes)
+                        put("safaricom_price_kes", o.safaricomPriceKes)
+                        put("agent_kes", o.safaricomPriceKes)
                         put("offer_name", o.offerName)
                         put("ussd_code", o.ussdCode ?: "")
+                        put("ussd_response", o.ussdResponse ?: "")
                         put("sim_slot", o.simSlot)
                         put("status", o.status)
                         put("channel", o.channel)
@@ -224,6 +349,8 @@ class BingwaForegroundService : Service() {
             }
             val payload = JSONObject().apply {
                 put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
+                put("airtime_balance", AutomationState.getAirtimeBalance(applicationContext))
+                put("daily_airtime_used_kes", db.getDailyAirtimeUsedKes())
                 put("orders", ordersJson)
             }
             val conn = (URL("$baseUrl/api/device/sync").openConnection() as HttpURLConnection).apply {
@@ -238,7 +365,7 @@ class BingwaForegroundService : Service() {
             if (conn.responseCode in 200..299) {
                 db.markSynced(pending.map { it.transId })
                 AutomationState.recordSyncTime(applicationContext)
-                Log.i("BingwaFgService", "Synced ${pending.size} orders to Cloudflare D1")
+                Log.i("BingwaFgService", "Synced ${pending.size} orders + airtime metrics to Cloudflare D1")
             }
             conn.disconnect()
         } catch (ex: Exception) {
@@ -300,14 +427,19 @@ class BingwaForegroundService : Service() {
         const val CHANNEL_ID = "sze_bingwa_dispatch"
         const val NOTIFICATION_ID = 1731432
         const val SHORT_WAKELOCK_MS = 25_000L
+
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"
         const val ACTION_DIAL_USSD = "com.scanfordzion.bingwa.DIAL_USSD"
+        const val ACTION_CHECK_BALANCE = "com.scanfordzion.bingwa.CHECK_BALANCE"
+        const val ACTION_TEST_USSD = "com.scanfordzion.bingwa.TEST_USSD"
         const val ACTION_REFRESH_STATE = "com.scanfordzion.bingwa.REFRESH_STATE"
+
         const val EXTRA_TRANS_ID = "trans_id"
         const val EXTRA_PHONE = "customer_phone"
         const val EXTRA_AMOUNT = "amount"
         const val EXTRA_SIM_SLOT = "sim_slot"
         const val EXTRA_USSD_CODE = "ussd_code"
+        const val EXTRA_OFFER_ID = "offer_id"
     }
 }

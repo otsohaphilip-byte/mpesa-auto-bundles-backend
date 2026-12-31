@@ -13,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -23,28 +25,35 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 
 /**
  * Scanford Zion Enterprise host Activity for Redmi 14C (Android 14 / API 34+):
  * - Loads live Cloudflare Worker dashboard (CF_WORKER_BASE_URL with workers.dev fallback).
- * - Exposes @JavascriptInterface "AndroidBridge" for dialUssd, setAutomationRunning, syncPendingSms.
- * - Provides Bingwa Flash-style Start/Stop control bar + bottom-right Pause/Run FAB (tap = toast,
- *   long-press = haptic toggle persisted in SharedPreferences and mirrored to WebView).
- * - Replaces any network/offline error with a dark Retry + Offline Queue + native SalesChartView screen.
+ * - Actively requests SMS, Call, Phone State, and Notification permissions via
+ *   ActivityResultContracts.RequestMultiplePermissions with a "Grant Permissions" fallback.
+ * - Exposes @JavascriptInterface "AndroidBridge" (dialUssd, setAutomationRunning,
+ *   syncPendingSms, refreshAirtimeBalance, runTestUssd).
+ * - Provides Bingwa Flash-style Start/Stop control bar + bottom-right Pause/Run FAB (tap = status,
+ *   long-press = haptic toggle persisted in SharedPreferences & synced via window.onAutomationStateChanged).
+ * - Shows dark Retry + Offline Queue + Native Test USSD + SalesChartView screen when offline.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -52,11 +61,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var offlineScrollView: ScrollView
     private lateinit var offlineDetailText: TextView
+    private lateinit var permissionBanner: LinearLayout
+    private lateinit var permissionBannerText: TextView
     private lateinit var chartView: SalesChartView
     private lateinit var kpiTotalVal: TextView
     private lateinit var kpiRateVal: TextView
-    private lateinit var kpiQueueVal: TextView
+    private lateinit var kpiAirtimeVal: TextView
     private lateinit var lastSyncVal: TextView
+    private lateinit var balanceVal: TextView
+    private lateinit var testLogText: TextView
     private lateinit var rangeButtons: Map<String, TextView>
 
     private lateinit var statusDotView: View
@@ -72,11 +85,35 @@ class MainActivity : AppCompatActivity() {
     private var currentChartRange = "24H"
     private var mainFrameFailed = false
 
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        updatePermissionBanner()
+        if (allPermissionsGranted()) {
+            startServiceSafely(Intent(this, BingwaForegroundService::class.java).apply {
+                action = BingwaForegroundService.ACTION_REFRESH_STATE
+            })
+        }
+    }
+
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AutomationState.ACTION_STATE_CHANGED) {
-                refreshAutomationUi(pushToWeb = true)
-                refreshOfflineMetrics()
+            when (intent?.action) {
+                AutomationState.ACTION_STATE_CHANGED -> {
+                    refreshAutomationUi(pushToWeb = true)
+                    refreshOfflineMetrics()
+                }
+                AutomationState.ACTION_BALANCE_UPDATED -> {
+                    val bal = intent.getStringExtra(AutomationState.EXTRA_BALANCE)
+                        ?: AutomationState.getAirtimeBalance(applicationContext)
+                    balanceVal.text = bal
+                    pushBalanceToWeb(bal)
+                }
+                AutomationState.ACTION_TEST_RESULT -> {
+                    val log = intent.getStringExtra(AutomationState.EXTRA_TEST_LOG)
+                        ?: AutomationState.getLastTestLog(applicationContext)
+                    testLogText.text = log
+                }
             }
         }
     }
@@ -91,15 +128,22 @@ class MainActivity : AppCompatActivity() {
         dashboardUrl = "$baseUrl/admin"
 
         val navyBg = ContextCompat.getColor(this, R.color.sze_navy_bg)
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(navyBg)
-        }
+        val root = FrameLayout(this).apply { setBackgroundColor(navyBg) }
 
-        // Main content column: WebView / Offline area + slim Bingwa Flash-style Start/Stop bar
         val mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(navyBg)
         }
+
+        // Top permission recovery banner (visible only when any required permission is denied)
+        permissionBanner = buildPermissionBanner()
+        mainColumn.addView(
+            permissionBanner,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         val contentFrame = FrameLayout(this)
 
@@ -107,6 +151,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(navyBg)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.allowFileAccess = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
@@ -142,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // Bottom-right Pause / Run FloatingActionButton (elevated above Start/Stop bar)
+        // Bottom-right Pause/Run FloatingActionButton
         fabButton = buildFloatingControlButton()
         val fabParams = FrameLayout.LayoutParams(dp(56), dp(56)).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -203,6 +248,7 @@ class MainActivity : AppCompatActivity() {
                     offlineScrollView.visibility = View.GONE
                     webView.visibility = View.VISIBLE
                     pushAutomationStateToWeb(AutomationState.isRunning(applicationContext))
+                    pushBalanceToWeb(AutomationState.getAirtimeBalance(applicationContext))
                 }
             }
         }
@@ -218,9 +264,9 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        requestRuntimePermissions()
         refreshAutomationUi(pushToWeb = false)
         refreshOfflineMetrics()
+        requestMissingPermissions()
         loadDashboard()
         startServiceSafely(Intent(this, BingwaForegroundService::class.java).apply {
             action = BingwaForegroundService.ACTION_REFRESH_STATE
@@ -229,13 +275,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(AutomationState.ACTION_STATE_CHANGED)
+        val filter = IntentFilter().apply {
+            addAction(AutomationState.ACTION_STATE_CHANGED)
+            addAction(AutomationState.ACTION_BALANCE_UPDATED)
+            addAction(AutomationState.ACTION_TEST_RESULT)
+        }
         ContextCompat.registerReceiver(
             this,
             stateReceiver,
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updatePermissionBanner()
         refreshAutomationUi(pushToWeb = true)
         refreshOfflineMetrics()
     }
@@ -249,22 +304,52 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun requestRuntimePermissions() {
-        val required = mutableListOf(
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.READ_SMS,
+    private fun requiredPermissions(): Array<String> {
+        val list = mutableListOf(
             Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.RECEIVE_SMS
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            required.add(Manifest.permission.POST_NOTIFICATIONS)
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        val missing = required.filter {
+        return list.toTypedArray()
+    }
+
+    private fun missingPermissions(): List<String> {
+        return requiredPermissions().filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
+    }
+
+    private fun allPermissionsGranted(): Boolean = missingPermissions().isEmpty()
+
+    private fun requestMissingPermissions() {
+        val missing = missingPermissions()
         if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_PERMISSIONS)
+            permissionLauncher.launch(missing.toTypedArray())
         }
+        updatePermissionBanner()
+    }
+
+    private fun updatePermissionBanner() {
+        val missing = missingPermissions()
+        if (missing.isEmpty()) {
+            permissionBanner.visibility = View.GONE
+        } else {
+            val shortNames = missing.joinToString(", ") { it.substringAfterLast('.') }
+            permissionBannerText.text = "Permissions needed: $shortNames"
+            permissionBanner.visibility = View.VISIBLE
+        }
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        startActivity(intent)
     }
 
     private fun resolveWorkerBaseUrl(): String {
@@ -329,6 +414,16 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Syncing pending SMS queue…", Toast.LENGTH_SHORT).show()
     }
 
+    private fun triggerBalanceCheck(ussdCode: String = "*144#", simSlot: Int = 1) {
+        val clean = ussdCode.trim().ifBlank { "*144#" }
+        startServiceSafely(Intent(this, BingwaForegroundService::class.java).apply {
+            action = BingwaForegroundService.ACTION_CHECK_BALANCE
+            putExtra(BingwaForegroundService.EXTRA_USSD_CODE, clean)
+            putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, simSlot.coerceIn(1, 2))
+        })
+        Toast.makeText(this, "Checking airtime balance ($clean)…", Toast.LENGTH_SHORT).show()
+    }
+
     private fun refreshAutomationUi(pushToWeb: Boolean) {
         val running = AutomationState.isRunning(applicationContext)
         val emerald = ContextCompat.getColor(this, R.color.sze_emerald)
@@ -340,7 +435,7 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.OVAL
             setColor(if (running) emerald else amber)
         }
-        controlStatusText.text = if (running) "RUNNING · Bingwa Auto" else "PAUSED · Queue Mode"
+        controlStatusText.text = if (running) "RUNNING · Scanford Zion" else "PAUSED · Queue Mode"
         controlStatusText.setTextColor(
             if (running) ContextCompat.getColor(this, R.color.sze_emerald_bright) else amber
         )
@@ -358,7 +453,11 @@ class MainActivity : AppCompatActivity() {
             if (running) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         )
         fabButton.setColorFilter(if (running) darkInk else Color.parseColor("#0B1320"))
-        fabButton.contentDescription = if (running) "Automation running. Long-press to pause" else "Automation paused. Long-press to start"
+        fabButton.contentDescription = if (running) {
+            "Automation running. Long-press to pause"
+        } else {
+            "Automation paused. Long-press to start"
+        }
         fabButton.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (running) emerald else amber)
@@ -379,13 +478,59 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun pushBalanceToWeb(balanceText: String) {
+        val quoted = JSONObject.quote(balanceText)
+        val js = "if (typeof window.onAirtimeBalanceUpdated === 'function') { window.onAirtimeBalanceUpdated($quoted); }"
+        webView.post {
+            if (webView.url?.startsWith("https://$allowedHost") == true) {
+                webView.evaluateJavascript(js, null)
+            }
+        }
+    }
+
     private fun refreshOfflineMetrics() {
         val summary = db.getQueueSummary()
         kpiTotalVal.text = summary.total.toString()
         kpiRateVal.text = "${summary.successRatePct}%"
-        kpiQueueVal.text = "${summary.queued}/${summary.pendingSync}"
+        kpiAirtimeVal.text = "KSh ${summary.dailyAirtimeUsedKes.toInt()}"
         lastSyncVal.text = "Last M-Pesa sync: ${AutomationState.formatLastSyncLabel(applicationContext)}"
+        balanceVal.text = AutomationState.getAirtimeBalance(applicationContext)
+        val lastLog = AutomationState.getLastTestLog(applicationContext)
+        if (lastLog.isNotBlank()) testLogText.text = lastLog
         chartView.setData(db.getChartSeries(currentChartRange))
+    }
+
+    private fun buildPermissionBanner(): LinearLayout {
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#3B1D0A"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+        }
+        permissionBannerText = TextView(this).apply {
+            setTextColor(Color.parseColor("#FDE68A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        }
+        banner.addView(permissionBannerText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val grantBtn = Button(this).apply {
+            text = "Grant Permissions"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#0B1320"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minimumHeight = dp(32)
+            minHeight = dp(32)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F59E0B"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { openAppSettings() }
+        }
+        banner.addView(grantBtn)
+        return banner
     }
 
     private fun buildStartStopBar(): LinearLayout {
@@ -405,9 +550,7 @@ class MainActivity : AppCompatActivity() {
             rightMargin = dp(10)
         })
 
-        val labelCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val labelCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         controlStatusText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -430,13 +573,7 @@ class MainActivity : AppCompatActivity() {
             minHeight = dp(38)
             setOnClickListener { toggleAutomationWithFeedback(it) }
         }
-        bar.addView(
-            startStopBtn,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        bar.addView(startStopBtn)
         return bar
     }
 
@@ -472,26 +609,16 @@ class MainActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(navyBg)
-            setPadding(dp(16), dp(18), dp(16), dp(88))
+            setPadding(dp(16), dp(16), dp(16), dp(92))
         }
 
         // Brand + Offline Status Card
-        val heroCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            background = GradientDrawable().apply {
-                setColor(surfaceBg)
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#24344D"))
-            }
-        }
-        val icon = ImageView(this).apply {
+        val heroCard = cardBox(surfaceBg).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        heroCard.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
             contentDescription = "Scanford Zion"
             scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        heroCard.addView(icon, LinearLayout.LayoutParams(dp(64), dp(64)))
+        }, LinearLayout.LayoutParams(dp(64), dp(64)))
 
         heroCard.addView(TextView(this).apply {
             text = "Scanford Zion Enterprise"
@@ -510,7 +637,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         offlineDetailText = TextView(this).apply {
-            text = "Offline mode — SMS parsing and local SQLite queue remain active."
+            text = "Offline mode — SMS listener and local SQLite queue stay active."
             setTextColor(textMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
@@ -518,17 +645,13 @@ class MainActivity : AppCompatActivity() {
         }
         heroCard.addView(offlineDetailText)
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val retryBtn = Button(this).apply {
-            text = "Retry Live Dashboard"
+            text = "Retry Dashboard"
             isAllCaps = false
             setTextColor(Color.parseColor("#042F2E"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 setColor(emerald)
                 cornerRadius = dp(10).toFloat()
@@ -541,7 +664,6 @@ class MainActivity : AppCompatActivity() {
             setTextColor(textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#1E293B"))
                 cornerRadius = dp(10).toFloat()
@@ -559,36 +681,67 @@ class MainActivity : AppCompatActivity() {
         ))
         container.addView(heroCard)
 
-        // KPI Row (Total Bundles / Success Rate / Queue & Unsynced)
+        // KPI Row
         val kpiRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, dp(12))
         }
         kpiTotalVal = TextView(this)
         kpiRateVal = TextView(this)
-        kpiQueueVal = TextView(this)
-        kpiRow.addView(buildKpiTile("Total Bundles", kpiTotalVal, textPrimary), kpiParams(rightMargin = dp(8)))
-        kpiRow.addView(buildKpiTile("Success Rate", kpiRateVal, emeraldBright), kpiParams(rightMargin = dp(8)))
-        kpiRow.addView(buildKpiTile("Queued / Unsync", kpiQueueVal, Color.parseColor("#38BDF8")), kpiParams(0))
+        kpiAirtimeVal = TextView(this)
+        kpiRow.addView(buildKpiTile("Bundles", kpiTotalVal, textPrimary), kpiParams(dp(8)))
+        kpiRow.addView(buildKpiTile("Success Rate", kpiRateVal, emeraldBright), kpiParams(dp(8)))
+        kpiRow.addView(buildKpiTile("Airtime Today", kpiAirtimeVal, Color.parseColor("#38BDF8")), kpiParams(0))
         container.addView(kpiRow)
 
-        // Native Bingwa Auto-style Sales & Fulfillment Chart Card
-        val chartCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            background = GradientDrawable().apply {
-                setColor(surfaceBg)
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#24344D"))
-            }
+        // Airtime Balance Card
+        val balCard = cardBox(surfaceBg)
+        val balRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        val balTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        balTextCol.addView(TextView(this).apply {
+            text = "Airtime Balance (*144#)"
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        })
+        balanceVal = TextView(this).apply {
+            text = AutomationState.getAirtimeBalance(applicationContext)
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.MONOSPACE
+        }
+        balTextCol.addView(balanceVal)
+        balRow.addView(balTextCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val checkBalBtn = Button(this).apply {
+            text = "Check *144#"
+            isAllCaps = false
+            setTextColor(emeraldBright)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1320"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), emerald)
+            }
+            setOnClickListener { triggerBalanceCheck("*144#", 1) }
+        }
+        balRow.addView(checkBalBtn)
+        balCard.addView(balRow)
+        container.addView(balCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) })
+
+        // Native Chart Card (24H / 7D / 30D)
+        val chartCard = cardBox(surfaceBg)
         val chartHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
         }
         chartHead.addView(TextView(this).apply {
-            text = "Sales & Fulfillment"
+            text = "Sales & Airtime"
             setTextColor(textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -624,10 +777,7 @@ class MainActivity : AppCompatActivity() {
         chartCard.addView(chartHead)
 
         chartView = SalesChartView(this)
-        chartCard.addView(
-            chartView,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(190))
-        )
+        chartCard.addView(chartView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(185)))
 
         lastSyncVal = TextView(this).apply {
             text = "Last M-Pesa sync: No sync yet"
@@ -637,12 +787,138 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, 0)
         }
         chartCard.addView(lastSyncVal)
-        container.addView(chartCard)
+        container.addView(chartCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) })
+
+        // Native "Test USSD" Runner (logs dialed code + MMI response without modifying saved templates)
+        val testCard = cardBox(surfaceBg)
+        testCard.addView(TextView(this).apply {
+            text = "Native Test USSD Runner"
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        testCard.addView(TextView(this).apply {
+            text = "Tests any of the 31 offers & logs MMI response without changing saved USSD codes."
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val offerLabels = BingwaOffersCatalog.ALL.map {
+            "${it.name} · KSh ${it.bingwaPriceKes.toInt()} (${it.ussdTemplate})"
+        }
+        val offerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, offerLabels)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1320"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#24344D"))
+            }
+        }
+        testCard.addView(offerSpinner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val phoneInput = EditText(this).apply {
+            hint = "0712345678"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.MONOSPACE
+            inputType = InputType.TYPE_CLASS_PHONE
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1320"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#24344D"))
+            }
+        }
+        val simSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("SIM 1", "SIM 2")
+            )
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1320"))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#24344D"))
+            }
+        }
+        testRow.addView(phoneInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f).apply {
+            rightMargin = dp(8)
+        })
+        testRow.addView(simSpinner, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        testCard.addView(testRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+
+        val runTestBtn = Button(this).apply {
+            text = "Test USSD"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#042F2E"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                setColor(emerald)
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val offer = BingwaOffersCatalog.ALL.getOrElse(offerSpinner.selectedItemPosition) {
+                    BingwaOffersCatalog.ALL.first()
+                }
+                val sim = simSpinner.selectedItemPosition + 1
+                val phone = phoneInput.text.toString().trim().ifBlank { "0700000000" }
+                startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
+                    action = BingwaForegroundService.ACTION_TEST_USSD
+                    putExtra(BingwaForegroundService.EXTRA_OFFER_ID, offer.id)
+                    putExtra(BingwaForegroundService.EXTRA_PHONE, phone)
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, sim)
+                })
+                testLogText.text = "Running test for ${offer.name} on SIM $sim…"
+            }
+        }
+        testCard.addView(runTestBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+
+        testLogText = TextView(this).apply {
+            text = AutomationState.getLastTestLog(applicationContext).ifBlank { "No test USSD runs recorded yet." }
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B1320"))
+                cornerRadius = dp(8).toFloat()
+            }
+        }
+        testCard.addView(testLogText)
+        container.addView(testCard)
 
         return ScrollView(this).apply {
             setBackgroundColor(navyBg)
             visibility = View.GONE
             addView(container)
+        }
+    }
+
+    private fun cardBox(surfaceBg: Int): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = GradientDrawable().apply {
+                setColor(surfaceBg)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#24344D"))
+            }
         }
     }
 
@@ -678,7 +954,7 @@ class MainActivity : AppCompatActivity() {
             valueView.apply {
                 text = "0"
                 setTextColor(valueColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 setPadding(0, dp(2), 0, 0)
             }
@@ -714,18 +990,23 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
 
         @JavascriptInterface
-        fun dialUssd(code: String) {
-            val clean = code.trim()
+        fun dialUssd(ussdCode: String, simSlot: Int) {
+            val clean = ussdCode.trim()
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
+            val slot = if (simSlot == 2) 2 else 1
             runOnUiThread {
                 if (webView.url?.startsWith("https://$allowedHost") != true) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                     action = BingwaForegroundService.ACTION_DIAL_USSD
                     putExtra(BingwaForegroundService.EXTRA_USSD_CODE, clean)
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, slot)
                 })
-                Toast.makeText(this@MainActivity, "Dialing $clean…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Dialing $clean on SIM $slot…", Toast.LENGTH_SHORT).show()
             }
         }
+
+        @JavascriptInterface
+        fun dialUssd(ussdCode: String) = dialUssd(ussdCode, 1)
 
         @JavascriptInterface
         fun setAutomationRunning(enabled: Boolean) {
@@ -744,14 +1025,42 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun refreshAirtimeBalance(ussdCode: String) {
+            val clean = ussdCode.trim().ifBlank { "*144#" }
+            if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
+            runOnUiThread {
+                if (webView.url?.startsWith("https://$allowedHost") != true) return@runOnUiThread
+                triggerBalanceCheck(clean, 1)
+            }
+        }
+
+        @JavascriptInterface
+        fun runTestUssd(offerId: Int, customerPhone: String, simSlot: Int) {
+            runOnUiThread {
+                if (webView.url?.startsWith("https://$allowedHost") != true) return@runOnUiThread
+                startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
+                    action = BingwaForegroundService.ACTION_TEST_USSD
+                    putExtra(BingwaForegroundService.EXTRA_OFFER_ID, offerId)
+                    putExtra(BingwaForegroundService.EXTRA_PHONE, customerPhone.trim().ifBlank { "0700000000" })
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, if (simSlot == 2) 2 else 1)
+                })
+            }
+        }
+
+        @JavascriptInterface
         fun isAutomationRunning(): Boolean = AutomationState.isRunning(applicationContext)
 
         @JavascriptInterface
         fun getLastSyncLabel(): String = AutomationState.formatLastSyncLabel(applicationContext)
+
+        @JavascriptInterface
+        fun getAirtimeBalance(): String = AutomationState.getAirtimeBalance(applicationContext)
+
+        @JavascriptInterface
+        fun getDailyAirtimeUsed(): Double = db.getDailyAirtimeUsedKes()
     }
 
     companion object {
         private const val DEFAULT_WORKER_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
-        private const val REQ_PERMISSIONS = 1731
     }
 }

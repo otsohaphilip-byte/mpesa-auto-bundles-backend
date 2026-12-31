@@ -1,17 +1,22 @@
 package com.scanfordzion.bingwa
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 /**
  * Primary single-shot Bingwa Flash dispatcher using TelephonyManager.sendUssdRequest() (API 26+)
- * with explicit SIM slot selection. Falls back to AccessibilityService ONLY on failure or when
- * the carrier responds with a multi-step interactive menu.
+ * with explicit SIM slot selection, plus ACTION_CALL dialer fallback when sendUssdRequest fails
+ * or is unsupported by the carrier. Falls back to AccessibilityService ONLY on carrier menus.
  */
 class UssdDispatcher(private val context: Context) {
 
@@ -43,6 +48,7 @@ class UssdDispatcher(private val context: Context) {
         ussdCode: String,
         simSlot: Int,
         allowAccessibilityFallback: Boolean,
+        allowCallFallback: Boolean = false,
         callback: Callback
     ) {
         val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
@@ -71,6 +77,10 @@ class UssdDispatcher(private val context: Context) {
                     ) {
                         val msg = "sendUssdRequest failed (code=$failureCode)"
                         Log.w("UssdDispatcher", "[$transId] [$executionLine] $msg")
+                        if (allowCallFallback && launchActionCall(ussdCode)) {
+                            callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
+                            return
+                        }
                         if (allowAccessibilityFallback) {
                             BingwaAccessibilityService.enqueueFallbackDialog(transId, ussdCode)
                         }
@@ -82,7 +92,29 @@ class UssdDispatcher(private val context: Context) {
         } catch (ex: Exception) {
             val msg = ex.message ?: "USSD dispatch exception"
             Log.e("UssdDispatcher", "[$transId] [$executionLine] $msg", ex)
-            callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
+            if (allowCallFallback && launchActionCall(ussdCode)) {
+                callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
+            } else {
+                callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
+            }
+        }
+    }
+
+    /** Fallback dialer execution for devices/carriers that reject sendUssdRequest(). */
+    fun launchActionCall(ussdCode: String): Boolean {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+        return try {
+            val encoded = ussdCode.replace("#", Uri.encode("#"))
+            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(callIntent)
+            true
+        } catch (ex: Exception) {
+            Log.w("UssdDispatcher", "ACTION_CALL fallback failed: ${ex.message}")
+            false
         }
     }
 

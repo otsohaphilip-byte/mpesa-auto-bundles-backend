@@ -7,9 +7,10 @@ import android.provider.Telephony
 import android.util.Log
 
 /**
- * Parses offline Safaricom M-Pesa confirmation SMS messages (MPESA sender), deduplicates by
- * TransID in local SQLite, queues locally when automation is PAUSED or offline, and forwards
- * to BingwaForegroundService for USSD dispatch & Cloudflare D1 sync when RUNNING.
+ * Parses incoming Safaricom M-Pesa confirmation SMS messages, matches against bingwa_price_kes
+ * (advertised customer payment) while recording safaricom_price_kes (airtime deduction),
+ * deduplicates strictly by TransID in SQLite, queues locally when PAUSED/offline, and dispatches
+ * through BingwaForegroundService when RUNNING.
  */
 class MpesaSmsReceiver : BroadcastReceiver() {
 
@@ -38,8 +39,9 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
                 putExtra(BingwaForegroundService.EXTRA_PHONE, parsed.customerPhone)
                 putExtra(BingwaForegroundService.EXTRA_AMOUNT, parsed.amount)
+                putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, parsed.simSlot)
+                putExtra(BingwaForegroundService.EXTRA_USSD_CODE, parsed.ussdCode ?: "")
             } else {
-                // Keep queued locally while paused; notify service to refresh count/badge only.
                 action = BingwaForegroundService.ACTION_REFRESH_STATE
                 Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally")
             }
@@ -67,17 +69,23 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             val phone = normalizeKenyanPhone(phoneMatch.groupValues[1]) ?: return null
             val name = NAME_REGEX.find(body)?.groupValues?.get(1)?.trim()
 
+            // Dual-price matching: bingwa_price_kes (customer payment) vs safaricom_price_kes (deduction)
+            val matchedOffer = BingwaOffersCatalog.matchByAmount(amount)
+            val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) }
+
             return LocalOrder(
                 transId = transId,
                 customerPhone = phone,
                 customerName = name,
                 amount = amount,
-                offerName = "Amount KSh $amount",
-                ussdCode = null,
-                simSlot = 1,
-                status = "queued",
+                offerName = matchedOffer?.name ?: "Unmatched KSh $amount",
+                ussdCode = expandedUssd,
+                simSlot = matchedOffer?.simSlot ?: 1,
+                status = if (matchedOffer != null) "queued" else "manual_review",
                 channel = "ussd_single_shot",
-                syncState = "pending_sync"
+                syncState = "pending_sync",
+                bingwaPriceKes = matchedOffer?.bingwaPriceKes ?: amount,
+                safaricomPriceKes = matchedOffer?.safaricomPriceKes ?: 0.0
             )
         }
 
