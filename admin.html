@@ -1532,7 +1532,7 @@
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
     const src = getLiveStatusSource();
-    const d1Ok = Boolean(src && src.d1 === true);
+    const d1Ok = Boolean(src && (src.d1_connected === true || src.d1 === true));
     const line = document.getElementById("liveNetD1Status");
     const dbEl = document.getElementById("healthDb");
 

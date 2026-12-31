@@ -11,6 +11,7 @@ require("dotenv").config();
 
 const app = express();
 app.use(express.json({ limit: "120kb" }));
+app.use(express.text({ type: "text/csv", limit: "120kb" }));
 
 function getEnvString(...keys) {
   for (const key of keys) {
@@ -334,6 +335,7 @@ app.get(["/health", "/api/status", "/api/health"], async (req, res) => {
     status: "OK",
     d1: false,
     d1_bound: false,
+    d1_connected: false,
     binding: "DB",
     database: "scanfordzion_db",
     mode: "local_preview",
@@ -657,6 +659,7 @@ app.get("/api/admin/overview", authenticate, requireAdmin, async (req, res) => {
     status: "OK",
     d1: false,
     d1_bound: false,
+    d1_connected: false,
     binding: "DB",
     database: "scanfordzion_db",
     mode: "local_preview",
@@ -757,10 +760,105 @@ app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
   res.json({ status: "OK", order });
 });
 
+function csvEscapeCell(value) {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) return `"${str.replaceAll('"', '""')}"`;
+  return str;
+}
+
+function parseCsvRows(csvText) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  const text = String(csvText || "");
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i += 1; } else { inQuotes = false; }
+      } else { cell += ch; }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell.trim()); cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      row.push(cell.trim());
+      if (row.some((c) => c !== "")) rows.push(row);
+      row = []; cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((c) => c !== "")) rows.push(row);
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.toLowerCase().trim());
+  return rows.slice(1).map((cols) => {
+    const obj = {};
+    headers.forEach((h, idx) => { if (h) obj[h] = cols[idx] ?? ""; });
+    if (obj.active !== undefined && obj.active !== "") {
+      const norm = String(obj.active).toLowerCase();
+      obj.active = norm === "1" || norm === "true" || norm === "yes";
+    }
+    if (obj.price !== undefined && obj.price !== "") obj.price = Number(obj.price);
+    if (obj.agent_kes !== undefined && obj.agent_kes !== "") obj.agent_kes = Number(obj.agent_kes);
+    if (obj.sim_slot !== undefined && obj.sim_slot !== "") obj.sim_slot = Number(obj.sim_slot);
+    if (obj.retry_limit !== undefined && obj.retry_limit !== "") obj.retry_limit = Number(obj.retry_limit);
+    return obj;
+  });
+}
+
+app.get(["/api/admin/offers/export", "/api/offers/export"], authenticate, requireAdmin, (req, res) => {
+  const format = String(req.query.format || "json").toLowerCase();
+  const offers = store.offers.map((o) => ({
+    id: o.id,
+    code: o.code,
+    name: o.name,
+    category: o.category,
+    price: Number(o.price),
+    agent_kes: Number(o.agent_kes),
+    ussd_code: o.ussd_code,
+    time_window: o.time_window,
+    sim_slot: Number(o.sim_slot || 1),
+    validity: o.validity,
+    retry_limit: Number(o.retry_limit ?? 2),
+    active: Boolean(o.active)
+  }));
+
+  if (format === "csv") {
+    const headers = ["code", "name", "category", "price", "agent_kes", "ussd_code", "time_window", "sim_slot", "validity", "retry_limit", "active"];
+    const lines = [headers.join(","), ...offers.map((o) => headers.map((h) => csvEscapeCell(o[h])).join(","))];
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", 'attachment; filename="scanfordzion-offers.csv"');
+    return res.send(lines.join("\n"));
+  }
+  res.set("Content-Disposition", 'attachment; filename="scanfordzion-offers.json"');
+  res.json({
+    status: "OK",
+    enterprise: store.settings.enterprise_name,
+    till: store.settings.mpesa_till,
+    shortcode: store.settings.mpesa_shortcode,
+    count: offers.length,
+    offers
+  });
+});
+
 app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
-  const list = Array.isArray(req.body) ? req.body : req.body?.offers;
+  let list;
+  let importFormat = "json";
+  if (typeof req.body === "string") {
+    list = parseCsvRows(req.body);
+    importFormat = "csv";
+  } else if (req.body && typeof req.body.csv === "string" && req.body.csv.trim()) {
+    list = parseCsvRows(req.body.csv);
+    importFormat = "csv";
+  } else {
+    list = Array.isArray(req.body) ? req.body : req.body?.offers;
+  }
   if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
-    return sendError(res, 400, "Provide a JSON array containing 1 to 200 offers.");
+    return sendError(res, 400, "Provide 1 to 200 offers as JSON array or CSV.");
   }
   const validated = [];
   const activeKeys = new Set();
@@ -778,7 +876,10 @@ app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
       }
       activeKeys.add(key);
     }
-    validated.push(item);
+    validated.push({
+      ...item,
+      retry_limit: Math.max(0, Math.min(5, Number(list[i]?.retry_limit ?? 2) || 2))
+    });
   }
   for (const item of validated) {
     const existing = store.offers.find((o) => o.code === item.code);
@@ -789,8 +890,8 @@ app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
     }
   }
   store.offers.sort((a, b) => a.category.localeCompare(b.category) || a.price - b.price);
-  logSync(null, "admin-console", "admin_action", "synced", `Imported ${validated.length} offers (BF template normalized)`);
-  res.json({ status: "OK", imported: validated.length, offers: store.offers });
+  logSync(null, "admin-console", "admin_action", "synced", `Imported ${validated.length} offers via ${importFormat.toUpperCase()} (BF template normalized)`);
+  res.json({ status: "OK", format: importFormat, imported: validated.length, offers: store.offers });
 });
 
 app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, async (_req, res) => {

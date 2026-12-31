@@ -485,7 +485,105 @@ async function ensureD1Schema(env) {
       // column already exists
     }
   }
+  await seedOffersIfEmpty(env);
   _schemaEnsured = true;
+}
+
+/**
+ * Safe non-destructive seed: ONLY inserts the 31 canonical Bingwa Sokoni offers
+ * when the `offers` table is completely empty (COUNT(*) === 0).
+ * Never deletes, resets, or overwrites existing offers in D1.
+ */
+async function seedOffersIfEmpty(env) {
+  if (!hasD1(env)) return 0;
+  const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+  const existingCount = Number(oc?.cnt ?? 0);
+  if (existingCount > 0) return existingCount;
+
+  const statements = BINGWA_OFFERS.map((item) =>
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
+    ).bind(
+      item.code,
+      item.name,
+      item.category,
+      item.price,
+      item.agent_kes,
+      normalizeUssdTemplate(item.ussd_code),
+      item.time_window,
+      item.sim_slot,
+      item.validity,
+      item.active ? 1 : 0
+    )
+  );
+  await env.DB.batch(statements);
+  const after = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+  return Number(after?.cnt ?? 0);
+}
+
+function csvEscapeCell(value) {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replaceAll('"', '""')}"`;
+  }
+  return str;
+}
+
+function parseCsvRows(csvText) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  const text = String(csvText || "");
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell.trim());
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      row.push(cell.trim());
+      if (row.some((c) => c !== "")) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((c) => c !== "")) rows.push(row);
+  if (rows.length < 2) return [];
+
+  const headers = rows[0].map((h) => h.toLowerCase().trim());
+  return rows.slice(1).map((cols) => {
+    const obj = {};
+    headers.forEach((h, idx) => {
+      if (h) obj[h] = cols[idx] ?? "";
+    });
+    if (obj.active !== undefined && obj.active !== "") {
+      const norm = String(obj.active).toLowerCase();
+      obj.active = norm === "1" || norm === "true" || norm === "yes";
+    }
+    if (obj.price !== undefined && obj.price !== "") obj.price = Number(obj.price);
+    if (obj.agent_kes !== undefined && obj.agent_kes !== "") obj.agent_kes = Number(obj.agent_kes);
+    if (obj.sim_slot !== undefined && obj.sim_slot !== "") obj.sim_slot = Number(obj.sim_slot);
+    if (obj.retry_limit !== undefined && obj.retry_limit !== "") obj.retry_limit = Number(obj.retry_limit);
+    return obj;
+  });
 }
 
 async function claimTransId(env, transId, source) {
@@ -668,6 +766,7 @@ async function handleApi(request, env, url) {
       status: ok ? "OK" : "ERROR",
       d1: dbCheck.d1,
       d1_bound: dbCheck.d1,
+      d1_connected: ok,
       binding: "DB",
       database: "scanfordzion_db",
       ...(dbCheck.error || schemaError ? { error: dbCheck.error || schemaError } : {}),
@@ -1294,6 +1393,7 @@ async function handleApi(request, env, url) {
       status: ok ? "OK" : "ERROR",
       d1: dbCheck.d1,
       d1_bound: dbCheck.d1,
+      d1_connected: ok,
       binding: "DB",
       database: "scanfordzion_db",
       ...(dbError ? { error: dbError } : {}),
@@ -1411,12 +1511,83 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", order: updated });
   }
 
+  if ((path === "/api/admin/offers/export" || path === "/api/offers/export") && method === "GET") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const format = (url.searchParams.get("format") || "json").toLowerCase();
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
+    const offers = (results || []).map((row) => ({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      category: row.category,
+      price: Number(row.price),
+      agent_kes: Number(row.agent_kes),
+      ussd_code: row.ussd_code,
+      time_window: row.time_window,
+      sim_slot: Number(row.sim_slot || 1),
+      validity: row.validity,
+      retry_limit: Number(row.retry_limit ?? 2),
+      active: row.active === 1 || row.active === true
+    }));
+
+    if (format === "csv") {
+      const headers = ["code", "name", "category", "price", "agent_kes", "ussd_code", "time_window", "sim_slot", "validity", "retry_limit", "active"];
+      const lines = [
+        headers.join(","),
+        ...offers.map((o) => headers.map((h) => csvEscapeCell(o[h])).join(","))
+      ];
+      return new Response(lines.join("\n"), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="scanfordzion-offers.csv"',
+          ...getCorsHeaders(request, env)
+        }
+      });
+    }
+
+    return new Response(
+      JSON.stringify({
+        status: "OK",
+        enterprise: getEnterpriseName(env),
+        till: getMpesaTill(env),
+        shortcode: getMpesaShortcode(env),
+        count: offers.length,
+        offers
+      }, null, 2),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="scanfordzion-offers.json"',
+          ...getCorsHeaders(request, env)
+        }
+      }
+    );
+  }
+
   if (path === "/api/admin/offers/import" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const body = await readJson(request);
-    const list = Array.isArray(body) ? body : body.offers;
+    const contentType = (request.headers.get("content-type") || "").toLowerCase();
+    let list;
+    let importFormat = "json";
+
+    if (contentType.includes("text/csv")) {
+      const rawCsv = await request.text();
+      list = parseCsvRows(rawCsv);
+      importFormat = "csv";
+    } else {
+      const body = await readJson(request);
+      if (body && typeof body.csv === "string" && body.csv.trim()) {
+        list = parseCsvRows(body.csv);
+        importFormat = "csv";
+      } else {
+        list = Array.isArray(body) ? body : body.offers;
+      }
+    }
+
     if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
-      return sendError(request, env, 400, "Provide a JSON array containing 1 to 200 offers.");
+      return sendError(request, env, 400, "Provide 1 to 200 offers as JSON array or CSV.");
     }
     const validated = [];
     const activeKeys = new Set();
@@ -1434,13 +1605,16 @@ async function handleApi(request, env, url) {
         }
         activeKeys.add(key);
       }
-      validated.push(item);
+      validated.push({
+        ...item,
+        retry_limit: Math.max(0, Math.min(5, Number(list[i]?.retry_limit ?? 2) || 2))
+      });
     }
 
     const statements = validated.map((item) =>
       env.DB.prepare(
-        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
+        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active, approval_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
          ON CONFLICT(code) DO UPDATE SET
            name = excluded.name,
            category = excluded.category,
@@ -1450,6 +1624,7 @@ async function handleApi(request, env, url) {
            time_window = excluded.time_window,
            sim_slot = excluded.sim_slot,
            validity = excluded.validity,
+           retry_limit = excluded.retry_limit,
            active = excluded.active,
            updated_at = datetime('now')`
       ).bind(
@@ -1462,6 +1637,7 @@ async function handleApi(request, env, url) {
         item.time_window,
         item.sim_slot,
         item.validity,
+        item.retry_limit,
         item.active ? 1 : 0
       )
     );
@@ -1470,11 +1646,12 @@ async function handleApi(request, env, url) {
       deviceId: "admin-console",
       direction: "admin_action",
       syncState: "synced",
-      message: `Imported ${validated.length} offers (BF template normalized)`
+      message: `Imported ${validated.length} offers via ${importFormat.toUpperCase()} (BF template normalized)`
     });
     const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
     return jsonResponse(request, env, {
       status: "OK",
+      format: importFormat,
       imported: validated.length,
       offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))
     });
