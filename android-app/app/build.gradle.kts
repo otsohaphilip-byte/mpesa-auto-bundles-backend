@@ -52,9 +52,6 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += listOf("**/*.so")
         }
-        resources {
-            excludes += listOf()
-        }
     }
 
     signingConfigs {

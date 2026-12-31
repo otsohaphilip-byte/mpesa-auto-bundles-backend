@@ -22,10 +22,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -311,7 +307,7 @@ class BingwaForegroundService : Service() {
                 ussdCode = ussdCode,
                 simSlot = simSlot,
                 allowAccessibilityFallback = true,
-                allowCallFallback = true,
+                allowCallFallback = false,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         AutomationState.recordTestLog(applicationContext, "$executionLine · Dialed $ussdCode → $responseText")
@@ -361,7 +357,7 @@ class BingwaForegroundService : Service() {
                 ussdCode = ussdCode,
                 simSlot = simSlot,
                 allowAccessibilityFallback = false,
-                allowCallFallback = true,
+                allowCallFallback = false,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         val figure = parseBalanceResponse(responseText)
@@ -496,10 +492,11 @@ class BingwaForegroundService : Service() {
                 ussdCode = ussd,
                 simSlot = effectiveSim,
                 allowAccessibilityFallback = true,
-                allowCallFallback = true,
+                allowCallFallback = false,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         inFlightTransIds.remove(cleanTransId)
+                        releaseWakeLockSafely(wakeLock)
                         db.updateStatus(transId, "fulfilled", channel, null, executionLine, responseText)
                         AutomationState.notifyUi(applicationContext)
                         executor.execute { syncPendingQueueToCloudflareD1() }
@@ -512,6 +509,7 @@ class BingwaForegroundService : Service() {
                         executionLine: String
                     ) {
                         inFlightTransIds.remove(cleanTransId)
+                        releaseWakeLockSafely(wakeLock)
                         val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
                         db.updateStatus(transId, "failed", channel, error, executionLine, error)
                         AutomationState.notifyUi(applicationContext)
@@ -520,8 +518,10 @@ class BingwaForegroundService : Service() {
                 }
             )
         } finally {
-            if (!dispatchedAsync) inFlightTransIds.remove(cleanTransId)
-            releaseWakeLockSafely(wakeLock)
+            if (!dispatchedAsync) {
+                inFlightTransIds.remove(cleanTransId)
+                releaseWakeLockSafely(wakeLock)
+            }
         }
     }
 
@@ -697,7 +697,7 @@ class BingwaForegroundService : Service() {
         const val SHORT_WAKELOCK_MS = 20_000L
         const val LOCKED_SCREEN_WAKELOCK_MS = 10_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
-        private val AIRTIME_BAL_REGEX = Regex("""Airtime\s*Bal[:\s]*([0-9]+(?:\.[0-9]+)?)\s*KSH""", RegexOption.IGNORE_CASE)
+        private val AIRTIME_BAL_REGEX = Regex("""Airtime\s*Bal[:\s]*([0-9,]+(?:\.[0-9]{1,2})?)\s*KSH""", RegexOption.IGNORE_CASE)
         private val BALANCE_KES_REGEX = Regex("""(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         private val BALANCE_SUFFIX_REGEX = Regex("""([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Ksh\.?)""", RegexOption.IGNORE_CASE)
 

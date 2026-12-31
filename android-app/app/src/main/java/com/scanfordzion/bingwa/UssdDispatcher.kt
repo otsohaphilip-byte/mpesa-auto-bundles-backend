@@ -48,8 +48,11 @@ class UssdDispatcher(private val context: Context) {
         ussdCode: String,
         simSlot: Int,
         allowAccessibilityFallback: Boolean,
+        allowCallFallback: Boolean = false,
         callback: Callback
     ) {
+        @Suppress("UNUSED_VARIABLE")
+        val unusedCallFallback = allowCallFallback
         val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
         val telephony = resolveSimTelephony(baseTelephony, simSlot)
         val executionLine = resolveExecutionLineLabel(simSlot)

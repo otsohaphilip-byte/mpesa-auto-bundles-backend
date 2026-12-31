@@ -347,6 +347,168 @@ function hasD1(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
 }
 
+let schemaInitPromise = null;
+
+async function ensureSchema(env) {
+  if (!hasD1(env)) return false;
+  if (!schemaInitPromise) {
+    schemaInitPromise = (async () => {
+      // Pure idempotent DDL only — NEVER inserts, updates, deletes, or overwrites rows in `offers`.
+      const ddl = [
+        `CREATE TABLE IF NOT EXISTS admin_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS resellers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          phone TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS reseller_credentials (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          reseller_id INTEGER NOT NULL UNIQUE REFERENCES resellers(id) ON DELETE CASCADE,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS offers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL CHECK (category IN ('data', 'tunukiwa', 'sms', 'minutes')),
+          price REAL NOT NULL CHECK (price > 0),
+          agent_kes REAL NOT NULL CHECK (agent_kes >= 0),
+          ussd_code TEXT NOT NULL,
+          time_window TEXT NOT NULL DEFAULT 'all_day' CHECK (time_window IN ('12am-7pm', '7pm-11pm', 'all_day')),
+          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+          validity TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+          reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
+          retry_limit INTEGER NOT NULL DEFAULT 2,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active_price_window
+          ON offers(price, time_window)
+          WHERE active = 1 AND approval_status = 'approved'`,
+        `CREATE TABLE IF NOT EXISTS c2b_confirmations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          trans_id TEXT NOT NULL UNIQUE,
+          transaction_type TEXT,
+          trans_time TEXT,
+          amount REAL NOT NULL,
+          business_short_code TEXT,
+          bill_ref_number TEXT,
+          msisdn TEXT NOT NULL,
+          first_name TEXT,
+          middle_name TEXT,
+          last_name TEXT,
+          raw_payload TEXT NOT NULL,
+          received_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_reference TEXT NOT NULL UNIQUE,
+          trans_id TEXT UNIQUE,
+          offer_id INTEGER REFERENCES offers(id) ON DELETE SET NULL,
+          offer_name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'data',
+          customer_phone TEXT NOT NULL,
+          customer_name TEXT,
+          amount REAL NOT NULL CHECK (amount > 0),
+          agent_kes REAL NOT NULL DEFAULT 0,
+          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+          ussd_code TEXT,
+          status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'dialing', 'fulfilled', 'failed', 'manual_review')),
+          channel TEXT NOT NULL DEFAULT 'ussd_single_shot' CHECK (channel IN ('ussd_single_shot', 'accessibility_fallback', 'aggregator_route_b', 'manual')),
+          sync_state TEXT NOT NULL DEFAULT 'synced' CHECK (sync_state IN ('local_only', 'pending_sync', 'synced', 'conflict')),
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          source_device TEXT,
+          execution_line TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_msisdn ON orders(customer_phone)`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS sync_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          trans_id TEXT,
+          device_id TEXT NOT NULL,
+          direction TEXT NOT NULL CHECK (direction IN ('device_to_d1', 'd1_to_device', 'daraja_c2b', 'admin_action')),
+          sync_state TEXT NOT NULL CHECK (sync_state IN ('synced', 'duplicate_ignored', 'failed', 'pending_sync')),
+          message TEXT,
+          execution_line TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_sync_logs_trans_id ON sync_logs(trans_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs(created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS dedup_keys (
+          trans_id TEXT PRIMARY KEY,
+          source TEXT NOT NULL DEFAULT 'unknown',
+          amount REAL,
+          customer_phone TEXT,
+          first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+          last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+          hit_count INTEGER NOT NULL DEFAULT 1
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_dedup_keys_first_seen ON dedup_keys(first_seen_at DESC)`
+      ];
+      for (const stmt of ddl) {
+        await env.DB.prepare(stmt).run();
+      }
+      const additiveAlters = [
+        "ALTER TABLE orders ADD COLUMN execution_line TEXT",
+        "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT",
+        "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2"
+      ];
+      for (const alter of additiveAlters) {
+        try {
+          await env.DB.prepare(alter).run();
+        } catch {
+          // Column already exists
+        }
+      }
+      return true;
+    })().catch((err) => {
+      schemaInitPromise = null;
+      throw err;
+    });
+  }
+  return schemaInitPromise;
+}
+
+async function checkD1Connection(env) {
+  if (!hasD1(env)) return false;
+  try {
+    await ensureSchema(env);
+    const ping = await env.DB.prepare("SELECT 1 AS ok").first();
+    return Boolean(ping && Number(ping.ok) === 1);
+  } catch {
+    return false;
+  }
+}
+
+async function recordDedupKey(env, { transId, source, amount = null, customerPhone = null }) {
+  if (!hasD1(env) || !transId) return true;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO dedup_keys (trans_id, source, amount, customer_phone, first_seen_at, last_seen_at, hit_count)
+       VALUES (?, ?, ?, ?, datetime('now'), datetime('now'), 1)
+       ON CONFLICT(trans_id) DO UPDATE SET last_seen_at = datetime('now'), hit_count = hit_count + 1`
+    )
+      .bind(String(transId).trim().toUpperCase(), String(source || "unknown"), amount, customerPhone)
+      .run();
+  } catch {
+    // Non-fatal; orders.trans_id UNIQUE enforces idempotency regardless.
+  }
+  return true;
+}
+
 async function getSetting(env, key) {
   if (!hasD1(env)) return null;
   const row = await env.DB.prepare("SELECT value FROM admin_settings WHERE key = ? LIMIT 1").bind(key).first();
@@ -455,16 +617,25 @@ async function handleApi(request, env, url) {
     return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
   }
 
+  if (hasD1(env)) {
+    try {
+      await ensureSchema(env);
+    } catch {
+      // Allow /health and bootstrap-status to report d1_connected: false gracefully.
+    }
+  }
+
   // Health
   if (path === "/health" && method === "GET") {
-    const dbReady = hasD1(env);
+    const dbBound = hasD1(env);
+    const d1Connected = await checkD1Connection(env);
     let masterEnabled = true;
-    if (dbReady) {
+    if (d1Connected) {
       try {
         const val = await getSetting(env, "master_enabled");
         if (val !== null) masterEnabled = val === "true";
       } catch {
-        // schema may not be migrated yet
+        // fallback to default
       }
     }
     return jsonResponse(request, env, {
@@ -472,7 +643,8 @@ async function handleApi(request, env, url) {
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env),
-      d1_bound: dbReady,
+      d1_bound: dbBound,
+      d1_connected: d1Connected,
       master_enabled: masterEnabled,
       active_window: getCurrentEatWindow(),
       daraja_configured: isDarajaConfigured(env),
@@ -484,19 +656,22 @@ async function handleApi(request, env, url) {
   // Bootstrap status (allows preview first-run claim when ADMIN_PASSWORD secret is unset)
   if (path === "/api/admin/bootstrap-status" && method === "GET") {
     const envConfigured = Boolean(getAdminPhone(env) && getAdminPassword(env));
+    const dbBound = hasD1(env);
+    const d1Connected = await checkD1Connection(env);
     let claimed = false;
-    if (hasD1(env)) {
+    if (d1Connected) {
       try {
         claimed = Boolean(await getSetting(env, "admin_password_hash"));
       } catch {
-        // schema may not be migrated yet
+        // fallback to unclaimed
       }
     }
     return jsonResponse(request, env, {
       status: "OK",
       env_configured: envConfigured,
-      needs_bootstrap: !envConfigured && !claimed && hasD1(env),
-      d1_bound: hasD1(env),
+      needs_bootstrap: !envConfigured && !claimed && d1Connected,
+      d1_bound: dbBound,
+      d1_connected: d1Connected,
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env)
@@ -650,6 +825,7 @@ async function handleApi(request, env, url) {
         )
         .run();
 
+      await recordDedupKey(env, { transId, source: "daraja_c2b", amount, customerPhone: msisdn });
       if (!insertC2b.meta?.changes) {
         await logSyncEvent(env, {
           transId,
@@ -851,6 +1027,7 @@ async function handleApi(request, env, url) {
           )
           .run();
 
+        await recordDedupKey(env, { transId, source: deviceId || "android_sms", amount, customerPhone: msisdn });
         if (res.meta?.changes) {
           synced += 1;
           await logSyncEvent(env, {
@@ -1051,6 +1228,7 @@ async function handleApi(request, env, url) {
       const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
       if (oc) offerCount = Number(oc.cnt || 0);
     }
+    const d1Connected = await checkD1Connection(env);
     return jsonResponse(request, env, {
       status: "OK",
       enterprise: settings.enterprise_name,
@@ -1058,6 +1236,7 @@ async function handleApi(request, env, url) {
       shortcode: settings.mpesa_shortcode,
       active_window: getCurrentEatWindow(),
       d1_bound: hasD1(env),
+      d1_connected: d1Connected,
       daraja_configured: isDarajaConfigured(env),
       passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,

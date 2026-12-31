@@ -289,6 +289,7 @@ app.get("/health", (_req, res) => {
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode,
     d1_bound: false,
+    d1_connected: false,
     mode: "local_preview",
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
@@ -307,6 +308,7 @@ app.get("/api/admin/bootstrap-status", (_req, res) => {
     env_configured: envConfigured,
     needs_bootstrap: !envConfigured && !claimed,
     d1_bound: false,
+    d1_connected: false,
     enterprise: store.settings.enterprise_name,
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode
@@ -610,6 +612,7 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     shortcode: store.settings.mpesa_shortcode,
     active_window: getCurrentEatWindow(),
     d1_bound: false,
+    d1_connected: false,
     daraja_configured: isDarajaConfigured(),
     passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,

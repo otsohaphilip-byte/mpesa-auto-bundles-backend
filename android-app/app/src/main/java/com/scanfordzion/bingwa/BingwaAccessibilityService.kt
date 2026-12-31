@@ -33,5 +33,9 @@ class BingwaAccessibilityService : AccessibilityService() {
         fun enqueueFallbackDialog(transId: String, ussdCode: String) {
             fallbackQueue.offer(transId to ussdCode)
         }
+
+        fun clearFallbackQueue() {
+            fallbackQueue.clear()
+        }
     }
 }

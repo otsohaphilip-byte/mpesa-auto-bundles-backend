@@ -43,7 +43,7 @@ if (!html.includes("function resolveApiBaseUrl()")) {
 
 // admin.html now ships the full Bingwa Flash-style Airtime card & AndroidBridge hooks natively.
 // Guard against double-injecting cards or listeners on repeated builds.
-if (!html.includes('id="androidAirtimeCards"')) {
+if (!html.includes('id="airtimeBalanceCard"') && !html.includes('id="androidAirtimeCards"')) {
   const kpiAnchor = `<div class="glass panel chart-panel">`;
   if (!html.includes(kpiAnchor)) {
     throw new Error("Could not find chart-panel anchor in admin.html.");

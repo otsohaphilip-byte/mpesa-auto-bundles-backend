@@ -837,8 +837,8 @@
                 <button type="button" class="seg-btn" data-chart-range="daily">Today</button>
               </div>
               <div class="segmented" id="chartMetricTabs">
-                <button type="button" class="seg-btn active" data-chart-metric="orders">Orders</button>
-                <button type="button" class="seg-btn" data-chart-metric="kes">KSh Used / Rev</button>
+                <button type="button" class="seg-btn active" data-chart-metric="kes">KSh</button>
+                <button type="button" class="seg-btn" data-chart-metric="orders">Orders</button>
               </div>
             </div>
           </div>
@@ -1473,7 +1473,7 @@
     offerCategory: "all",
     offerWindow: "all",
     chartRange: "weekly",
-    chartMetric: "orders",
+    chartMetric: "kes",
     airtimeBalance: null,
     airtimeHidden: false,
     airtimeRefreshing: false
@@ -1607,19 +1607,30 @@
     el.className = "banner " + (isError ? "banner-error" : "banner-ok");
   }
 
+  function resolveApiBaseUrl() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function") {
+      const bridgeUrl = String(window.AndroidBridge.getWorkerBaseUrl() || "").trim().replace(/\/+$/, "");
+      if (bridgeUrl.startsWith("https://")) return bridgeUrl;
+    }
+    if (window.location.protocol === "file:") {
+      return "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+    }
+    return "";
+  }
+
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
-    const d1Bound = Boolean(state.overview && state.overview.d1_bound);
+    const d1Connected = Boolean(state.overview && (state.overview.d1_connected || state.overview.d1_bound));
     const badge = document.getElementById("syncBadge");
     const line = document.getElementById("liveNetD1Status");
     if (!isOnline) {
       badge.textContent = "Offline · Queuing Local";
       badge.className = "sync-readout danger";
       if (line) line.textContent = "Offline mode — SMS orders queue locally until reconnect";
-    } else if (d1Bound) {
+    } else if (d1Connected) {
       badge.textContent = "Online · D1 Synced";
       badge.className = "sync-readout";
-      if (line) line.textContent = "Network Online · Cloudflare D1 bound & ready";
+      if (line) line.textContent = "Network Online · Cloudflare D1 connected";
     } else {
       badge.textContent = "Online · Worker (No D1)";
       badge.className = "sync-readout warn";
@@ -1635,7 +1646,9 @@
       ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
       ...(options.headers || {})
     };
-    const res = await fetch(path, { ...options, headers });
+    const base = resolveApiBaseUrl();
+    const url = /^https?:\/\//i.test(path) ? path : (base ? base + (path.startsWith("/") ? path : "/" + path) : path);
+    const res = await fetch(url, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.message || data.error || "Request failed (" + res.status + ")");
@@ -1880,7 +1893,7 @@
 
     const dbEl = document.getElementById("healthDb");
     if (dbEl) {
-      if (ov.d1_bound) {
+      if (ov.d1_connected || ov.d1_bound) {
         dbEl.textContent = "D1 Connected";
         dbEl.className = "health-item-val ok";
       } else {
@@ -2262,6 +2275,10 @@
   async function checkBootstrap() {
     try {
       const info = await api("/api/admin/bootstrap-status");
+      if (info && (info.d1_connected || info.d1_bound)) {
+        state.overview = { ...(state.overview || {}), d1_bound: Boolean(info.d1_bound), d1_connected: Boolean(info.d1_connected) };
+        updateOnlineIndicators();
+      }
       if (info.needs_bootstrap) {
         document.getElementById("loginForm").classList.add("hidden");
         document.getElementById("bootstrapForm").classList.remove("hidden");
