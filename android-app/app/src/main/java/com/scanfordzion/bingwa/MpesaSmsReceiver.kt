@@ -17,19 +17,23 @@ class MpesaSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
-        val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase() ?: ""
-        if (!sender.contains("MPESA")) return
+        val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase().orEmpty()
+        val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
+        val isMpesaSender = sender.contains("MPESA")
+        val hasReceiptPattern = TRANS_ID_REGEX.containsMatchIn(body.trim())
+        if (!isMpesaSender && !hasReceiptPattern) return
 
         val appCtx = context.applicationContext
         AutomationState.recordSmsHeartbeat(appCtx)
 
-        val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
-        val parsed = parseMpesaSms(body) ?: return
+        val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
+        val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
+        val parsed = parseMpesaSms(body, preferredSim, executionLine) ?: return
 
         val db = OrderDatabaseHelper(appCtx)
         val rowId = db.insertIfNew(parsed)
         if (rowId == -1L) {
-            Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe): ${parsed.transId}")
+            Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
             return
         }
 
@@ -46,7 +50,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 putExtra(BingwaForegroundService.EXTRA_USSD_CODE, parsed.ussdCode ?: "")
             } else {
                 action = BingwaForegroundService.ACTION_REFRESH_STATE
-                Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally")
+                Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally (${parsed.executionLine})")
             }
         }
         try {
@@ -57,12 +61,16 @@ class MpesaSmsReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private val TRANS_ID_REGEX = Regex("""^([A-Z0-9]{10})\s+Confirmed\.""", RegexOption.IGNORE_CASE)
+        private val TRANS_ID_REGEX = Regex("""\b([A-Z0-9]{10})\s+Confirmed\.""", RegexOption.IGNORE_CASE)
         private val AMOUNT_REGEX = Regex("""Ksh\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         private val PHONE_REGEX = Regex("""((?:\+?254|0)[17]\d{8})""")
         private val NAME_REGEX = Regex("""from\s+([A-Z\s]+?)\s+(?:0|\+?254)""", RegexOption.IGNORE_CASE)
 
-        fun parseMpesaSms(body: String): LocalOrder? {
+        fun parseMpesaSms(
+            body: String,
+            preferredSimSlot: Int = BuildConfig.PREFERRED_SIM_SLOT,
+            executionLine: String = "SIM ${preferredSimSlot.coerceIn(1, 2)} · ${BuildConfig.DIALING_MSISDN}"
+        ): LocalOrder? {
             val transMatch = TRANS_ID_REGEX.find(body.trim()) ?: return null
             val amountMatch = AMOUNT_REGEX.find(body) ?: return null
             val phoneMatch = PHONE_REGEX.find(body) ?: return null
@@ -75,6 +83,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             // Dual-price matching: bingwa_price_kes (customer payment) vs safaricom_price_kes (deduction)
             val matchedOffer = BingwaOffersCatalog.matchByAmount(amount)
             val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) }
+            val lockedSim = preferredSimSlot.coerceIn(1, 2)
 
             return LocalOrder(
                 transId = transId,
@@ -83,10 +92,11 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 amount = amount,
                 offerName = matchedOffer?.name ?: "Unmatched KSh $amount",
                 ussdCode = expandedUssd,
-                simSlot = matchedOffer?.simSlot ?: 1,
+                simSlot = lockedSim,
                 status = if (matchedOffer != null) "queued" else "manual_review",
                 channel = "ussd_single_shot",
                 syncState = "pending_sync",
+                executionLine = executionLine,
                 bingwaPriceKes = matchedOffer?.bingwaPriceKes ?: amount,
                 safaricomPriceKes = matchedOffer?.safaricomPriceKes ?: 0.0
             )

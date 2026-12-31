@@ -337,11 +337,13 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.OVAL
             setColor(if (running) emerald else amber)
         }
-        statusTitleText.text = "${if (running) "RUNNING" else "PAUSED"} · Scanford Zion · Till 1731432"
+        val msisdn = AutomationState.getDialingMsisdn(applicationContext)
+        val sim = AutomationState.getPreferredSimSlot(applicationContext)
+        statusTitleText.text = "${if (running) "RUNNING" else "PAUSED"} · Scanford Zion · Till ${BuildConfig.MPESA_TILL}"
         statusTitleText.setTextColor(
             if (running) ContextCompat.getColor(this, R.color.sze_emerald_bright) else amber
         )
-        statusMetaText.text = "${summary.queued} queued / ${summary.pendingSync} unsynced · SC 1260696"
+        statusMetaText.text = "${summary.queued} queued / ${summary.pendingSync} unsynced · $msisdn · SIM $sim · SC ${BuildConfig.MPESA_SHORTCODE}"
 
         startStopBtn.text = if (running) "Stop" else "Start"
         startStopBtn.setTextColor(if (running) Color.parseColor("#FEE2E2") else Color.parseColor("#042F2E"))
@@ -475,10 +477,36 @@ class MainActivity : AppCompatActivity() {
         fun getWorkerBaseUrl(): String = apiBaseUrl
 
         @JavascriptInterface
+        fun getDialingMsisdn(): String = AutomationState.getDialingMsisdn(applicationContext)
+
+        @JavascriptInterface
+        fun setDialingMsisdn(msisdn: String): Boolean {
+            if (!AutomationState.setDialingMsisdn(applicationContext, msisdn)) return false
+            runOnUiThread {
+                if (isTrustedAssetPage()) refreshBottomBar(pushToWeb = true)
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun getPreferredSimSlot(): Int = AutomationState.getPreferredSimSlot(applicationContext)
+
+        @JavascriptInterface
+        fun setPreferredSimSlot(slot: Int): Boolean {
+            if (slot !in 1..2) return false
+            AutomationState.setPreferredSimSlot(applicationContext, slot)
+            runOnUiThread {
+                if (isTrustedAssetPage()) refreshBottomBar(pushToWeb = true)
+            }
+            return true
+        }
+
+        @JavascriptInterface
         fun dialUssd(ussdCode: String, simSlot: Int) {
             val clean = ussdCode.trim()
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
-            val slot = if (simSlot == 2) 2 else 1
+            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
@@ -486,12 +514,12 @@ class MainActivity : AppCompatActivity() {
                     putExtra(BingwaForegroundService.EXTRA_USSD_CODE, clean)
                     putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, slot)
                 })
-                Toast.makeText(this@MainActivity, "Dialing $clean on SIM $slot…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Dialing $clean on SIM $slot ($msisdn)…", Toast.LENGTH_SHORT).show()
             }
         }
 
         @JavascriptInterface
-        fun dialUssd(ussdCode: String) = dialUssd(ussdCode, 1)
+        fun dialUssd(ussdCode: String) = dialUssd(ussdCode, AutomationState.getPreferredSimSlot(applicationContext))
 
         @JavascriptInterface
         fun setAutomationRunning(enabled: Boolean) {
@@ -521,31 +549,39 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun refreshAirtimeBalance(ussdCode: String) {
+        fun refreshAirtimeBalance(ussdCode: String, simSlot: Int) {
             val clean = ussdCode.trim().ifBlank { "*144#" }
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
+            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                     action = BingwaForegroundService.ACTION_CHECK_BALANCE
                     putExtra(BingwaForegroundService.EXTRA_USSD_CODE, clean)
-                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, 1)
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, slot)
                 })
-                Toast.makeText(this@MainActivity, "Checking balance ($clean)…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Checking balance ($clean) on SIM $slot ($msisdn)…", Toast.LENGTH_SHORT).show()
             }
         }
 
         @JavascriptInterface
+        fun refreshAirtimeBalance(ussdCode: String) =
+            refreshAirtimeBalance(ussdCode, AutomationState.getPreferredSimSlot(applicationContext))
+
+        @JavascriptInterface
         fun runTestUssd(offerId: Int, customerPhone: String, simSlot: Int) {
+            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                     action = BingwaForegroundService.ACTION_TEST_USSD
                     putExtra(BingwaForegroundService.EXTRA_OFFER_ID, offerId)
                     putExtra(BingwaForegroundService.EXTRA_PHONE, customerPhone.trim().ifBlank { "0700000000" })
-                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, if (simSlot == 2) 2 else 1)
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, slot)
                 })
-                Toast.makeText(this@MainActivity, "Running Test USSD (SIM ${if (simSlot == 2) 2 else 1})…", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Running Test USSD (SIM $slot · $msisdn)…", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -585,6 +621,10 @@ class MainActivity : AppCompatActivity() {
                 put("daily_airtime_used_kes", s.dailyAirtimeUsedKes)
                 put("airtime_balance", AutomationState.getAirtimeBalance(applicationContext))
                 put("last_sync", AutomationState.formatLastSyncLabel(applicationContext))
+                put("dialing_msisdn", AutomationState.getDialingMsisdn(applicationContext))
+                put("preferred_sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
+                put("mpesa_till", BuildConfig.MPESA_TILL)
+                put("mpesa_shortcode", BuildConfig.MPESA_SHORTCODE)
             }.toString()
         }
     }

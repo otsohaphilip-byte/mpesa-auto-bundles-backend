@@ -45,7 +45,7 @@ const airtimeCards = `<div class="split-2" style="margin-bottom:18px;" id="andro
             <div>
               <div class="kpi-label">Airtime balance</div>
               <div class="kpi-value" style="font-size:16px;margin-top:4px;" id="homeAirtimeBalance">Tap *144# to check</div>
-              <div class="kpi-foot mono">Safaricom SIM · Path A/B deduped</div>
+              <div class="kpi-foot mono" id="homeDialingLineMeta">Safaricom SIM 1 · 0181678731 · Path A/B deduped</div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="checkAirtimeBalBtn">Check *144#</button>
           </div>
@@ -78,6 +78,12 @@ const bridgeScript = `  function refreshAndroidCards() {
         if (usedEl && typeof window.AndroidBridge.getDailyAirtimeUsed === "function") {
           const v = Number(window.AndroidBridge.getDailyAirtimeUsed() || 0);
           usedEl.textContent = "KSh " + fmtNum(Math.round(v));
+        }
+        const metaEl = document.getElementById("homeDialingLineMeta");
+        if (metaEl) {
+          const m = typeof window.AndroidBridge.getDialingMsisdn === "function" ? window.AndroidBridge.getDialingMsisdn() : "0181678731";
+          const sim = typeof window.AndroidBridge.getPreferredSimSlot === "function" ? window.AndroidBridge.getPreferredSimSlot() : 1;
+          metaEl.textContent = "Safaricom SIM " + sim + " · " + m + " · Path A/B deduped";
         }
       } catch {}
     }
@@ -159,6 +165,8 @@ const diagnostics = {
   app_label: "Scanford Zion",
   mpesa_till: "1731432",
   mpesa_shortcode: "1260696",
+  dialing_msisdn: "0181678731",
+  preferred_sim_slot: 1,
   offer_count: 31,
   route_b_enabled_default: false,
   api_origin_default: "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev",

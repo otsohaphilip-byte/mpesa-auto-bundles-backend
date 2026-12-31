@@ -28,17 +28,18 @@ class UssdDispatcher(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun resolveExecutionLineLabel(simSlot: Int): String {
         val safeSlot = simSlot.coerceIn(1, 2)
+        val dialingMsisdn = AutomationState.getDialingMsisdn(context)
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
             val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(safeSlot - 1)
             if (info != null) {
                 val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Safaricom KE"
-                "SIM $safeSlot · sub-${info.subscriptionId} · $carrier"
+                "SIM $safeSlot · $dialingMsisdn · sub-${info.subscriptionId} · $carrier"
             } else {
-                "SIM $safeSlot · sub-$safeSlot · Safaricom KE"
+                "SIM $safeSlot · $dialingMsisdn · sub-$safeSlot · Safaricom KE"
             }
         } catch (_: Exception) {
-            "SIM $safeSlot · sub-$safeSlot · Safaricom KE"
+            "SIM $safeSlot · $dialingMsisdn · sub-$safeSlot · Safaricom KE"
         }
     }
 

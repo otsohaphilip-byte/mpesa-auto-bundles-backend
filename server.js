@@ -176,10 +176,11 @@ function sendError(res, status, message) {
 }
 
 function formatExecutionLine(overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.preferred_sim_slot || store.settings.ussd_execution_line_sim || 1);
   const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · Agent Line ${sim}`).trim();
-  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+  const dialingMsisdn = String(store.settings.dialing_msisdn || "0181678731").trim();
+  const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
+  return `SIM ${sim} · ${dialingMsisdn} · ${subId} · ${label}`.slice(0, 140);
 }
 
 function logSync(transId, deviceId, direction, syncState, message, executionLine = null) {
@@ -533,10 +534,10 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
+  ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
-  ["ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
+  ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
     if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
   });
   logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`, formatExecutionLine());

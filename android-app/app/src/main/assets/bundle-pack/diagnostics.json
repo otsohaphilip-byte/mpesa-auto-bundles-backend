@@ -3,6 +3,8 @@
   "app_label": "Scanford Zion",
   "mpesa_till": "1731432",
   "mpesa_shortcode": "1260696",
+  "dialing_msisdn": "0181678731",
+  "preferred_sim_slot": 1,
   "offer_count": 31,
   "route_b_enabled_default": false,
   "api_origin_default": "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev",
@@ -11,5 +13,5 @@
     "customer_payment_field": "bingwa_price_kes",
     "airtime_deduction_field": "safaricom_price_kes"
   },
-  "built_at": "2026-12-31T09:56:44.822Z"
+  "built_at": "2026-12-31T10:05:21.939Z"
 }

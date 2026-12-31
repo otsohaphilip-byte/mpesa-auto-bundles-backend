@@ -21,6 +21,8 @@ object AutomationState {
     private const val KEY_AIRTIME_BALANCE = "airtime_balance_text"
     private const val KEY_LAST_TEST_LOG = "last_test_ussd_log"
     private const val KEY_RECOVERY_REASON = "sms_recovery_reason"
+    private const val KEY_DIALING_MSISDN = "dialing_msisdn"
+    private const val KEY_PREFERRED_SIM_SLOT = "preferred_sim_slot"
 
     const val ACTION_STATE_CHANGED = "com.scanfordzion.bingwa.AUTOMATION_STATE_CHANGED"
     const val ACTION_BALANCE_UPDATED = "com.scanfordzion.bingwa.AIRTIME_BALANCE_UPDATED"
@@ -43,6 +45,34 @@ object AutomationState {
         val next = !isRunning(context)
         setRunning(context, next)
         return next
+    }
+
+    fun getDialingMsisdn(context: Context): String {
+        val stored = prefs(context).getString(KEY_DIALING_MSISDN, BuildConfig.DIALING_MSISDN)?.trim()
+        return if (!stored.isNullOrBlank()) stored else BuildConfig.DIALING_MSISDN
+    }
+
+    fun setDialingMsisdn(context: Context, msisdn: String): Boolean {
+        val digits = msisdn.replace(Regex("""\D"""), "")
+        if (digits.length !in 9..15) return false
+        prefs(context).edit().putString(KEY_DIALING_MSISDN, digits).apply()
+        notifyUi(context, isRunning(context))
+        return true
+    }
+
+    fun getPreferredSimSlot(context: Context): Int =
+        prefs(context).getInt(KEY_PREFERRED_SIM_SLOT, BuildConfig.PREFERRED_SIM_SLOT).coerceIn(1, 2)
+
+    fun setPreferredSimSlot(context: Context, slot: Int): Boolean {
+        val safe = slot.coerceIn(1, 2)
+        prefs(context).edit().putInt(KEY_PREFERRED_SIM_SLOT, safe).apply()
+        notifyUi(context, isRunning(context))
+        return true
+    }
+
+    fun formatExecutionLine(context: Context, simSlot: Int = getPreferredSimSlot(context)): String {
+        val safeSlot = simSlot.coerceIn(1, 2)
+        return "SIM $safeSlot · ${getDialingMsisdn(context)}"
     }
 
     fun getLastSyncTimeMs(context: Context): Long = prefs(context).getLong(KEY_LAST_SYNC_MS, 0L)

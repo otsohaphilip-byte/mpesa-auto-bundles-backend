@@ -30,6 +30,8 @@ android {
         buildConfigField("String", "CF_WORKER_BASE_URL", "\"$workerUrl\"")
         buildConfigField("String", "DEVICE_SYNC_TOKEN", "\"$syncToken\"")
         buildConfigField("String", "AGGREGATOR_ROUTE_B_URL", "\"$aggUrl\"")
+        buildConfigField("String", "DIALING_MSISDN", "\"0181678731\"")
+        buildConfigField("int", "PREFERRED_SIM_SLOT", "1")
         buildConfigField("String", "MPESA_TILL", "\"1731432\"")
         buildConfigField("String", "MPESA_SHORTCODE", "\"1260696\"")
         buildConfigField("boolean", "ROUTE_B_ENABLED_DEFAULT", "false")

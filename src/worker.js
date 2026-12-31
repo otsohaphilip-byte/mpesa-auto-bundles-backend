@@ -339,10 +339,11 @@ async function setSetting(env, key, value) {
 }
 
 function formatExecutionLine(settings, overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.ussd_execution_line_sim || 1);
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.preferred_sim_slot || settings?.ussd_execution_line_sim || 1);
   const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const label = String(settings?.ussd_execution_line_label || `Safaricom KE · Agent Line ${sim}`).trim();
-  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+  const dialingMsisdn = String(settings?.dialing_msisdn || "0181678731").trim();
+  const label = String(settings?.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
+  return `SIM ${sim} · ${dialingMsisdn} · ${subId} · ${label}`.slice(0, 140);
 }
 
 async function loadSettingsMap(env) {
@@ -358,7 +359,7 @@ async function loadSettingsMap(env) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
     if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
+    } else if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
       out[row.key] = Number(row.value);
     } else {
       out[row.key] = row.value;
@@ -918,8 +919,8 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
     const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"];
-    const allowedNum = ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
-    const allowedStr = ["ussd_execution_line_sub_id", "ussd_execution_line_label"];
+    const allowedNum = ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
+    const allowedStr = ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"];
 
     for (const key of allowedBool) {
       if (typeof body[key] === "boolean") {

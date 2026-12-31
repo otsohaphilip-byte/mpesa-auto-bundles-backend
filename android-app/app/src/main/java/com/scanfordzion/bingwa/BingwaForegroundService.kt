@@ -61,12 +61,13 @@ class BingwaForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         updateNotification()
+        val preferredSim = AutomationState.getPreferredSimSlot(applicationContext)
         when (intent?.action) {
             ACTION_PROCESS_ORDER -> {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
                 val ussdOverride = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
                 if (AutomationState.isRunning(applicationContext)) {
                     executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot, ussdOverride) }
@@ -80,7 +81,7 @@ class BingwaForegroundService : Service() {
             }
             ACTION_DIAL_USSD -> {
                 val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: "MANUAL_${System.currentTimeMillis()}"
                 if (isValidUssdCode(rawCode)) {
                     executor.execute { dialManualUssd(transId, rawCode, simSlot) }
@@ -88,14 +89,14 @@ class BingwaForegroundService : Service() {
             }
             ACTION_CHECK_BALANCE -> {
                 val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim().ifBlank { "*144#" }
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
                 if (isValidUssdCode(rawCode)) {
                     executor.execute { runBalanceCheck(rawCode, simSlot) }
                 }
             }
             ACTION_TEST_USSD -> {
                 val offerId = intent.getIntExtra(EXTRA_OFFER_ID, 1)
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
                 val phone = intent.getStringExtra(EXTRA_PHONE).orEmpty().trim().ifBlank { "0700000000" }
                 executor.execute { runTestUssd(offerId, phone, simSlot) }
             }
@@ -174,7 +175,8 @@ class BingwaForegroundService : Service() {
         val baseUrl = resolveWorkerBaseUrl()
 
         try {
-            val conn = (URL("$baseUrl/api/device/orders").openConnection() as HttpURLConnection).apply {
+            val pollUrl = "$baseUrl/api/device/orders?till=${BuildConfig.MPESA_TILL}&shortcode=${BuildConfig.MPESA_SHORTCODE}"
+            val conn = (URL(pollUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
                 readTimeout = 12000
@@ -185,6 +187,7 @@ class BingwaForegroundService : Service() {
                 AutomationState.recordC2bPollTime(applicationContext)
                 val json = JSONObject(body)
                 val orders = json.optJSONArray("orders") ?: JSONArray()
+                val preferredSim = AutomationState.getPreferredSimSlot(applicationContext)
                 var sawNewC2bOrder = false
 
                 for (i in 0 until orders.length()) {
@@ -197,6 +200,10 @@ class BingwaForegroundService : Service() {
                     val expanded = o.optString("ussd_code").trim().ifBlank {
                         matched?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) } ?: ""
                     }
+                    val orderSim = o.optInt("sim_slot", preferredSim).coerceIn(1, 2)
+                    val execLine = o.optString("execution_line").ifBlank {
+                        AutomationState.formatExecutionLine(applicationContext, orderSim)
+                    }
                     val localOrder = LocalOrder(
                         transId = transId,
                         customerPhone = phone,
@@ -204,10 +211,11 @@ class BingwaForegroundService : Service() {
                         amount = amount,
                         offerName = o.optString("offer_name").ifBlank { matched?.name ?: "C2B KSh $amount" },
                         ussdCode = expanded.ifBlank { null },
-                        simSlot = o.optInt("sim_slot", matched?.simSlot ?: 1).coerceIn(1, 2),
+                        simSlot = orderSim,
                         status = "queued",
                         channel = "ussd_single_shot",
                         syncState = "synced",
+                        executionLine = execLine,
                         bingwaPriceKes = o.optDouble("bingwa_price_kes", matched?.bingwaPriceKes ?: amount),
                         safaricomPriceKes = o.optDouble("safaricom_price_kes", matched?.safaricomPriceKes ?: o.optDouble("agent_kes", 0.0))
                     )
@@ -282,7 +290,7 @@ class BingwaForegroundService : Service() {
                 allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Dialed $ussdCode → $responseText")
+                        AutomationState.recordTestLog(applicationContext, "$executionLine · Dialed $ussdCode → $responseText")
                     }
 
                     override fun onFailure(
@@ -291,7 +299,7 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
-                        AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Failed $ussdCode: $error")
+                        AutomationState.recordTestLog(applicationContext, "$executionLine · Failed $ussdCode: $error")
                     }
                 }
             )
@@ -353,7 +361,7 @@ class BingwaForegroundService : Service() {
                         db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, msg, "ok")
                         AutomationState.recordTestLog(
                             applicationContext,
-                            "TEST OK · ${offer.name} (SIM $simSlot)\nDialed: $dialed\nMMI: $msg"
+                            "TEST OK · ${offer.name} ($executionLine)\nDialed: $dialed\nMMI: $msg"
                         )
                     }
 
@@ -366,7 +374,7 @@ class BingwaForegroundService : Service() {
                         db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, error, "failed")
                         AutomationState.recordTestLog(
                             applicationContext,
-                            "TEST FAIL · ${offer.name} (SIM $simSlot)\nDialed: $dialed\nErr: $error"
+                            "TEST FAIL · ${offer.name} ($executionLine)\nDialed: $dialed\nErr: $error"
                         )
                     }
                 }
@@ -394,7 +402,7 @@ class BingwaForegroundService : Service() {
                 return
             }
         }
-        val effectiveSim = matched?.simSlot ?: simSlot
+        val effectiveSim = simSlot.coerceIn(1, 2)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
@@ -489,6 +497,10 @@ class BingwaForegroundService : Service() {
             }
             val payload = JSONObject().apply {
                 put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
+                put("mpesa_till", BuildConfig.MPESA_TILL)
+                put("mpesa_shortcode", BuildConfig.MPESA_SHORTCODE)
+                put("dialing_msisdn", AutomationState.getDialingMsisdn(applicationContext))
+                put("preferred_sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
                 put("airtime_balance", AutomationState.getAirtimeBalance(applicationContext))
                 put("daily_airtime_used_kes", db.getDailyAirtimeUsedKes())
                 put("orders", ordersJson)
@@ -531,7 +543,9 @@ class BingwaForegroundService : Service() {
 
     private fun currentStatusText(): String {
         val stateLabel = if (AutomationState.isRunning(applicationContext)) "RUNNING" else "PAUSED"
-        return "$stateLabel · Scanford Zion · Till 1731432"
+        val msisdn = AutomationState.getDialingMsisdn(applicationContext)
+        val sim = AutomationState.getPreferredSimSlot(applicationContext)
+        return "$stateLabel · Till ${BuildConfig.MPESA_TILL} · $msisdn (SIM $sim)"
     }
 
     private fun updateNotification() {

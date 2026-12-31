@@ -1026,20 +1026,26 @@
               </div>
               <div class="form-grid-2">
                 <div class="field">
-                  <label for="setExecSim">Execution SIM slot</label>
+                  <label for="setDialingMsisdn">Dialing line MSISDN (USSD SIM)</label>
+                  <input id="setDialingMsisdn" class="input mono" type="tel" maxlength="15" placeholder="0181678731">
+                </div>
+                <div class="field">
+                  <label for="setExecSim">Preferred SIM slot</label>
                   <select id="setExecSim" class="select mono">
-                    <option value="1">SIM 1</option>
+                    <option value="1">SIM 1 (Safaricom primary)</option>
                     <option value="2">SIM 2</option>
                   </select>
                 </div>
+              </div>
+              <div class="form-grid-2" style="margin-top:10px;">
                 <div class="field">
                   <label for="setExecSubId">Subscription ID</label>
                   <input id="setExecSubId" class="input mono" type="text" maxlength="40" placeholder="sub-1">
                 </div>
-              </div>
-              <div class="field" style="margin-top:10px;">
-                <label for="setExecLabel">Carrier / Line label</label>
-                <input id="setExecLabel" class="input" type="text" maxlength="80" placeholder="Safaricom KE · Agent Line 1">
+                <div class="field">
+                  <label for="setExecLabel">Carrier / Line label</label>
+                  <input id="setExecLabel" class="input" type="text" maxlength="80" placeholder="Safaricom KE · 0181678731 (SIM 1)">
+                </div>
               </div>
             </div>
 
@@ -1501,16 +1507,31 @@
 
   function formatExecLine(simOverride) {
     const s = state.settings || {};
-    const sim = Number(simOverride) === 2 ? 2 : Number(simOverride) === 1 ? 1 : (Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const configuredSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const sim = Number(simOverride) === 2 ? 2 : Number(simOverride) === 1 ? 1 : configuredSim;
+    const msisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
     const subId = String(s.ussd_execution_line_sub_id || ("sub-" + sim)).trim();
-    const label = String(s.ussd_execution_line_label || ("Safaricom KE · Agent Line " + sim)).trim();
-    return `SIM ${sim} · ${subId} · ${label}`;
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · " + msisdn + " (SIM " + sim + ")")).trim();
+    return `SIM ${sim} · ${msisdn} · ${subId} · ${label}`;
   }
 
   function syncExecutionLineUi() {
     const s = state.settings || {};
-    const defaultSim = Number(s.ussd_execution_line_sim) === 2 ? 2 : 1;
-    const label = String(s.ussd_execution_line_label || ("Safaricom KE · Agent Line " + defaultSim)).trim();
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const defaultSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const msisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · " + msisdn + " (SIM " + defaultSim + ")")).trim();
     const subId = String(s.ussd_execution_line_sub_id || ("sub-" + defaultSim)).trim();
     const qfSel = document.getElementById("qfExecSim");
     if (qfSel) {
@@ -1943,10 +1964,20 @@
     document.getElementById("setSmsParse").setAttribute("aria-checked", String(Boolean(s.sms_auto_parse_enabled)));
     document.getElementById("setAccessFallback").setAttribute("aria-checked", String(Boolean(s.accessibility_fallback_enabled)));
     document.getElementById("setRouteB").setAttribute("aria-checked", String(Boolean(s.aggregator_route_b_enabled)));
-    document.getElementById("setExecSim").value = String(Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
-    document.getElementById("setExecSubId").value = String(s.ussd_execution_line_sub_id || "sub-1");
-    document.getElementById("setExecLabel").value = String(s.ussd_execution_line_label || "Safaricom KE · Agent Line 1");
-    document.getElementById("setSimData").value = String(s.active_sim_data || 1);
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const prefSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const dialMsisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
+    const dialEl = document.getElementById("setDialingMsisdn");
+    if (dialEl) dialEl.value = dialMsisdn;
+    document.getElementById("setExecSim").value = String(prefSim);
+    document.getElementById("setExecSubId").value = String(s.ussd_execution_line_sub_id || ("sub-" + prefSim));
+    document.getElementById("setExecLabel").value = String(s.ussd_execution_line_label || ("Safaricom KE · " + dialMsisdn + " (SIM " + prefSim + ")"));
+    document.getElementById("setSimData").value = String(s.active_sim_data || prefSim);
     document.getElementById("setSimTunukiwa").value = String(s.active_sim_tunukiwa || 2);
     document.getElementById("setWakeLock").value = String(s.wake_lock_seconds || 25);
     document.getElementById("setMaxRetries").value = String(s.max_retries ?? 2);
@@ -2529,26 +2560,42 @@
 
   document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
     try {
+      const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
+      const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
       const payload = {
         sms_auto_parse_enabled: document.getElementById("setSmsParse").getAttribute("aria-checked") === "true",
         accessibility_fallback_enabled: document.getElementById("setAccessFallback").getAttribute("aria-checked") === "true",
         aggregator_route_b_enabled: document.getElementById("setRouteB").getAttribute("aria-checked") === "true",
-        ussd_execution_line_sim: Number(document.getElementById("setExecSim").value),
-        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + document.getElementById("setExecSim").value),
-        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · Agent Line " + document.getElementById("setExecSim").value),
+        dialing_msisdn: dialMsisdn,
+        preferred_sim_slot: execSim,
+        ussd_execution_line_sim: execSim,
+        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + execSim),
+        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · " + dialMsisdn + " (SIM " + execSim + ")"),
         active_sim_data: Number(document.getElementById("setSimData").value),
         active_sim_tunukiwa: Number(document.getElementById("setSimTunukiwa").value),
         wake_lock_seconds: Number(document.getElementById("setWakeLock").value),
         max_retries: Number(document.getElementById("setMaxRetries").value)
       };
+      if (window.AndroidBridge) {
+        if (typeof window.AndroidBridge.setDialingMsisdn === "function") window.AndroidBridge.setDialingMsisdn(dialMsisdn);
+        if (typeof window.AndroidBridge.setPreferredSimSlot === "function") window.AndroidBridge.setPreferredSimSlot(execSim);
+      }
       const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify(payload) });
       state.settings = data.settings;
       if (state.overview) state.overview.settings = data.settings;
       renderOverview();
       renderOffers();
-      toast("Settings & USSD Execution Line saved.", "ok");
+      toast(`Saved · ${dialMsisdn} (SIM ${execSim})`, "ok");
     } catch (err) {
-      toast(err.message, "error");
+      if (window.AndroidBridge) {
+        const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
+        const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
+        state.settings = { ...(state.settings || {}), dialing_msisdn: dialMsisdn, preferred_sim_slot: execSim, ussd_execution_line_sim: execSim };
+        syncExecutionLineUi();
+        toast(`Saved locally on phone · ${dialMsisdn} (SIM ${execSim})`, "ok");
+      } else {
+        toast(err.message, "error");
+      }
     }
   });
 
