@@ -17,7 +17,12 @@ android {
         // Public Cloudflare Worker origin fallback when env var is unset or blank during Gradle build.
         // All private secrets (DEVICE_SYNC_TOKEN, signing keys) remain strictly env-injected.
         val defaultWorkerUrl = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
-        val rawWorkerUrl = (System.getenv("CF_WORKER_BASE_URL") ?: "").trim().trimEnd('/').replace("\"", "")
+        val propWorkerUrl = (project.findProperty("CF_WORKER_BASE_URL") as? String)?.trim()
+        val envWorkerUrl = System.getenv("CF_WORKER_BASE_URL")?.trim()
+        val rawWorkerUrl = (if (!propWorkerUrl.isNullOrBlank()) propWorkerUrl else envWorkerUrl ?: "")
+            .replace("\"", "")
+            .trim()
+            .trimEnd('/')
         val workerUrl = if (rawWorkerUrl.isNotBlank()) rawWorkerUrl else defaultWorkerUrl
         val syncToken = (System.getenv("DEVICE_SYNC_TOKEN") ?: "").replace("\"", "")
         val aggUrl = (System.getenv("AGGREGATOR_ROUTE_B_URL") ?: "").replace("\"", "")

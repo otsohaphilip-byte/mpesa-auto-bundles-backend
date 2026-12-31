@@ -8,8 +8,8 @@ import android.util.Log
 
 /**
  * Parses offline Safaricom M-Pesa confirmation SMS messages (MPESA sender), deduplicates by
- * TransID in local SQLite, and forwards new orders to BingwaForegroundService for USSD dispatch
- * and deferred Cloudflare D1 sync.
+ * TransID in local SQLite, queues locally when automation is PAUSED or offline, and forwards
+ * to BingwaForegroundService for USSD dispatch & Cloudflare D1 sync when RUNNING.
  */
 class MpesaSmsReceiver : BroadcastReceiver() {
 
@@ -29,13 +29,26 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             return
         }
 
+        val isRunning = AutomationState.isRunning(context.applicationContext)
+        AutomationState.notifyUi(context.applicationContext, isRunning)
+
         val svcIntent = Intent(context.applicationContext, BingwaForegroundService::class.java).apply {
-            action = BingwaForegroundService.ACTION_PROCESS_ORDER
-            putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
-            putExtra(BingwaForegroundService.EXTRA_PHONE, parsed.customerPhone)
-            putExtra(BingwaForegroundService.EXTRA_AMOUNT, parsed.amount)
+            if (isRunning) {
+                action = BingwaForegroundService.ACTION_PROCESS_ORDER
+                putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
+                putExtra(BingwaForegroundService.EXTRA_PHONE, parsed.customerPhone)
+                putExtra(BingwaForegroundService.EXTRA_AMOUNT, parsed.amount)
+            } else {
+                // Keep queued locally while paused; notify service to refresh count/badge only.
+                action = BingwaForegroundService.ACTION_REFRESH_STATE
+                Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally")
+            }
         }
-        context.startForegroundService(svcIntent)
+        try {
+            context.startForegroundService(svcIntent)
+        } catch (ex: Exception) {
+            Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
+        }
     }
 
     companion object {

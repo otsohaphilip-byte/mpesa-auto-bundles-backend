@@ -49,9 +49,9 @@ jobs:
       - name: Build Debug APK
         if: ${{ inputs.build_type == 'debug' }}
         env:
-          CF_WORKER_BASE_URL: ${{ secrets.CF_WORKER_BASE_URL || vars.CF_WORKER_BASE_URL || '' }}
+          CF_WORKER_BASE_URL: ${{ secrets.CF_WORKER_BASE_URL || vars.CF_WORKER_BASE_URL || 'https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev' }}
           DEVICE_SYNC_TOKEN: ${{ secrets.DEVICE_SYNC_TOKEN || '' }}
-        run: gradle -p android-app :app:assembleDebug --no-daemon
+        run: gradle -p android-app :app:assembleDebug -PCF_WORKER_BASE_URL="$CF_WORKER_BASE_URL" --no-daemon
 
       - name: Build Signed Release APK
         if: ${{ inputs.build_type != 'debug' }}
@@ -60,9 +60,9 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          CF_WORKER_BASE_URL: ${{ secrets.CF_WORKER_BASE_URL || vars.CF_WORKER_BASE_URL || '' }}
+          CF_WORKER_BASE_URL: ${{ secrets.CF_WORKER_BASE_URL || vars.CF_WORKER_BASE_URL || 'https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev' }}
           DEVICE_SYNC_TOKEN: ${{ secrets.DEVICE_SYNC_TOKEN || '' }}
-        run: gradle -p android-app :app:assembleRelease --no-daemon
+        run: gradle -p android-app :app:assembleRelease -PCF_WORKER_BASE_URL="$CF_WORKER_BASE_URL" --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

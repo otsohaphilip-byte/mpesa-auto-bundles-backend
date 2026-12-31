@@ -724,8 +724,9 @@
             </div>
             <div class="chart-controls">
               <div class="segmented" id="chartRangeTabs">
-                <button type="button" class="seg-btn active" data-chart-range="daily">Daily</button>
-                <button type="button" class="seg-btn" data-chart-range="7d">7-Day</button>
+                <button type="button" class="seg-btn active" data-chart-range="daily">24H</button>
+                <button type="button" class="seg-btn" data-chart-range="7d">7D</button>
+                <button type="button" class="seg-btn" data-chart-range="30d">30D</button>
               </div>
               <div class="segmented" id="chartMetricTabs">
                 <button type="button" class="seg-btn active" data-chart-metric="orders">Orders</button>
@@ -1534,12 +1535,26 @@
     if (!wrap) return;
 
     const isDaily = state.chartRange === "daily";
+    const is30d = state.chartRange === "30d";
     const isKes = state.chartMetric === "kes";
-    const series = isDaily ? (state.stats.hourly || []) : (state.stats.daily_7 || []);
+    const series = isDaily
+      ? (state.stats.hourly || [])
+      : is30d
+        ? (state.stats.daily || state.stats.daily_7 || []).map((p) => ({ ...p, label: p.label || String(p.day || "").slice(5) }))
+        : (state.stats.daily_7 || []);
 
-    subtitle.textContent = isDaily
-      ? "Today's 2-hour EAT buckets from live order ledger"
-      : "Last 7 days fulfilled activity from live order ledger";
+    const totalOrders = series.reduce((a, p) => a + Number(p.orders || 0), 0);
+    const totalFulfilled = series.reduce((a, p) => a + Number(p.fulfilled || 0), 0);
+    const ratePct = totalOrders > 0 ? Math.round((totalFulfilled / totalOrders) * 100) : 0;
+    const syncHint = window.AndroidBridge && typeof window.AndroidBridge.getLastSyncLabel === "function"
+      ? ` · Sync: ${window.AndroidBridge.getLastSyncLabel()}`
+      : "";
+
+    subtitle.textContent = (isDaily
+      ? "24H · 2-hour EAT buckets"
+      : is30d
+        ? "30D · Ledger daily trend"
+        : "7D · Fulfilled activity") + ` · ${fmtNum(totalFulfilled)}/${fmtNum(totalOrders)} (${ratePct}%)${syncHint}`;
 
     if (isKes) {
       legend.innerHTML = `
@@ -1548,7 +1563,7 @@
       `;
     } else {
       legend.innerHTML = `
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
+        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#34d399);"></span>Fulfilled Bundles</span>
         <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
       `;
     }
@@ -1558,11 +1573,11 @@
     }, 0);
 
     if (!series.length || totalVal === 0) {
-      readout.textContent = isDaily ? "0 orders today" : "0 orders in last 7 days";
+      readout.textContent = isDaily ? "0 orders (24H)" : is30d ? "0 orders (30D)" : "0 orders (7D)";
       wrap.innerHTML = `
         <div class="empty-state" style="padding:26px 14px; border:1px dashed var(--border-strong); border-radius:10px;">
           <strong>No fulfillment activity yet</strong>
-          ${isDaily ? "Today's" : "7-day"} chart bars populate automatically as Till 1731432 orders or Quick BF dispatches are recorded.
+          Chart populates automatically as Till 1731432 orders or Quick BF dispatches are recorded.
         </div>`;
       return;
     }
@@ -1576,16 +1591,15 @@
     const W = 720;
     const H = 210;
     const padL = 44;
-    const padR = 14;
-    const padT = 16;
+    const padR = 16;
+    const padT = 18;
     const padB = 34;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const slotW = plotW / series.length;
-    const barW = Math.min(18, Math.max(6, (slotW - 8) / 2));
+    const baselineY = padT + plotH;
 
     const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-      const y = padT + plotH - t * plotH;
+      const y = baselineY - t * plotH;
       const lbl = Math.round(t * maxVal);
       return `
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" class="chart-grid-line" />
@@ -1593,25 +1607,44 @@
       `;
     }).join("");
 
-    const bars = series.map((p, i) => {
-      const cx = padL + i * slotW + slotW / 2;
-      const v1 = isKes ? Number(p.revenue_kes || 0) : Number(p.fulfilled || 0);
-      const v2 = isKes ? Number(p.profit_kes || 0) : Number(p.orders || 0);
-      const h1 = (v1 / maxVal) * plotH;
-      const h2 = (v2 / maxVal) * plotH;
-      const y1 = padT + plotH - h1;
-      const y2 = padT + plotH - h2;
+    const count = series.length;
+    const stepX = count > 1 ? plotW / (count - 1) : 0;
+    const ptsPrimary = series.map((p, i) => {
+      const v = isKes ? Number(p.profit_kes || 0) : Number(p.fulfilled || 0);
+      return { x: count > 1 ? padL + i * stepX : padL + plotW / 2, y: baselineY - (v / maxVal) * plotH, p };
+    });
+    const ptsSecondary = series.map((p, i) => {
+      const v = isKes ? Number(p.revenue_kes || 0) : Number(p.orders || 0);
+      return { x: count > 1 ? padL + i * stepX : padL + plotW / 2, y: baselineY - (v / maxVal) * plotH, p };
+    });
+
+    function smoothPath(pts) {
+      if (!pts.length) return "";
+      let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const cx = (pts[i].x + pts[i + 1].x) / 2;
+        d += ` C ${cx.toFixed(1)} ${pts[i].y.toFixed(1)}, ${cx.toFixed(1)} ${pts[i + 1].y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+      }
+      return d;
+    }
+
+    const linePrimary = smoothPath(ptsPrimary);
+    const lineSecondary = smoothPath(ptsSecondary);
+    const areaPrimary = ptsPrimary.length
+      ? `${linePrimary} L ${ptsPrimary[ptsPrimary.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${ptsPrimary[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`
+      : "";
+
+    const stride = count <= 7 ? 1 : count <= 14 ? 2 : 4;
+    const dots = ptsPrimary.map((pt, i) => {
       const tip = isKes
-        ? `${p.label} · Rev KSh ${fmtNum(p.revenue_kes)} · Margin +${fmtNum(p.profit_kes)}`
-        : `${p.label} · ${fmtNum(p.fulfilled)} fulfilled / ${fmtNum(p.orders)} total`;
-      const showLabel = !isDaily || i % 2 === 0 || series.length <= 8;
+        ? `${pt.p.label} · Rev KSh ${fmtNum(pt.p.revenue_kes)} · Margin +${fmtNum(pt.p.profit_kes)}`
+        : `${pt.p.label} · ${fmtNum(pt.p.fulfilled)} fulfilled / ${fmtNum(pt.p.orders)} total`;
+      const showLabel = i % stride === 0 || i === count - 1;
       return `
         <g data-chart-tip="${esc(tip)}">
-          <rect x="${(cx - barW - 1.5).toFixed(1)}" y="${y2.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v2 > 0 ? 3 : 0, h2).toFixed(1)}" rx="3"
-            fill="${isKes ? "url(#gradPrimary)" : "rgba(148,163,184,0.45)"}" class="chart-bar-secondary" />
-          <rect x="${(cx + 1.5).toFixed(1)}" y="${y1.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v1 > 0 ? 3 : 0, h1).toFixed(1)}" rx="3"
-            fill="${isKes ? "url(#gradSecondary)" : "url(#gradPrimary)"}" class="chart-bar-primary" />
-          ${showLabel ? `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text">${esc(p.label)}</text>` : ""}
+          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="transparent" />
+          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.2" fill="#0b1320" stroke="#10b981" stroke-width="2" />
+          ${showLabel ? `<text x="${pt.x.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text">${esc(pt.p.label)}</text>` : ""}
         </g>
       `;
     }).join("");
@@ -1619,22 +1652,21 @@
     wrap.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Sales and fulfillment chart">
         <defs>
-          <linearGradient id="gradPrimary" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#10b981" />
-            <stop offset="100%" stop-color="#06b6d4" />
-          </linearGradient>
-          <linearGradient id="gradSecondary" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#22d3ee" />
-            <stop offset="100%" stop-color="#0284c7" />
+          <linearGradient id="emeraldArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10b981" stop-opacity="0.42" />
+            <stop offset="100%" stop-color="#10b981" stop-opacity="0.02" />
           </linearGradient>
         </defs>
         ${gridLines}
-        ${bars}
+        <path d="${lineSecondary}" fill="none" stroke="${isKes ? "#22d3ee" : "rgba(148,163,184,0.45)"}" stroke-width="1.6" stroke-dasharray="${isKes ? "" : "4 3"}" />
+        <path d="${areaPrimary}" fill="url(#emeraldArea)" />
+        <path d="${linePrimary}" fill="none" stroke="#10b981" stroke-width="2.6" stroke-linecap="round" />
+        ${dots}
       </svg>
     `;
     readout.textContent = isKes
       ? `Peak KSh ${fmtNum(maxVal)}`
-      : `Peak ${fmtNum(maxVal)} orders`;
+      : `${ratePct}% success · Peak ${fmtNum(maxVal)}`;
   }
 
   function renderOverview() {
@@ -2096,6 +2128,9 @@
 
   document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
     const next = e.currentTarget.getAttribute("aria-checked") !== "true";
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAutomationRunning === "function") {
+      try { window.AndroidBridge.setAutomationRunning(next); } catch {}
+    }
     try {
       const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ master_enabled: next }) });
       state.settings = data.settings;
@@ -2106,6 +2141,19 @@
       toast(err.message, "error");
     }
   });
+
+  // Native Android bridge callback invoked when FAB or Start/Stop bar toggles state
+  window.onAutomationStateChanged = (isRunning) => {
+    const enabled = Boolean(isRunning);
+    state.settings = { ...(state.settings || {}), master_enabled: enabled };
+    if (state.overview && state.overview.settings) {
+      state.overview.settings.master_enabled = enabled;
+    }
+    const toggleBtn = document.getElementById("masterToggleBtn");
+    const stateLabel = document.getElementById("masterStateLabel");
+    if (toggleBtn) toggleBtn.setAttribute("aria-checked", String(enabled));
+    if (stateLabel) stateLabel.textContent = enabled ? "Auto-Fulfillment Active" : "Auto-Fulfillment Paused";
+  };
 
   document.getElementById("qfPhone").addEventListener("input", updateUssdPreview);
   document.getElementById("qfOffer").addEventListener("change", updateUssdPreview);
