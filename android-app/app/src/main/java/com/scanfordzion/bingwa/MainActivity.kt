@@ -8,9 +8,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 /**
- * Hybrid host activity launching the Scanford Zion 5-screen dashboard (served from
+ * Hybrid host activity launching the Scanford Zion Bingwa Auto 5-screen dashboard (served from
  * Cloudflare Worker HTTPS origin) and ensuring BingwaForegroundService is active on startup.
  */
 class MainActivity : AppCompatActivity() {
@@ -24,13 +26,22 @@ class MainActivity : AppCompatActivity() {
         webView.setBackgroundColor(Color.parseColor("#0B1320"))
         setContentView(webView)
 
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false // Keep auth tokens strictly in memory
             allowFileAccess = false
         }
 
-        val targetUrl = BuildConfig.CF_WORKER_BASE_URL.trim().trimEnd('/')
+        val targetUrl = BuildConfig.CF_WORKER_BASE_URL
+            .trim()
+            .trimEnd('/')
+            .ifBlank { DEFAULT_WORKER_URL }
         val allowedHost = targetUrl
             .removePrefix("https://")
             .substringBefore("/")
@@ -42,19 +53,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (targetUrl.startsWith("https://")) {
-            webView.loadUrl("$targetUrl/admin")
-        } else {
-            val html = """
-                <html><body style="font-family:sans-serif;padding:24px;background:#0B1320;color:#F8FAFC;">
-                <h2>Scanford Zion Enterprise</h2>
-                <p>Till 1731432 · Shortcode 1260696</p>
-                <p>Unable to resolve worker URL. Check <code>CF_WORKER_BASE_URL</code> build configuration.</p>
-                </body></html>
-            """.trimIndent()
-            webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-        }
-
+        webView.loadUrl("$targetUrl/admin")
         startForegroundService(Intent(this, BingwaForegroundService::class.java))
+    }
+
+    companion object {
+        private const val DEFAULT_WORKER_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
     }
 }
