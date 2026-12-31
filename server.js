@@ -737,7 +737,11 @@ app.post("/api/device/orders/status", authenticate, requireDeviceOrAdmin, (req, 
   existing.sync_state = "synced";
   existing.source_device = String(body.device_id || req.user.deviceId || "redmi-14c").slice(0, 80);
   existing.updated_at = new Date().toISOString();
-  logSync(existing.trans_id, existing.source_device, "device_to_d1", "synced", `Dispatch ${existing.trans_id}: ${prev} -> ${nextStatus}`, existing.execution_line);
+  const responseText = body.response_text !== undefined && body.response_text !== null
+    ? String(body.response_text).replace(/[\r\n]+/g, " ").trim().slice(0, 220)
+    : "";
+  const detailSuffix = responseText ? ` | ${responseText}` : "";
+  logSync(existing.trans_id, existing.source_device, "device_to_d1", "synced", `Dispatch ${existing.trans_id}: ${prev} -> ${nextStatus}${detailSuffix}`, existing.execution_line);
   res.json({ status: "OK", order: existing });
 });
 

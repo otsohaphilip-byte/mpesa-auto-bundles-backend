@@ -1119,6 +1119,20 @@
               </div>
             </div>
 
+            <div class="form-grid-2" style="margin-top:14px;">
+              <div class="field">
+                <label for="setAirtimeSync">Sync Airtime Balance (KSh, SIM 1)</label>
+                <div style="display:flex; gap:8px;">
+                  <input id="setAirtimeSync" class="input mono" type="number" step="0.01" min="0" placeholder="e.g. 250.00">
+                  <button type="button" class="btn btn-secondary" id="syncAirtimeBtn" style="white-space:nowrap;">Sync Balance</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Last Airtime Check</label>
+                <div class="mono muted" id="setAirtimeChecked" style="padding:10px 0; font-size:12px;">Not checked yet</div>
+              </div>
+            </div>
+
             <div style="margin-top:16px; display:flex; justify-content:flex-end;">
               <button type="button" class="btn btn-primary" id="saveSettingsBtn">Save settings</button>
             </div>
@@ -1560,7 +1574,13 @@
       ? `Last checked ${checkedLabel} · Tap to refresh *144# on SIM 1`
       : "Tap to check *144# airtime balance on SIM 1";
     if (checkedEl) {
-      checkedEl.textContent = checkedLabel ? `Checked ${checkedLabel}` : "";
+      checkedEl.textContent = checkedLabel ? `Last checked ${checkedLabel}` : "Not checked yet";
+    }
+    const setCheckedEl = document.getElementById("setAirtimeChecked");
+    if (setCheckedEl) {
+      setCheckedEl.textContent = checkedLabel
+        ? `${typeof state.airtimeBalance === "number" ? "KSh " + state.airtimeBalance.toFixed(2) + " · " : ""}Last checked ${checkedLabel}`
+        : "Not checked yet";
     }
     if (state.airtimeHidden) {
       valBtn.textContent = "KSh ••••";
@@ -2565,6 +2585,37 @@
     state.airtimeHidden = !state.airtimeHidden;
     renderAirtimeWidget();
   });
+
+  const syncAirtimeBtn = document.getElementById("syncAirtimeBtn");
+  if (syncAirtimeBtn) {
+    syncAirtimeBtn.addEventListener("click", async () => {
+      const raw = document.getElementById("setAirtimeSync").value.trim();
+      const bal = Number(raw);
+      if (!raw || !Number.isFinite(bal) || bal < 0) {
+        toast("Enter a valid non-negative airtime balance in KSh.", "error");
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      state.airtimeBalance = bal;
+      state.airtimeLastCheckedAt = nowIso;
+      renderAirtimeWidget();
+      try {
+        if (window.ScanfordBridge && typeof window.ScanfordBridge.recordAirtimeBalance === "function") {
+          window.ScanfordBridge.recordAirtimeBalance(bal, "manual_sync");
+        }
+      } catch { /* ignore */ }
+      try {
+        await api("/api/device/airtime", {
+          method: "POST",
+          body: JSON.stringify({ balance_kes: bal, checked_at: nowIso, source: "manual_sync" })
+        });
+        document.getElementById("setAirtimeSync").value = "";
+        toast(`Airtime balance synced: KSh ${bal.toFixed(2)}`, "ok");
+      } catch (err) {
+        toast("Saved locally; will sync when online (" + err.message + ")", "error");
+      }
+    });
+  }
 
   document.getElementById("airtimeValueBtn").addEventListener("click", () => {
     if (window.ScanfordBridge && typeof window.ScanfordBridge.refreshAirtime === "function") {

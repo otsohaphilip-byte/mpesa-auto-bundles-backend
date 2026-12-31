@@ -1453,13 +1453,16 @@ async function handleApi(request, env, url) {
       .bind(nextStatus, validChannel, SINGLE_SIM_SLOT, execLine, lastError, deviceId, existing.id)
       .run();
 
+    const responseText = body.response_text ? String(body.response_text).trim().slice(0, 220) : "";
+    const detailSuffix = lastError ? ` (${lastError.slice(0, 120)})` : (responseText ? ` (${responseText.slice(0, 120)})` : "");
+
     await logSyncEvent(env, {
       transId: existing.trans_id,
       deviceId,
       direction: "device_to_d1",
       syncState: "synced",
       executionLine: execLine,
-      message: `Dispatch ${existing.trans_id}: ${existing.status} -> ${nextStatus} via ${execLine}${lastError ? ` (${lastError.slice(0, 120)})` : ""}`
+      message: `Dispatch ${existing.trans_id}: ${existing.status} -> ${nextStatus} via ${execLine}${detailSuffix}`
     });
 
     const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(existing.id).first();

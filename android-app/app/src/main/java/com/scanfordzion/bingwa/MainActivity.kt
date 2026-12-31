@@ -287,6 +287,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun recordAirtimeBalance(amountKes: Double, source: String?) {
+            if (!amountKes.isFinite() || amountKes < 0.0) return
+            val src = source?.takeIf { it.isNotBlank() } ?: "manual_sync"
+            val iso = AutomationState.recordAirtimeNumeric(this@MainActivity, amountKes, "Synced ($src)")
+            val pushIntent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
+                action = BingwaForegroundService.ACTION_PUSH_AIRTIME
+                putExtra(BingwaForegroundService.EXTRA_BALANCE_KES, amountKes)
+                putExtra(BingwaForegroundService.EXTRA_CHECKED_ISO, iso)
+                putExtra(BingwaForegroundService.EXTRA_MESSAGE, src)
+            }
+            startForegroundService(pushIntent)
+        }
+
+        @JavascriptInterface
         fun getLastAirtimeJson(): String {
             return try {
                 val bal = AutomationState.getAirtimeBalanceKes(this@MainActivity)

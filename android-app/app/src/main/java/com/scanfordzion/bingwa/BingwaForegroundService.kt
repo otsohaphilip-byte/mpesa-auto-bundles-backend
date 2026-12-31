@@ -59,12 +59,7 @@ class BingwaForegroundService : Service() {
         registerNetworkAutoFlush()
         scheduler.scheduleWithFixedDelay(
             {
-                executor.execute {
-                    syncPendingQueueToCloudflareD1()
-                    if (dispatchEnabled) {
-                        pollServerQueueAndDispatch()
-                    }
-                }
+                executor.execute { drainUnifiedQueue() }
             },
             3L,
             QUEUE_POLL_INTERVAL_SECONDS,
@@ -78,10 +73,7 @@ class BingwaForegroundService : Service() {
                 dispatchEnabled = true
                 AutomationState.setRunning(applicationContext, true)
                 updateNotification("Active · SIM 1 (0181678731) · Till 1731432")
-                executor.execute {
-                    syncPendingQueueToCloudflareD1()
-                    pollServerQueueAndDispatch()
-                }
+                executor.execute { drainUnifiedQueue() }
             }
             ACTION_STOP_DISPATCH -> {
                 dispatchEnabled = false
@@ -101,41 +93,29 @@ class BingwaForegroundService : Service() {
             }
             ACTION_PROCESS_ORDER -> {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
-                val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
-                val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                val customTemplate = intent.getStringExtra(EXTRA_USSD_TEMPLATE)
                 if (!dispatchEnabled) {
                     Log.i("BingwaFgService", "Dispatch paused; leaving $transId queued locally.")
                     db.updateStatus(
                         transId,
                         "queued",
-                        "ussd_single_shot",
+                        "accessibility_fallback",
                         "Paused by operator",
                         dispatcher.resolveExecutionLineLabel(1)
                     )
                     executor.execute { syncPendingQueueToCloudflareD1() }
                 } else {
-                    executor.execute { processOrderWithShortWakeLock(transId, phone, amount, customTemplate) }
+                    // Always route direct SMS orders through the same deduplicated FIFO queue consumer as Quick Dial & C2B
+                    executor.execute { drainUnifiedQueue() }
                 }
             }
             ACTION_POLL_AND_DISPATCH -> {
-                executor.execute {
-                    syncPendingQueueToCloudflareD1()
-                    if (dispatchEnabled) {
-                        pollServerQueueAndDispatch()
-                    }
-                }
+                executor.execute { drainUnifiedQueue() }
             }
             ACTION_SYNC_NOW -> {
                 executor.execute { syncPendingQueueToCloudflareD1() }
             }
             else -> {
-                executor.execute {
-                    syncPendingQueueToCloudflareD1()
-                    if (dispatchEnabled) {
-                        pollServerQueueAndDispatch()
-                    }
-                }
+                executor.execute { drainUnifiedQueue() }
             }
         }
         return START_STICKY
@@ -159,7 +139,7 @@ class BingwaForegroundService : Service() {
                             )
                         }
                         if (dispatchEnabled) {
-                            pollServerQueueAndDispatch()
+                            drainUnifiedQueue()
                         }
                     }
                 }
@@ -204,7 +184,24 @@ class BingwaForegroundService : Service() {
         }
     }
 
-    private fun pollServerQueueAndDispatch() {
+    /**
+     * Unified FIFO queue consumer for ALL three triggers:
+     * Quick Dial, direct phone M-Pesa SMS, and Daraja C2B (deduplicated by TransID in SQLite + D1).
+     */
+    private fun drainUnifiedQueue() {
+        syncPendingQueueToCloudflareD1()
+        pullServerQueuedOrdersIntoSqlite()
+        if (!dispatchEnabled || activeVisibleSession.get()) return
+        val next = db.getNextQueuedOrder() ?: return
+        processOrderWithShortWakeLock(
+            transId = next.transId,
+            phone = next.customerPhone,
+            amount = next.amount,
+            customTemplate = next.ussdCode
+        )
+    }
+
+    private fun pullServerQueuedOrdersIntoSqlite() {
         val baseUrl = BuildConfig.CF_WORKER_BASE_URL.trimEnd('/')
         val token = BuildConfig.DEVICE_SYNC_TOKEN
         if (baseUrl.isBlank() || !baseUrl.startsWith("https://") || token.isBlank()) {
@@ -233,7 +230,6 @@ class BingwaForegroundService : Service() {
                     val offerName = obj.optString("offer_name", "Amount KSh $amount")
                     val execLine = obj.optString("execution_line", "").trim().takeIf { it.isNotEmpty() }
                     if (transId.isEmpty() || phone.isEmpty() || amount <= 0.0) continue
-                    if (inFlightTransIds.contains(transId)) continue
 
                     val localOrder = LocalOrder(
                         transId = transId,
@@ -244,14 +240,11 @@ class BingwaForegroundService : Service() {
                         ussdCode = ussd,
                         simSlot = 1,
                         status = "queued",
-                        channel = obj.optString("channel", "ussd_single_shot"),
+                        channel = obj.optString("channel", "accessibility_fallback"),
                         syncState = "synced",
                         executionLine = execLine
                     )
-                    val shouldDispatch = db.upsertQueuedFromServer(localOrder)
-                    if (shouldDispatch && dispatchEnabled) {
-                        processOrderWithShortWakeLock(transId, phone, amount, ussd)
-                    }
+                    db.upsertQueuedFromServer(localOrder)
                 }
             } else {
                 conn.disconnect()
@@ -288,16 +281,17 @@ class BingwaForegroundService : Service() {
             val localPhone = MpesaSmsReceiver.formatLocalKenyanPhone(phone)
             val cachedMatch = db.findCachedOfferTemplateByAmount(amount)
             val resolvedSim = 1
-            val template = when {
-                !customTemplate.isNullOrBlank() -> customTemplate
-                cachedMatch != null -> cachedMatch.first
+            val rawTemplate = when {
+                !customTemplate.isNullOrBlank() -> customTemplate.trim()
+                cachedMatch != null -> cachedMatch.first.trim()
                 else -> "*180*1*1*BF#"
             }
-            val ussd = template
+            val embedsPhone = rawTemplate.contains("{PHONE}") || Regex("""\bBF\b""").containsMatchIn(rawTemplate)
+            val ussd = rawTemplate
                 .replace("{PHONE}", localPhone)
                 .replace(Regex("""\bBF\b"""), localPhone)
             val executionLine = dispatcher.resolveExecutionLineLabel(resolvedSim)
-            val guidedSteps = listOf(localPhone, "1")
+            val guidedSteps = if (embedsPhone) listOf("1") else listOf(localPhone, "1")
 
             // Explicit transition: Queued -> Dispatching (dialing)
             val a11yHint = if (BingwaAccessibilityService.isConnected) {
@@ -306,7 +300,7 @@ class BingwaForegroundService : Service() {
                 "Opening visible USSD menu $ussd on SIM 1 (AccessibilityService disabled)"
             }
             db.updateStatus(cleanTid, "dialing", "accessibility_fallback", a11yHint, executionLine)
-            reportOrderStatusToServer(cleanTid, "dialing", "accessibility_fallback", a11yHint, executionLine)
+            reportOrderStatusToServer(cleanTid, "dialing", "accessibility_fallback", a11yHint, executionLine, null)
 
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
@@ -327,7 +321,9 @@ class BingwaForegroundService : Service() {
                 db.updateStatus(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
                 inFlightTransIds.remove(cleanTid)
                 activeVisibleSession.set(false)
-                reportOrderStatusToServer(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
+                if (wakeLock.isHeld) wakeLock.release()
+                reportOrderStatusToServer(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine, "Fulfilled via Route B")
+                executor.execute { drainUnifiedQueue() }
                 return
             }
 
@@ -339,13 +335,13 @@ class BingwaForegroundService : Service() {
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         val summary = responseText.trim().take(240).ifBlank { "Confirmed via visible USSD menu on SIM 1" }
-                        db.updateStatus(transId, "fulfilled", channel, summary, executionLine)
+                        db.updateStatus(transId, "fulfilled", channel, null, executionLine)
                         inFlightTransIds.remove(transId)
                         activeVisibleSession.set(false)
                         if (wakeLock.isHeld) wakeLock.release()
                         executor.execute {
-                            reportOrderStatusToServer(transId, "fulfilled", channel, null, executionLine)
-                            syncPendingQueueToCloudflareD1()
+                            reportOrderStatusToServer(transId, "fulfilled", channel, null, executionLine, summary)
+                            drainUnifiedQueue()
                         }
                     }
 
@@ -361,8 +357,8 @@ class BingwaForegroundService : Service() {
                         activeVisibleSession.set(false)
                         if (wakeLock.isHeld) wakeLock.release()
                         executor.execute {
-                            reportOrderStatusToServer(transId, "failed", "accessibility_fallback", cleanErr, executionLine)
-                            syncPendingQueueToCloudflareD1()
+                            reportOrderStatusToServer(transId, "failed", "accessibility_fallback", cleanErr, executionLine, cleanErr)
+                            drainUnifiedQueue()
                         }
                     }
                 }
@@ -374,7 +370,8 @@ class BingwaForegroundService : Service() {
             activeVisibleSession.set(false)
             if (wakeLock.isHeld) wakeLock.release()
             executor.execute {
-                reportOrderStatusToServer(cleanTid, "failed", "accessibility_fallback", err, dispatcher.resolveExecutionLineLabel(1))
+                reportOrderStatusToServer(cleanTid, "failed", "accessibility_fallback", err, dispatcher.resolveExecutionLineLabel(1), err)
+                drainUnifiedQueue()
             }
         }
     }
@@ -384,7 +381,8 @@ class BingwaForegroundService : Service() {
         status: String,
         channel: String,
         lastError: String?,
-        executionLine: String
+        executionLine: String,
+        responseText: String? = null
     ) {
         val baseUrl = BuildConfig.CF_WORKER_BASE_URL.trimEnd('/')
         val token = BuildConfig.DEVICE_SYNC_TOKEN
@@ -401,6 +399,9 @@ class BingwaForegroundService : Service() {
                 put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
                 if (!lastError.isNullOrBlank()) {
                     put("last_error", lastError.take(300))
+                }
+                if (!responseText.isNullOrBlank()) {
+                    put("response_text", responseText.take(300))
                 }
             }
             val conn = (URL("$baseUrl/api/device/orders/status").openConnection() as HttpURLConnection).apply {

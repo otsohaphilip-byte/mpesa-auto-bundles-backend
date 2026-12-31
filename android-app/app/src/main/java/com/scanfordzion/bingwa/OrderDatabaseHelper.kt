@@ -263,6 +263,39 @@ class OrderDatabaseHelper(context: Context) :
         }
     }
 
+    /** Returns the oldest locally queued order (FIFO) across SMS, C2B, and Quick Dial sources. */
+    fun getNextQueuedOrder(): LocalOrder? {
+        val cursor = readableDatabase.rawQuery(
+            """
+            SELECT id, trans_id, customer_phone, customer_name, amount, offer_name,
+                   ussd_code, sim_slot, status, channel, sync_state, last_error, execution_line
+            FROM local_orders
+            WHERE status = 'queued'
+            ORDER BY created_at ASC
+            LIMIT 1
+            """.trimIndent(),
+            null
+        )
+        cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            return LocalOrder(
+                id = c.getLong(0),
+                transId = c.getString(1),
+                customerPhone = c.getString(2),
+                customerName = c.getString(3),
+                amount = c.getDouble(4),
+                offerName = c.getString(5),
+                ussdCode = c.getString(6),
+                simSlot = c.getInt(7),
+                status = c.getString(8),
+                channel = c.getString(9),
+                syncState = c.getString(10),
+                lastError = c.getString(11),
+                executionLine = c.getString(12)
+            )
+        }
+    }
+
     fun updateStatus(
         transId: String,
         status: String,
