@@ -4,11 +4,7 @@
 
 import { BINGWA_OFFERS, DEFAULT_SETTINGS } from "./offers-data.js";
 
-const EPHEMERAL_SECRET_KEY = (() => {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes));
-})();
+let _ephemeralSecretKey = null;
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -131,8 +127,15 @@ function timingSafeEqual(a, b) {
 }
 
 function getSigningSecret(env) {
-  // Always prefer configured Wrangler secret; ephemeral random key only prevents boot crash in unconfigured dev.
-  return getEnvString(env, "JWT_SECRET") || EPHEMERAL_SECRET_KEY;
+  // Always prefer configured Wrangler secret; generate ephemeral fallback lazily inside request scope.
+  const configured = getEnvString(env, "JWT_SECRET");
+  if (configured) return configured;
+  if (!_ephemeralSecretKey) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    _ephemeralSecretKey = btoa(String.fromCharCode(...bytes));
+  }
+  return _ephemeralSecretKey;
 }
 
 async function importHmacKey(secret) {
