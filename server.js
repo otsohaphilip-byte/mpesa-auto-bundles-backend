@@ -114,7 +114,7 @@ async function checkDarajaLive(forceRefresh = false) {
     };
   }
   try {
-    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://api.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
     const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
       headers: { Authorization: `Basic ${creds}` }

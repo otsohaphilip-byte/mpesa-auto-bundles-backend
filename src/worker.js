@@ -39,7 +39,7 @@ function getMpesaShortcode(env) {
 }
 
 function getDarajaBaseUrl(env) {
-  return (getEnvString(env, "DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+  return (getEnvString(env, "DARAJA_BASE_URL") || "https://api.safaricom.co.ke").replace(/\/+$/, "");
 }
 
 function getDarajaConsumerKey(env) {
@@ -345,7 +345,7 @@ function hasD1(env) {
 }
 
 let _schemaEnsured = false;
-let _darajaCache = { checkedAt: 0, ok: false, status: "unconfigured", message: "Not checked yet" };
+let _darajaCache = { checkedAt: 0, baseUrl: "", ok: false, status: "unconfigured", message: "Not checked yet" };
 
 async function checkD1Live(env) {
   if (!hasD1(env)) {
@@ -678,18 +678,26 @@ async function getDarajaAccessToken(env) {
 }
 
 async function checkDarajaLive(env, forceRefresh = false) {
+  const baseUrl = getDarajaBaseUrl(env);
   if (!isDarajaConfigured(env)) {
     return {
       configured: false,
+      baseUrl,
       ok: false,
       status: "unconfigured",
       message: "CONSUMER_KEY / CONSUMER_SECRET not set in Worker secrets"
     };
   }
   const now = Date.now();
-  if (!forceRefresh && _darajaCache.checkedAt && now - _darajaCache.checkedAt < 5 * 60 * 1000) {
+  if (
+    !forceRefresh &&
+    _darajaCache.checkedAt &&
+    _darajaCache.baseUrl === baseUrl &&
+    now - _darajaCache.checkedAt < 5 * 60 * 1000
+  ) {
     return {
       configured: true,
+      baseUrl,
       ok: _darajaCache.ok,
       status: _darajaCache.status,
       message: _darajaCache.message
@@ -697,10 +705,11 @@ async function checkDarajaLive(env, forceRefresh = false) {
   }
   try {
     await getDarajaAccessToken(env);
-    _darajaCache = { checkedAt: now, ok: true, status: "connected", message: "OAuth Active" };
+    _darajaCache = { checkedAt: now, baseUrl, ok: true, status: "connected", message: "OAuth Active" };
   } catch (err) {
     _darajaCache = {
       checkedAt: now,
+      baseUrl,
       ok: false,
       status: "error",
       message: String(err && err.message ? err.message : "OAuth check failed").slice(0, 180)
@@ -708,6 +717,7 @@ async function checkDarajaLive(env, forceRefresh = false) {
   }
   return {
     configured: true,
+    baseUrl,
     ok: _darajaCache.ok,
     status: _darajaCache.status,
     message: _darajaCache.message
@@ -778,6 +788,7 @@ async function handleApi(request, env, url) {
       master_enabled: masterEnabled,
       active_window: getCurrentEatWindow(),
       daraja_configured: daraja.configured,
+      daraja_base_url: daraja.baseUrl,
       daraja_ok: daraja.ok,
       daraja_status: daraja.status,
       daraja_message: daraja.message,
@@ -1403,6 +1414,7 @@ async function handleApi(request, env, url) {
       dialing_line: settings.dialing_line_phone || "0181678731",
       active_window: getCurrentEatWindow(),
       daraja_configured: daraja.configured,
+      daraja_base_url: daraja.baseUrl,
       daraja_ok: daraja.ok,
       daraja_status: daraja.status,
       daraja_message: daraja.message,
@@ -1964,6 +1976,19 @@ export default {
         const msg = String(err && err.message ? err.message : "Internal worker error.").slice(0, 240);
         return jsonResponse(request, env, { ok: false, status: "ERROR", message: msg }, 500);
       }
+    }
+
+    if (!env || !env.ASSETS || typeof env.ASSETS.fetch !== "function") {
+      return jsonResponse(
+        request,
+        env,
+        {
+          ok: false,
+          status: "ERROR",
+          message: "Static assets binding ASSETS is not configured. Check wrangler.jsonc / wrangler.toml [assets]."
+        },
+        503
+      );
     }
 
     if (url.pathname === "/logo.png" || url.pathname === "/app-logo.png") {

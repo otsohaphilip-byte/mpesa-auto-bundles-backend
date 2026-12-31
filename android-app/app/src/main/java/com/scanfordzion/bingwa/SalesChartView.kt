@@ -153,11 +153,16 @@ class SalesChartView(context: Context) : View(context) {
         val plotH = (h - padT - padB).coerceAtLeast(1f)
         val baselineY = padT + plotH
 
-        val rawMaxKes: Double = displayBuckets.maxOfOrNull { bucket: ChartBucket ->
-            max(bucket.total.coerceAtLeast(0.0), bucket.airtimeUsed.coerceAtLeast(0.0))
-        } ?: 0.0
-        val hasAnyValues: Boolean = !displayBuckets.all { bucket: ChartBucket ->
-            bucket.total <= 0.0 && bucket.fulfilled <= 0 && bucket.airtimeUsed <= 0.0
+        var rawMaxKes = 0.0
+        var hasAnyValues = false
+        var hasAirtimeSeries = false
+        for (bucket in displayBuckets) {
+            val totalVal = bucket.total.coerceAtLeast(0.0)
+            val airVal = bucket.airtimeUsed.coerceAtLeast(0.0)
+            if (totalVal > rawMaxKes) rawMaxKes = totalVal
+            if (airVal > rawMaxKes) rawMaxKes = airVal
+            if (totalVal > 0.0 || bucket.fulfilled > 0 || airVal > 0.0) hasAnyValues = true
+            if (airVal > 0.0) hasAirtimeSeries = true
         }
         val maxVal: Double = if (rawMaxKes > 0.0) rawMaxKes else 100.0
 
@@ -192,7 +197,6 @@ class SalesChartView(context: Context) : View(context) {
 
         val count = displayBuckets.size
         val slotW = plotW / count.toFloat()
-        val hasAirtimeSeries = displayBuckets.any { bucket: ChartBucket -> bucket.airtimeUsed > 0.0 }
         val maxBarW = dpF(18f)
         val minBarW = dpF(6f)
         val singleBarW = (slotW * 0.56f).coerceIn(minBarW, maxBarW)
@@ -202,7 +206,8 @@ class SalesChartView(context: Context) : View(context) {
 
         val newHitSlots = ArrayList<BarHitSlot>(count)
 
-        displayBuckets.forEachIndexed { idx: Int, bucket: ChartBucket ->
+        for (idx in displayBuckets.indices) {
+            val bucket = displayBuckets[idx]
             val slotLeft = padL + idx * slotW
             val slotRight = slotLeft + slotW
             val cx = slotLeft + slotW / 2f
@@ -301,10 +306,10 @@ class SalesChartView(context: Context) : View(context) {
             else -> 4
         }
         axisTextPaint.textAlign = Paint.Align.CENTER
-        displayBuckets.forEachIndexed { idx: Int, bucket: ChartBucket ->
+        for (idx in displayBuckets.indices) {
             if (idx % stride == 0 || idx == count - 1) {
                 val cx = padL + idx * slotW + slotW / 2f
-                canvas.drawText(bucket.label, cx, totalH - dpF(7f), axisTextPaint)
+                canvas.drawText(displayBuckets[idx].label, cx, totalH - dpF(7f), axisTextPaint)
             }
         }
     }
@@ -341,7 +346,14 @@ class SalesChartView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> return true
             MotionEvent.ACTION_UP -> {
                 val tx = event.x
-                val found = hitSlots.indexOfFirst { slot: BarHitSlot -> tx in slot.left..slot.right }
+                var found = -1
+                for (i in hitSlots.indices) {
+                    val slot = hitSlots[i]
+                    if (tx >= slot.left && tx <= slot.right) {
+                        found = i
+                        break
+                    }
+                }
                 if (found != -1) {
                     selectedIndex = if (selectedIndex == found) -1 else found
                     invalidate()
