@@ -206,7 +206,7 @@ class OrderDatabaseHelper(context: Context) :
                     val price = obj.optDouble("price", -1.0)
                     if (kotlin.math.abs(price - amount) < 0.01) {
                         val ussd = obj.optString("ussd_code", "").trim()
-                        val sim = obj.optInt("sim_slot", 1).coerceIn(1, 2)
+                        val sim = 1
                         if (ussd.isNotEmpty()) return Pair(ussd, sim)
                     }
                 } catch (_: Exception) {

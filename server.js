@@ -33,6 +33,46 @@ function getMpesaPasskey() {
   return getEnvString("PASSKEY", "DARAJA_PASSKEY", "MPESA_PASSKEY");
 }
 
+const DARAJA_BASE_URL_PROD = "https://api.safaricom.co.ke";
+const DARAJA_OAUTH_PATH = "/oauth/v1/generate?grant_type=client_credentials";
+const SINGLE_SIM_SLOT = 1;
+const SINGLE_SIM_SUB_ID = "sub-1";
+const SINGLE_SIM_LABEL = "SIM 1 (0181678731)";
+
+function sanitizeUrlText(raw) {
+  let text = String(raw || "").trim();
+  const mdMatch = text.match(/\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
+  if (mdMatch) text = mdMatch[1].trim();
+  text = text.replace(/^["'<>\[\s]+|["'<>\[\]\s]+$/g, "");
+  const firstUrl = text.match(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s\]\)>"']*)?/i);
+  if (firstUrl) text = firstUrl[0];
+  return text.replace(/\/+$/, "");
+}
+
+function getDarajaBaseUrl() {
+  const cleaned = sanitizeUrlText(getEnvString("DARAJA_BASE_URL"));
+  if (!cleaned) return DARAJA_BASE_URL_PROD;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === "https:" && (parsed.hostname === "api.safaricom.co.ke" || parsed.hostname === "sandbox.safaricom.co.ke")) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Fall back strictly to Daraja Production URL
+  }
+  return DARAJA_BASE_URL_PROD;
+}
+
+function getDarajaOAuthUrl() {
+  return `${getDarajaBaseUrl()}${DARAJA_OAUTH_PATH}`;
+}
+
+function cleanErrorMessage(msg, fallback = "OAuth check failed") {
+  return String(msg || fallback)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$2")
+    .slice(0, 180);
+}
+
 function isDarajaConfigured() {
   return Boolean(getDarajaConsumerKey() && getDarajaConsumerSecret());
 }
@@ -96,44 +136,52 @@ function getCurrentEatWeekMonSun() {
 async function checkDarajaLive(forceRefresh = false) {
   const key = getDarajaConsumerKey();
   const secret = getDarajaConsumerSecret();
+  const baseUrl = getDarajaBaseUrl();
+  const oauthUrl = getDarajaOAuthUrl();
   if (!key || !secret) {
     return {
       configured: false,
+      baseUrl,
+      oauthUrl,
       ok: false,
       status: "unconfigured",
       message: "CONSUMER_KEY / CONSUMER_SECRET not set in environment"
     };
   }
   const now = Date.now();
-  if (!forceRefresh && _darajaCache.checkedAt && now - _darajaCache.checkedAt < 5 * 60 * 1000) {
+  if (!forceRefresh && _darajaCache.checkedAt && _darajaCache.baseUrl === baseUrl && now - _darajaCache.checkedAt < 5 * 60 * 1000) {
     return {
       configured: true,
+      baseUrl,
+      oauthUrl,
       ok: _darajaCache.ok,
       status: _darajaCache.status,
       message: _darajaCache.message
     };
   }
   try {
-    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://api.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
-    const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+    const response = await fetch(oauthUrl, {
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.access_token) {
-      throw new Error(data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`);
+      throw new Error(cleanErrorMessage(data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`));
     }
-    _darajaCache = { checkedAt: now, ok: true, status: "connected", message: "OAuth Active" };
+    _darajaCache = { checkedAt: now, baseUrl, ok: true, status: "connected", message: "OAuth Active" };
   } catch (err) {
     _darajaCache = {
       checkedAt: now,
+      baseUrl,
       ok: false,
       status: "error",
-      message: String(err && err.message ? err.message : "OAuth check failed").slice(0, 180)
+      message: cleanErrorMessage(err && err.message ? err.message : "OAuth check failed")
     };
   }
   return {
     configured: true,
+    baseUrl,
+    oauthUrl,
     ok: _darajaCache.ok,
     status: _darajaCache.status,
     message: _darajaCache.message
@@ -200,7 +248,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const price = Number(raw?.price);
   const agentKes = Number(raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
+  const simSlot = SINGLE_SIM_SLOT;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
   const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
@@ -251,11 +299,8 @@ function sendError(res, status, message) {
   return res.status(status).json({ status: "ERROR", message });
 }
 
-function formatExecutionLine(overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
-  const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const label = String(store.settings.ussd_execution_line_label || "SIM 1 (0181678731)").trim();
-  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+function formatExecutionLine(_overrideSim = null) {
+  return `SIM ${SINGLE_SIM_SLOT} · ${SINGLE_SIM_SUB_ID} · ${SINGLE_SIM_LABEL}`.slice(0, 120);
 }
 
 function logSync(transId, deviceId, direction, syncState, message, executionLine = null) {
@@ -473,7 +518,7 @@ app.post("/api/mpesa/confirmation", (req, res) => {
     customer_name: customerName,
     amount,
     agent_kes: matched ? matched.agent_kes : 0,
-    sim_slot: matched ? matched.sim_slot : 1,
+    sim_slot: SINGLE_SIM_SLOT,
     ussd_code: matched && /^254[17]\d{8}$/.test(msisdn) ? expandUssd(matched.ussd_code, msisdn) : null,
     status: matched ? "queued" : "manual_review",
     channel: "ussd_single_shot",
@@ -558,7 +603,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
         : matchOfferByAmount(amount);
-      const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
+      const itemSim = SINGLE_SIM_SLOT;
       const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
       store.orders.unshift({
         id: store.nextOrderId++,
@@ -621,13 +666,16 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
+  ["wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
-  ["ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
-    if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
-  });
-  logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`, formatExecutionLine());
+  // Single-SIM lock: SIM 1 (sub-1, 0181678731)
+  store.settings.active_sim_data = SINGLE_SIM_SLOT;
+  store.settings.active_sim_tunukiwa = SINGLE_SIM_SLOT;
+  store.settings.ussd_execution_line_sim = SINGLE_SIM_SLOT;
+  store.settings.ussd_execution_line_sub_id = SINGLE_SIM_SUB_ID;
+  store.settings.ussd_execution_line_label = SINGLE_SIM_LABEL;
+  logSync(null, "admin-console", "admin_action", "synced", `Updated settings (SIM 1 locked): ${Object.keys(body).join(", ")}`, formatExecutionLine());
   res.json({ status: "OK", settings: store.settings });
 });
 
@@ -638,6 +686,8 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
     status: daraja.ok ? "OK" : "ERROR",
     configured: daraja.configured,
     daraja_configured: daraja.configured,
+    daraja_base_url: daraja.baseUrl,
+    oauth_url: daraja.oauthUrl,
     daraja_ok: daraja.ok,
     daraja_status: daraja.status,
     daraja_message: daraja.message,
@@ -719,7 +769,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   if (!offer) return sendError(res, 404, "Selected offer not found.");
   const transId = String(req.body?.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
   const expanded = expandUssd(offer.ussd_code, msisdn);
-  const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
+  const execSim = SINGLE_SIM_SLOT;
   const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
   const order = {
     id: store.nextOrderId++,
@@ -920,7 +970,7 @@ app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
 });
 
 app.post("/api/admin/offers/transfer", authenticate, requireAdmin, (req, res) => {
-  const targetSim = Number(req.body?.target_sim) === 2 ? 2 : 1;
+  const targetSim = SINGLE_SIM_SLOT;
   const category = String(req.body?.category || "all").toLowerCase();
   let updated = 0;
   for (const o of store.offers) {
@@ -958,7 +1008,7 @@ app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   offer.price = nextPrice;
   offer.agent_kes = nextAgent;
   offer.time_window = nextWindow;
-  if (Number(b.sim_slot) === 1 || Number(b.sim_slot) === 2) offer.sim_slot = Number(b.sim_slot);
+  offer.sim_slot = SINGLE_SIM_SLOT;
   if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = normalizeUssdTemplate(b.ussd_code);
   if (typeof b.active === "boolean") offer.active = b.active;
   if (b.retry_limit !== undefined) offer.retry_limit = Math.max(0, Math.min(5, Number(b.retry_limit) || 0));

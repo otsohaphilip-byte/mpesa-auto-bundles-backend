@@ -23,14 +23,13 @@ class UssdDispatcher(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun resolveExecutionLineLabel(simSlot: Int): String {
-        val safeSlot = simSlot.coerceIn(1, 2)
-        val defaultLine = if (safeSlot == 1) "SIM 1 (0181678731)" else "SIM 2"
+        val defaultLine = "SIM 1 (0181678731)"
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
-            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(safeSlot - 1)
+            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(0)
             if (info != null) {
                 val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Safaricom KE"
-                "SIM $safeSlot · sub-${info.subscriptionId} · $carrier"
+                "SIM 1 · sub-${info.subscriptionId} · $carrier"
             } else {
                 defaultLine
             }
@@ -128,8 +127,7 @@ class UssdDispatcher(private val context: Context) {
     private fun resolveSimTelephony(base: TelephonyManager, simSlot: Int): TelephonyManager {
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
-            val index = (simSlot - 1).coerceIn(0, 1)
-            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(index)
+            val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(0)
             if (info != null) base.createForSubscriptionId(info.subscriptionId) else base
         } catch (_: Exception) {
             base

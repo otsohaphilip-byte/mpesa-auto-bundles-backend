@@ -62,19 +62,16 @@ object AutomationState {
         return true
     }
 
-    fun getPreferredSimSlot(context: Context): Int =
-        prefs(context).getInt(KEY_PREFERRED_SIM_SLOT, BuildConfig.PREFERRED_SIM_SLOT).coerceIn(1, 2)
+    fun getPreferredSimSlot(context: Context): Int = 1
 
     fun setPreferredSimSlot(context: Context, slot: Int): Boolean {
-        val safe = slot.coerceIn(1, 2)
-        prefs(context).edit().putInt(KEY_PREFERRED_SIM_SLOT, safe).apply()
+        prefs(context).edit().putInt(KEY_PREFERRED_SIM_SLOT, 1).apply()
         notifyUi(context, isRunning(context))
         return true
     }
 
-    fun formatExecutionLine(context: Context, simSlot: Int = getPreferredSimSlot(context)): String {
-        val safeSlot = simSlot.coerceIn(1, 2)
-        return "SIM $safeSlot · ${getDialingMsisdn(context)}"
+    fun formatExecutionLine(context: Context, simSlot: Int = 1): String {
+        return "SIM 1 · sub-1 · ${getDialingMsisdn(context)}"
     }
 
     fun getLastSyncTimeMs(context: Context): Long = prefs(context).getLong(KEY_LAST_SYNC_MS, 0L)

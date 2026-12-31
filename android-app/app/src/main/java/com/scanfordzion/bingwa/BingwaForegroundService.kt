@@ -50,14 +50,14 @@ class BingwaForegroundService : Service() {
                 updateNotification("Paused · SMS logged locally · Till 1731432")
             }
             ACTION_CHECK_AIRTIME -> {
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val simSlot = 1
                 executor.execute { checkAirtimeWithShortWakeLock(simSlot) }
             }
             ACTION_PROCESS_ORDER -> {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                val requestedSim = intent.getIntExtra(EXTRA_SIM_SLOT, 1).coerceIn(1, 2)
+                val requestedSim = 1
                 val customTemplate = intent.getStringExtra(EXTRA_USSD_TEMPLATE)
                 if (!dispatchEnabled) {
                     Log.i("BingwaFgService", "Dispatch paused; leaving $transId queued locally.")
@@ -115,7 +115,7 @@ class BingwaForegroundService : Service() {
             // Normalize 2547->07 and 2541->01 for USSD dialing while keeping 254... for server storage
             val localPhone = MpesaSmsReceiver.formatLocalKenyanPhone(phone)
             val cachedMatch = db.findCachedOfferTemplateByAmount(amount)
-            val resolvedSim = if (customTemplate.isNullOrBlank() && cachedMatch != null) cachedMatch.second else simSlot
+            val resolvedSim = 1
             val template = when {
                 !customTemplate.isNullOrBlank() -> customTemplate
                 cachedMatch != null -> cachedMatch.first

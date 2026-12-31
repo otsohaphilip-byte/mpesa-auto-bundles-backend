@@ -37,14 +37,14 @@ object BingwaOffersCatalog {
         CatalogOffer(10, "BF_DATA_3GB_EVE", "3GB Evening Bundle", "data", 79.0, 64.0, "*180*1*10*BF#", "7pm-11pm", 1, "7pm-11pm"),
 
         // TUNUKIWA (8)
-        CatalogOffer(11, "BF_TUN_1GB_DAY", "Tunukiwa 1GB Daily", "tunukiwa", 50.0, 40.0, "*180*2*1*BF#", "12am-7pm", 2, "24 Hours"),
-        CatalogOffer(12, "BF_TUN_2GB_DAY", "Tunukiwa 2GB Daily", "tunukiwa", 95.0, 78.0, "*180*2*2*BF#", "12am-7pm", 2, "24 Hours"),
-        CatalogOffer(13, "BF_TUN_500MB_SMS", "Tunukiwa 500MB + 25 SMS", "tunukiwa", 35.0, 28.0, "*180*2*3*BF#", "all_day", 2, "24 Hours"),
-        CatalogOffer(14, "BF_TUN_1_5GB_MIN", "Tunukiwa 1.5GB + 50 Min", "tunukiwa", 150.0, 124.0, "*180*2*4*BF#", "all_day", 2, "48 Hours"),
-        CatalogOffer(15, "BF_TUN_3_5GB_WK", "Tunukiwa 3.5GB Weekly", "tunukiwa", 250.0, 210.0, "*180*2*5*BF#", "all_day", 2, "7 Days"),
-        CatalogOffer(16, "BF_TUN_2GB_NIGHT", "Tunukiwa Night 2GB", "tunukiwa", 45.0, 35.0, "*180*2*6*BF#", "7pm-11pm", 2, "7pm-11pm"),
-        CatalogOffer(17, "BF_TUN_5GB_WKND", "Tunukiwa Weekend 5GB", "tunukiwa", 199.0, 165.0, "*180*2*7*BF#", "7pm-11pm", 2, "72 Hours"),
-        CatalogOffer(18, "BF_TUN_10GB_MO", "Tunukiwa Monthly 10GB", "tunukiwa", 999.0, 860.0, "*180*2*8*BF#", "all_day", 2, "30 Days"),
+        CatalogOffer(11, "BF_TUN_1GB_DAY", "Tunukiwa 1GB Daily", "tunukiwa", 50.0, 40.0, "*180*2*1*BF#", "12am-7pm", 1, "24 Hours"),
+        CatalogOffer(12, "BF_TUN_2GB_DAY", "Tunukiwa 2GB Daily", "tunukiwa", 95.0, 78.0, "*180*2*2*BF#", "12am-7pm", 1, "24 Hours"),
+        CatalogOffer(13, "BF_TUN_500MB_SMS", "Tunukiwa 500MB + 25 SMS", "tunukiwa", 35.0, 28.0, "*180*2*3*BF#", "all_day", 1, "24 Hours"),
+        CatalogOffer(14, "BF_TUN_1_5GB_MIN", "Tunukiwa 1.5GB + 50 Min", "tunukiwa", 150.0, 124.0, "*180*2*4*BF#", "all_day", 1, "48 Hours"),
+        CatalogOffer(15, "BF_TUN_3_5GB_WK", "Tunukiwa 3.5GB Weekly", "tunukiwa", 250.0, 210.0, "*180*2*5*BF#", "all_day", 1, "7 Days"),
+        CatalogOffer(16, "BF_TUN_2GB_NIGHT", "Tunukiwa Night 2GB", "tunukiwa", 45.0, 35.0, "*180*2*6*BF#", "7pm-11pm", 1, "7pm-11pm"),
+        CatalogOffer(17, "BF_TUN_5GB_WKND", "Tunukiwa Weekend 5GB", "tunukiwa", 199.0, 165.0, "*180*2*7*BF#", "7pm-11pm", 1, "72 Hours"),
+        CatalogOffer(18, "BF_TUN_10GB_MO", "Tunukiwa Monthly 10GB", "tunukiwa", 999.0, 860.0, "*180*2*8*BF#", "all_day", 1, "30 Days"),
 
         // SMS (6)
         CatalogOffer(19, "BF_SMS_20_DAY", "20 SMS Daily", "sms", 5.0, 4.0, "*180*3*1*BF#", "all_day", 1, "24 Hours"),
@@ -55,13 +55,13 @@ object BingwaOffersCatalog {
         CatalogOffer(24, "BF_SMS_3500_MO", "3500 SMS Monthly", "sms", 200.0, 165.0, "*180*3*6*BF#", "all_day", 1, "30 Days"),
 
         // MINUTES (7)
-        CatalogOffer(25, "BF_MIN_45_3H", "45 Min 3 Hours", "minutes", 22.0, 18.0, "*180*4*1*BF#", "12am-7pm", 2, "3 Hours"),
-        CatalogOffer(26, "BF_MIN_50_MID", "50 Min Till Midnight", "minutes", 51.0, 41.0, "*180*4*2*BF#", "12am-7pm", 2, "Midnight"),
-        CatalogOffer(27, "BF_MIN_150_DAY", "150 Min Daily", "minutes", 102.0, 85.0, "*180*4*3*BF#", "all_day", 2, "24 Hours"),
-        CatalogOffer(28, "BF_MIN_300_WK", "300 Min Weekly", "minutes", 252.0, 212.0, "*180*4*4*BF#", "all_day", 2, "7 Days"),
-        CatalogOffer(29, "BF_MIN_800_MO", "800 Min Monthly", "minutes", 500.0, 425.0, "*180*4*5*BF#", "all_day", 2, "30 Days"),
-        CatalogOffer(30, "BF_MIN_100_EVE", "100 Min Evening Talk", "minutes", 60.0, 48.0, "*180*4*6*BF#", "7pm-11pm", 2, "7pm-11pm"),
-        CatalogOffer(31, "BF_MIN_1500_MO", "1500 Min Monthly All-Net", "minutes", 998.0, 850.0, "*180*4*7*BF#", "all_day", 2, "30 Days")
+        CatalogOffer(25, "BF_MIN_45_3H", "45 Min 3 Hours", "minutes", 22.0, 18.0, "*180*4*1*BF#", "12am-7pm", 1, "3 Hours"),
+        CatalogOffer(26, "BF_MIN_50_MID", "50 Min Till Midnight", "minutes", 51.0, 41.0, "*180*4*2*BF#", "12am-7pm", 1, "Midnight"),
+        CatalogOffer(27, "BF_MIN_150_DAY", "150 Min Daily", "minutes", 102.0, 85.0, "*180*4*3*BF#", "all_day", 1, "24 Hours"),
+        CatalogOffer(28, "BF_MIN_300_WK", "300 Min Weekly", "minutes", 252.0, 212.0, "*180*4*4*BF#", "all_day", 1, "7 Days"),
+        CatalogOffer(29, "BF_MIN_800_MO", "800 Min Monthly", "minutes", 500.0, 425.0, "*180*4*5*BF#", "all_day", 1, "30 Days"),
+        CatalogOffer(30, "BF_MIN_100_EVE", "100 Min Evening Talk", "minutes", 60.0, 48.0, "*180*4*6*BF#", "7pm-11pm", 1, "7pm-11pm"),
+        CatalogOffer(31, "BF_MIN_1500_MO", "1500 Min Monthly All-Net", "minutes", 998.0, 850.0, "*180*4*7*BF#", "all_day", 1, "30 Days")
     )
 
     fun currentEatWindow(): String {

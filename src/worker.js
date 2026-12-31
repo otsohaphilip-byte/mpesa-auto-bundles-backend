@@ -34,8 +34,48 @@ function getMpesaShortcode(env) {
   return getEnvString(env, "MPESA_SHORTCODE") || DEFAULT_SETTINGS.mpesa_shortcode;
 }
 
+const DARAJA_BASE_URL_PROD = "https://api.safaricom.co.ke";
+const DARAJA_OAUTH_PATH = "/oauth/v1/generate?grant_type=client_credentials";
+const SINGLE_SIM_SLOT = 1;
+const SINGLE_SIM_SUB_ID = "sub-1";
+const SINGLE_SIM_LABEL = "SIM 1 (0181678731)";
+
+function sanitizeUrlText(raw) {
+  let text = String(raw || "").trim();
+  // Unwrap markdown link syntax like [https://api.safaricom.co.ke](https://api.safaricom.co.ke)
+  const mdMatch = text.match(/\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
+  if (mdMatch) text = mdMatch[1].trim();
+  // Strip wrapping quotes/angle brackets/brackets and trailing slashes
+  text = text.replace(/^["'<>\[\s]+|["'<>\[\]\s]+$/g, "");
+  // Extract first clean https:// URL if duplicated or concatenated
+  const firstUrl = text.match(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s\]\)>"']*)?/i);
+  if (firstUrl) text = firstUrl[0];
+  return text.replace(/\/+$/, "");
+}
+
 function getDarajaBaseUrl(env) {
-  return (getEnvString(env, "DARAJA_BASE_URL") || "https://api.safaricom.co.ke").replace(/\/+$/, "");
+  const cleaned = sanitizeUrlText(getEnvString(env, "DARAJA_BASE_URL"));
+  if (!cleaned) return DARAJA_BASE_URL_PROD;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === "https:" && (parsed.hostname === "api.safaricom.co.ke" || parsed.hostname === "sandbox.safaricom.co.ke")) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Fall back strictly to Daraja Production URL
+  }
+  return DARAJA_BASE_URL_PROD;
+}
+
+function getDarajaOAuthUrl(env) {
+  return `${getDarajaBaseUrl(env)}${DARAJA_OAUTH_PATH}`;
+}
+
+function cleanErrorMessage(msg, fallback = "OAuth check failed") {
+  const raw = String(msg || fallback);
+  return raw
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$2")
+    .slice(0, 180);
 }
 
 function getDarajaConsumerKey(env) {
@@ -279,7 +319,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const price = Number(raw?.price);
   const agentKes = Number(raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
+  const simSlot = SINGLE_SIM_SLOT;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
   const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
@@ -488,6 +528,19 @@ async function ensureD1Schema(env) {
       // column already exists
     }
   }
+  // Enforce single-SIM lock (SIM 1, sub-1, 0181678731) without deleting or resetting any offers/orders
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('active_sim_data', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
+      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('active_sim_tunukiwa', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
+      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_sim', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
+      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_sub_id', 'sub-1') ON CONFLICT(key) DO UPDATE SET value = 'sub-1'"),
+      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_label', 'SIM 1 (0181678731)') ON CONFLICT(key) DO UPDATE SET value = 'SIM 1 (0181678731)'"),
+      env.DB.prepare("UPDATE offers SET sim_slot = 1 WHERE sim_slot != 1")
+    ]);
+  } catch {
+    // Non-fatal if table state is read-only
+  }
   await seedOffersIfEmpty(env);
   _schemaEnsured = true;
 }
@@ -515,7 +568,7 @@ async function seedOffersIfEmpty(env) {
       item.agent_kes,
       normalizeUssdTemplate(item.ussd_code),
       item.time_window,
-      item.sim_slot,
+      SINGLE_SIM_SLOT,
       item.validity,
       item.active ? 1 : 0
     )
@@ -614,11 +667,10 @@ async function setSetting(env, key, value) {
     .run();
 }
 
-function formatExecutionLine(settings, overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.ussd_execution_line_sim || 1);
-  const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const label = String(settings?.ussd_execution_line_label || (sim === 1 ? "SIM 1 (0181678731)" : "SIM 2")).trim();
-  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+function formatExecutionLine(settings, _overrideSim = null) {
+  const subId = String(settings?.ussd_execution_line_sub_id || SINGLE_SIM_SUB_ID).trim() || SINGLE_SIM_SUB_ID;
+  const label = String(settings?.ussd_execution_line_label || SINGLE_SIM_LABEL).trim() || SINGLE_SIM_LABEL;
+  return `SIM ${SINGLE_SIM_SLOT} · ${subId} · ${label}`.slice(0, 120);
 }
 
 async function loadSettingsMap(env) {
@@ -626,7 +678,12 @@ async function loadSettingsMap(env) {
     ...DEFAULT_SETTINGS,
     enterprise_name: getEnterpriseName(env),
     mpesa_till: getMpesaTill(env),
-    mpesa_shortcode: getMpesaShortcode(env)
+    mpesa_shortcode: getMpesaShortcode(env),
+    active_sim_data: SINGLE_SIM_SLOT,
+    active_sim_tunukiwa: SINGLE_SIM_SLOT,
+    ussd_execution_line_sim: SINGLE_SIM_SLOT,
+    ussd_execution_line_sub_id: SINGLE_SIM_SUB_ID,
+    ussd_execution_line_label: SINGLE_SIM_LABEL
   };
   if (!hasD1(env)) return out;
   const { results } = await env.DB.prepare("SELECT key, value FROM admin_settings").all();
@@ -634,12 +691,17 @@ async function loadSettingsMap(env) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
     if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
+    } else if (["wake_lock_seconds", "max_retries"].includes(row.key)) {
       out[row.key] = Number(row.value);
-    } else {
+    } else if (!["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "ussd_execution_line_sub_id"].includes(row.key)) {
       out[row.key] = row.value;
     }
   }
+  out.active_sim_data = SINGLE_SIM_SLOT;
+  out.active_sim_tunukiwa = SINGLE_SIM_SLOT;
+  out.ussd_execution_line_sim = SINGLE_SIM_SLOT;
+  out.ussd_execution_line_sub_id = SINGLE_SIM_SUB_ID;
+  out.ussd_execution_line_label = SINGLE_SIM_LABEL;
   return out;
 }
 
@@ -667,14 +729,14 @@ async function getDarajaAccessToken(env) {
     throw new Error("Daraja credentials are not configured in Worker secrets.");
   }
   const credentials = btoa(`${key}:${secret}`);
-  const baseUrl = getDarajaBaseUrl(env);
-  const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+  const oauthUrl = getDarajaOAuthUrl(env);
+  const response = await fetch(oauthUrl, {
     method: "GET",
     headers: { Authorization: `Basic ${credentials}` }
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
-    const errMsg = data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`;
+    const errMsg = cleanErrorMessage(data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`);
     throw new Error(`Unable to obtain Daraja access token: ${errMsg}`);
   }
   return data.access_token;
@@ -682,10 +744,12 @@ async function getDarajaAccessToken(env) {
 
 async function checkDarajaLive(env, forceRefresh = false) {
   const baseUrl = getDarajaBaseUrl(env);
+  const oauthUrl = getDarajaOAuthUrl(env);
   if (!isDarajaConfigured(env)) {
     return {
       configured: false,
       baseUrl,
+      oauthUrl,
       ok: false,
       status: "unconfigured",
       message: "CONSUMER_KEY / CONSUMER_SECRET not set in Worker secrets"
@@ -701,6 +765,7 @@ async function checkDarajaLive(env, forceRefresh = false) {
     return {
       configured: true,
       baseUrl,
+      oauthUrl,
       ok: _darajaCache.ok,
       status: _darajaCache.status,
       message: _darajaCache.message
@@ -715,12 +780,13 @@ async function checkDarajaLive(env, forceRefresh = false) {
       baseUrl,
       ok: false,
       status: "error",
-      message: String(err && err.message ? err.message : "OAuth check failed").slice(0, 180)
+      message: cleanErrorMessage(err && err.message ? err.message : "OAuth check failed")
     };
   }
   return {
     configured: true,
     baseUrl,
+    oauthUrl,
     ok: _darajaCache.ok,
     status: _darajaCache.status,
     message: _darajaCache.message
@@ -998,7 +1064,7 @@ async function handleApi(request, env, url) {
       const ussdExpanded = matched && /^254[17]\d{8}$/.test(msisdn) ? expandUssd(matched.ussd_code, msisdn) : null;
 
       const settings = await loadSettingsMap(env);
-      const execLine = formatExecutionLine(settings, matched ? matched.sim_slot : settings.ussd_execution_line_sim);
+      const execLine = formatExecutionLine(settings, SINGLE_SIM_SLOT);
 
       await env.DB.prepare(
         `INSERT OR IGNORE INTO orders
@@ -1015,7 +1081,7 @@ async function handleApi(request, env, url) {
           customerName,
           amount,
           matched ? matched.agent_kes : 0,
-          matched ? matched.sim_slot : 1,
+          SINGLE_SIM_SLOT,
           ussdExpanded,
           status,
           execLine
@@ -1151,7 +1217,7 @@ async function handleApi(request, env, url) {
           ? item.channel
           : "ussd_single_shot";
 
-        const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
+        const itemSim = SINGLE_SIM_SLOT;
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
 
@@ -1289,8 +1355,7 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
     const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"];
-    const allowedNum = ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
-    const allowedStr = ["ussd_execution_line_sub_id", "ussd_execution_line_label"];
+    const allowedNum = ["wake_lock_seconds", "max_retries"];
 
     for (const key of allowedBool) {
       if (typeof body[key] === "boolean") {
@@ -1302,18 +1367,20 @@ async function handleApi(request, env, url) {
         await setSetting(env, key, Number(body[key]));
       }
     }
-    for (const key of allowedStr) {
-      if (typeof body[key] === "string" && body[key].trim()) {
-        await setSetting(env, key, body[key].trim().slice(0, 80));
-      }
-    }
+    // Single-SIM lock: always persist SIM 1 (sub-1, 0181678731) to D1
+    await setSetting(env, "active_sim_data", SINGLE_SIM_SLOT);
+    await setSetting(env, "active_sim_tunukiwa", SINGLE_SIM_SLOT);
+    await setSetting(env, "ussd_execution_line_sim", SINGLE_SIM_SLOT);
+    await setSetting(env, "ussd_execution_line_sub_id", SINGLE_SIM_SUB_ID);
+    await setSetting(env, "ussd_execution_line_label", SINGLE_SIM_LABEL);
+
     const settings = await loadSettingsMap(env);
     await logSyncEvent(env, {
       deviceId: "admin-console",
       direction: "admin_action",
       syncState: "synced",
       executionLine: formatExecutionLine(settings),
-      message: `Updated settings: ${Object.keys(body).join(", ")}`
+      message: `Updated settings (SIM 1 locked): ${Object.keys(body).join(", ")}`
     });
     return jsonResponse(request, env, { status: "OK", settings });
   }
@@ -1325,6 +1392,8 @@ async function handleApi(request, env, url) {
       status: daraja.ok ? "OK" : "ERROR",
       configured: daraja.configured,
       daraja_configured: daraja.configured,
+      daraja_base_url: daraja.baseUrl,
+      oauth_url: daraja.oauthUrl,
       daraja_ok: daraja.ok,
       daraja_status: daraja.status,
       daraja_message: daraja.message,
@@ -1470,7 +1539,7 @@ async function handleApi(request, env, url) {
     const transId = String(body.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
     const expanded = expandUssd(offer.ussd_code, msisdn);
     const settings = await loadSettingsMap(env);
-    const execSim = Number(body.execution_sim || settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
+    const execSim = SINGLE_SIM_SLOT;
     const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
     const res = await env.DB.prepare(
       `INSERT INTO orders
@@ -1737,7 +1806,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/admin/offers/transfer" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
-    const targetSim = Number(body.target_sim) === 2 ? 2 : 1;
+    const targetSim = SINGLE_SIM_SLOT;
     const category = String(body.category || "all").toLowerCase();
     const res = category !== "all" && ["data", "tunukiwa", "sms", "minutes"].includes(category)
       ? await env.DB.prepare("UPDATE offers SET sim_slot = ?, updated_at = datetime('now') WHERE category = ?").bind(targetSim, category).run()
@@ -1779,7 +1848,7 @@ async function handleApi(request, env, url) {
     const newPrice = body.price !== undefined ? Number(body.price) : existing.price;
     const newAgent = body.agent_kes !== undefined ? Number(body.agent_kes) : existing.agent_kes;
     const newWindow = ["12am-7pm", "7pm-11pm", "all_day"].includes(body.time_window) ? body.time_window : existing.time_window;
-    const newSim = Number(body.sim_slot) === 2 ? 2 : Number(body.sim_slot) === 1 ? 1 : existing.sim_slot;
+    const newSim = SINGLE_SIM_SLOT;
     const newActive = typeof body.active === "boolean" ? (body.active ? 1 : 0) : existing.active;
     const newUssd = typeof body.ussd_code === "string" && body.ussd_code.trim() ? normalizeUssdTemplate(body.ussd_code) : existing.ussd_code;
     const newRetry = body.retry_limit !== undefined ? Math.max(0, Math.min(5, Number(body.retry_limit) || 0)) : Number(existing.retry_limit ?? 2);
