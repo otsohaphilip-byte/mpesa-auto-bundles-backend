@@ -191,18 +191,13 @@
 
   .main-col { display: flex; flex-direction: column; min-width: 0; }
   .topbar {
-    background: var(--glass-strong); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-    border-bottom: 1px solid var(--border);
+    background: transparent;
     padding: max(env(safe-area-inset-top, 0px), var(--sat, 0px)) 24px 0;
-    min-height: calc(56px + max(env(safe-area-inset-top, 0px), var(--sat, 0px)));
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    min-height: max(env(safe-area-inset-top, 0px), var(--sat, 0px));
     position: sticky; top: 0; z-index: 25;
   }
-  .topbar-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; }
-  .topbar-crumb .current { color: var(--text); font-weight: 800; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .topbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 
-  .content { padding: 20px 24px 92px; max-width: 1320px; width: 100%; }
+  .content { padding: 18px 24px 104px; max-width: 1320px; width: 100%; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
   .page-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--text-soft); }
@@ -520,13 +515,13 @@
     .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 780px) {
-    .app-shell { grid-template-columns: 1fr; padding-bottom: 128px; }
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 152px; }
     .sidebar { display: none; }
     .topbar {
       padding: max(env(safe-area-inset-top, 0px), var(--sat, 0px)) 14px 0;
-      min-height: calc(50px + max(env(safe-area-inset-top, 0px), var(--sat, 0px)));
+      min-height: max(env(safe-area-inset-top, 0px), var(--sat, 0px));
     }
-    .content { padding: 12px 12px 132px; }
+    .content { padding: 12px 12px 156px; }
     .panel { padding: 14px; }
     .panel-flush { padding: 0; }
     .kpi-grid { gap: 10px; }
@@ -656,91 +651,51 @@
   </aside>
 
   <div class="main-col">
-    <header class="topbar">
-      <div class="topbar-crumb">
-        <span class="current" id="topbarTitle">Home</span>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn btn-danger btn-sm" id="logoutBtn">Sign out</button>
-      </div>
-    </header>
+    <!-- Safe-area top inset spacer only (no "Home" or "Sign out" in top header) -->
+    <header class="topbar" aria-hidden="true"></header>
 
     <main class="content">
-      <!-- SCREEN 1: HOME / CONTROL -->
+      <!-- SCREEN 1: HOME -->
       <section id="screen-home">
-        <div class="page-head">
-          <div>
-            <h2 class="page-title">Dispatch Control</h2>
-            <p class="page-sub">SCANFORDZION ENTERPRISE · Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Window <span class="mono" id="activeWindowText">12am-7pm</span></p>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+          <div class="airtime-widget" style="margin-bottom:0;" aria-label="Airtime balance">
+            <button type="button" class="airtime-value-btn" id="airtimeValueBtn" title="Tap to refresh *144# airtime balance">KSh 0.09</button>
+            <button type="button" class="airtime-eye-btn" id="airtimeEyeBtn" aria-label="Hide or show airtime balance" title="Toggle visibility">
+              <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
           </div>
+          <span class="panel-meta mono" id="homePreviewPill">Preview Mode (Connect Worker)</span>
         </div>
 
-        <div class="split-2">
-          <div class="glass panel master-hero">
-            <div class="master-row">
-              <div>
-                <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
-                <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
-                <div class="master-status-line" id="liveNetD1Status">Checking live D1 binding (DB)...</div>
-              </div>
-              <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
-            </div>
-            <div class="airtime-widget" aria-label="Airtime balance">
-              <button type="button" class="airtime-value-btn" id="airtimeValueBtn" title="Tap to refresh *144# airtime balance">KSh 0.09</button>
-              <button type="button" class="airtime-eye-btn" id="airtimeEyeBtn" aria-label="Hide or show airtime balance" title="Toggle visibility">
-                <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
-            </div>
-            <div class="health-strip">
-              <div>
-                <div class="health-item-label">Storage Layer</div>
-                <div class="health-item-val" id="healthDb">Checking DB...</div>
-              </div>
-              <div>
-                <div class="health-item-label">Daraja C2B</div>
-                <div class="health-item-val" id="healthDaraja">Checking...</div>
-              </div>
-              <div>
-                <div class="health-item-label">Dialing Line</div>
-                <div class="health-item-val mono" id="healthSims">SIM 1 (0181678731)</div>
-              </div>
-              <div>
-                <div class="health-item-label">Route B Hook</div>
-                <div class="health-item-val" id="healthRouteB">Disabled</div>
-              </div>
-            </div>
+        <div class="glass panel quick-bf-card" style="margin-bottom:18px;">
+          <div class="panel-head">
+            <h3 class="panel-title">Quick BF Dial</h3>
+            <span class="panel-meta mono">Till 1731432 · SC 1260696 · Window <span id="activeWindowText">12am-7pm</span></span>
           </div>
-
-          <div class="glass panel quick-bf-card">
-            <div class="panel-head">
-              <h3 class="panel-title">Quick BF Dial</h3>
-              <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
-            </div>
-            <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="qfPhone">Customer MSISDN</label>
-                  <input id="qfPhone" class="input mono" type="tel" placeholder="0712345678" required>
-                </div>
-                <div class="field">
-                  <label for="qfOffer">Bingwa Sokoni offer</label>
-                  <select id="qfOffer" class="select" required></select>
-                </div>
+          <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="qfPhone">Customer MSISDN</label>
+                <input id="qfPhone" class="input mono" type="tel" placeholder="0712345678" required>
               </div>
               <div class="field">
-                <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
-                <select id="qfExecSim" class="select mono">
-                  <option value="1">SIM 1 · Agent Execution Line</option>
-                  <option value="2">SIM 2 · Agent Execution Line</option>
-                </select>
+                <label for="qfOffer">Bingwa Sokoni offer</label>
+                <select id="qfOffer" class="select" required></select>
               </div>
-              <div class="ussd-box">
-                <span class="ussd-code" id="qfUssdPreview">*180*1*1*0712345678#</span>
-                <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
-              </div>
-              <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Queue Quick BF Order</button>
-            </form>
-          </div>
+            </div>
+            <div class="field">
+              <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
+              <select id="qfExecSim" class="select mono">
+                <option value="1">SIM 1 (0181678731)</option>
+                <option value="2">SIM 2 · Agent Execution Line</option>
+              </select>
+            </div>
+            <div class="ussd-box">
+              <span class="ussd-code" id="qfUssdPreview">*180*1*1*0712345678#</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
+            </div>
+            <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Queue Quick BF Order</button>
+          </form>
         </div>
 
         <div class="kpi-grid">
@@ -826,18 +781,47 @@
         </div>
       </section>
 
-      <!-- SCREEN 2: ORDERS & SYNC LEDGER -->
+      <!-- SCREEN 2: ORDERS, DISPATCH CONTROL & SYNC LEDGER -->
       <section id="screen-orders" class="hidden">
         <div class="page-head">
           <div>
-            <h2 class="page-title">Orders & Sync Ledger</h2>
+            <h2 class="page-title">Orders & Dispatch Control</h2>
             <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SQLite and Cloudflare D1.</p>
           </div>
           <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
         </div>
 
+        <div class="glass panel master-hero" style="margin-bottom:16px;">
+          <div class="master-row">
+            <div>
+              <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
+              <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
+              <div class="master-status-line" id="liveNetD1Status">Preview Mode (Connect Worker)</div>
+            </div>
+            <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
+          </div>
+          <div class="health-strip">
+            <div>
+              <div class="health-item-label">Storage Layer</div>
+              <div class="health-item-val" id="healthDb">Preview Mode</div>
+            </div>
+            <div>
+              <div class="health-item-label">Daraja C2B</div>
+              <div class="health-item-val" id="healthDaraja">Cloudflare Worker Secrets</div>
+            </div>
+            <div>
+              <div class="health-item-label">Dialing Line</div>
+              <div class="health-item-val mono" id="healthSims">SIM 1 (0181678731)</div>
+            </div>
+            <div>
+              <div class="health-item-label">Route B Hook</div>
+              <div class="health-item-val" id="healthRouteB">Disabled</div>
+            </div>
+          </div>
+        </div>
+
         <div class="glass daraja-strip">
-          <span>Daraja C2B OAuth: <strong id="ordersDarajaStatus">Checking live...</strong></span>
+          <span>Daraja C2B OAuth: <strong id="ordersDarajaStatus">Set CONSUMER_KEY & CONSUMER_SECRET in Cloudflare Worker Secrets</strong></span>
           <button type="button" class="btn btn-secondary btn-sm" id="ordersDarajaBtn">Check Daraja</button>
         </div>
 
@@ -1151,7 +1135,7 @@
             <h3 class="panel-title">Sync Audit Logs</h3>
             <span class="panel-meta">Cloudflare D1 & Android queue events</span>
           </div>
-          <div class="table-wrap" style="margin-top:10px;">
+            <div class="table-wrap" style="margin-top:10px;">
             <table>
               <thead>
                 <tr>
@@ -1167,6 +1151,14 @@
               <tbody id="syncLogsBody"></tbody>
             </table>
           </div>
+        </div>
+
+        <div class="glass panel" style="margin-top:16px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+          <div>
+            <div class="setting-title">Session & Account</div>
+            <div class="setting-desc">Auth tokens remain strictly in memory. Sign out to return to the console login screen.</div>
+          </div>
+          <button type="button" class="btn btn-danger" id="logoutBtn">Sign out</button>
         </div>
       </section>
     </main>
@@ -1531,31 +1523,58 @@
     return null;
   }
 
+  function isPreviewHost() {
+    const h = String(location.hostname || "").toLowerCase();
+    return h === "localhost" || h === "127.0.0.1" || h.includes("run.app") || h.includes("aistudio");
+  }
+
   function formatDarajaText(src) {
-    if (!src) return { text: "Checking...", cls: "" };
+    if (!src) {
+      return isPreviewHost()
+        ? { text: "Set CONSUMER_KEY / CONSUMER_SECRET in Cloudflare Worker Secrets", cls: "warn" }
+        : { text: "Checking...", cls: "" };
+    }
     if (src.daraja_ok === true) return { text: src.daraja_message || "OAuth Active", cls: "ok" };
     if (src.daraja_configured === true) return { text: src.daraja_message || "OAuth Error", cls: "danger" };
-    return { text: src.daraja_message || "Secrets not set", cls: "warn" };
+    return { text: "Set CONSUMER_KEY / CONSUMER_SECRET in Cloudflare Worker Secrets", cls: "warn" };
   }
 
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
     const src = getLiveStatusSource();
     const d1Ok = Boolean(src && (src.d1_connected === true || src.d1 === true));
+    const isPreview = Boolean((src && src.mode === "local_preview") || (!d1Ok && isPreviewHost()));
     const line = document.getElementById("liveNetD1Status");
     const dbEl = document.getElementById("healthDb");
+    const homePill = document.getElementById("homePreviewPill");
+
+    if (homePill) {
+      if (d1Ok) {
+        homePill.textContent = "D1 Connected (DB)";
+        homePill.style.color = "var(--ok)";
+      } else if (!isOnline) {
+        homePill.textContent = "Offline · SQLite Queue";
+        homePill.style.color = "var(--danger)";
+      } else if (isPreview) {
+        homePill.textContent = "Preview Mode (Connect Worker)";
+        homePill.style.color = "var(--warn)";
+      } else {
+        homePill.textContent = src && src.error ? "D1 Offline" : "Connecting Worker...";
+        homePill.style.color = "var(--warn)";
+      }
+    }
 
     if (dbEl) {
       if (d1Ok) {
         dbEl.textContent = "D1 Connected (DB)";
         dbEl.className = "health-item-val ok";
+      } else if (isPreview) {
+        dbEl.textContent = "Preview Mode (Connect Worker)";
+        dbEl.className = "health-item-val warn";
       } else if (src && src.error) {
         dbEl.textContent = "D1 Offline";
         dbEl.className = "health-item-val danger";
         dbEl.title = String(src.error);
-      } else if (src && src.mode === "local_preview") {
-        dbEl.textContent = "Preview Memory";
-        dbEl.className = "health-item-val warn";
       } else {
         dbEl.textContent = "Checking DB...";
         dbEl.className = "health-item-val";
@@ -1569,11 +1588,14 @@
       } else if (d1Ok) {
         line.textContent = "Online · Cloudflare D1 (binding DB) live & synced";
         line.style.color = "var(--ok)";
+      } else if (isPreview) {
+        line.textContent = "Preview Mode (Connect Worker) · Daraja secrets belong in Cloudflare Worker Secrets (CONSUMER_KEY, CONSUMER_SECRET)";
+        line.style.color = "var(--warn)";
       } else if (src && src.error) {
         line.textContent = String(src.error).slice(0, 140);
         line.style.color = "var(--warn)";
       } else {
-        line.textContent = "Checking live Worker D1 connection...";
+        line.textContent = "Connecting to Cloudflare Worker...";
         line.style.color = "var(--accent-2)";
       }
     }
@@ -1614,7 +1636,6 @@
   function switchScreen(name) {
     if (!SCREEN_TITLES[name]) return;
     currentScreen = name;
-    document.getElementById("topbarTitle").textContent = SCREEN_TITLES[name];
     Object.keys(SCREEN_TITLES).forEach((k) => {
       document.getElementById("screen-" + k).classList.toggle("hidden", k !== name);
     });

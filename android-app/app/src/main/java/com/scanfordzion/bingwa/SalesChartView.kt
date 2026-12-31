@@ -130,6 +130,13 @@ class SalesChartView(context: Context) : View(context) {
         invalidate()
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val minHeight = dpF(196f).toInt()
+        val resolvedW = resolveSize(suggestedMinimumWidth, widthMeasureSpec)
+        val resolvedH = resolveSize(max(suggestedMinimumHeight, minHeight), heightMeasureSpec)
+        setMeasuredDimension(resolvedW, resolvedH)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -140,8 +147,8 @@ class SalesChartView(context: Context) : View(context) {
 
         val padL = dpF(46f)
         val padR = dpF(12f)
-        val padT = dpF(26f)
-        val padB = dpF(26f)
+        val padT = dpF(28f)
+        val padB = dpF(30f)
         val plotW = (w - padL - padR).coerceAtLeast(1f)
         val plotH = (h - padT - padB).coerceAtLeast(1f)
         val baselineY = padT + plotH
