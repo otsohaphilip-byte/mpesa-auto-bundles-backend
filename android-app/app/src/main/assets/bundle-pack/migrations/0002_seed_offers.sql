@@ -1,0 +1,36 @@
+-- Seed 31 Bingwa Sokoni offers for SCANFORDZION ENTERPRISE (Till 1731432, Shortcode 1260696)
+-- Standardized on `BF` placeholder (`{PHONE}` supported as alias during parsing/preview).
+-- Idempotent via INSERT OR IGNORE on unique offer code.
+
+INSERT OR IGNORE INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status) VALUES
+  ('BF_DATA_1GB_1H', '1GB 1 Hour Express', 'data', 19, 15, '*180*1*1*BF#', '12am-7pm', 1, '1 Hour', 1, 'approved'),
+  ('BF_DATA_250MB_24H', '250MB 24 Hours', 'data', 20, 16, '*180*1*2*BF#', 'all_day', 1, '24 Hours', 1, 'approved'),
+  ('BF_DATA_1GB_24H', '1GB 24 Hours', 'data', 99, 82, '*180*1*3*BF#', 'all_day', 1, '24 Hours', 1, 'approved'),
+  ('BF_DATA_1_5GB_3H', '1.5GB 3 Hours', 'data', 49, 39, '*180*1*4*BF#', '12am-7pm', 1, '3 Hours', 1, 'approved'),
+  ('BF_DATA_1_25GB_MID', '1.25GB Till Midnight', 'data', 55, 44, '*180*1*5*BF#', '12am-7pm', 1, 'Midnight', 1, 'approved'),
+  ('BF_DATA_2GB_24H', '2GB 24 Hours', 'data', 110, 92, '*180*1*6*BF#', 'all_day', 1, '24 Hours', 1, 'approved'),
+  ('BF_DATA_2_5GB_7D', '2.5GB 7 Days', 'data', 300, 255, '*180*1*7*BF#', 'all_day', 1, '7 Days', 1, 'approved'),
+  ('BF_DATA_6GB_7D', '6GB 7 Days', 'data', 700, 595, '*180*1*8*BF#', 'all_day', 1, '7 Days', 1, 'approved'),
+  ('BF_DATA_1GB_NIGHT', '1GB Night Surge', 'data', 29, 22, '*180*1*9*BF#', '7pm-11pm', 1, '7pm-11pm', 1, 'approved'),
+  ('BF_DATA_3GB_EVE', '3GB Evening Bundle', 'data', 79, 64, '*180*1*10*BF#', '7pm-11pm', 1, '7pm-11pm', 1, 'approved'),
+  ('BF_TUN_1GB_DAY', 'Tunukiwa 1GB Daily', 'tunukiwa', 50, 40, '*180*2*1*BF#', '12am-7pm', 2, '24 Hours', 1, 'approved'),
+  ('BF_TUN_2GB_DAY', 'Tunukiwa 2GB Daily', 'tunukiwa', 95, 78, '*180*2*2*BF#', '12am-7pm', 2, '24 Hours', 1, 'approved'),
+  ('BF_TUN_500MB_SMS', 'Tunukiwa 500MB + 25 SMS', 'tunukiwa', 35, 28, '*180*2*3*BF#', 'all_day', 2, '24 Hours', 1, 'approved'),
+  ('BF_TUN_1_5GB_MIN', 'Tunukiwa 1.5GB + 50 Min', 'tunukiwa', 150, 124, '*180*2*4*BF#', 'all_day', 2, '48 Hours', 1, 'approved'),
+  ('BF_TUN_3_5GB_WK', 'Tunukiwa 3.5GB Weekly', 'tunukiwa', 250, 210, '*180*2*5*BF#', 'all_day', 2, '7 Days', 1, 'approved'),
+  ('BF_TUN_2GB_NIGHT', 'Tunukiwa Night 2GB', 'tunukiwa', 45, 35, '*180*2*6*BF#', '7pm-11pm', 2, '7pm-11pm', 1, 'approved'),
+  ('BF_TUN_5GB_WKND', 'Tunukiwa Weekend 5GB', 'tunukiwa', 199, 165, '*180*2*7*BF#', '7pm-11pm', 2, '72 Hours', 1, 'approved'),
+  ('BF_TUN_10GB_MO', 'Tunukiwa Monthly 10GB', 'tunukiwa', 999, 860, '*180*2*8*BF#', 'all_day', 2, '30 Days', 1, 'approved'),
+  ('BF_SMS_20_DAY', '20 SMS Daily', 'sms', 5, 4, '*180*3*1*BF#', 'all_day', 1, '24 Hours', 1, 'approved'),
+  ('BF_SMS_200_DAY', '200 SMS Daily', 'sms', 10, 8, '*180*3*2*BF#', 'all_day', 1, '24 Hours', 1, 'approved'),
+  ('BF_SMS_100_WK', '100 SMS Weekly', 'sms', 21, 17, '*180*3*3*BF#', 'all_day', 1, '7 Days', 1, 'approved'),
+  ('BF_SMS_1000_WK', '1000 SMS Weekly', 'sms', 30, 24, '*180*3*4*BF#', 'all_day', 1, '7 Days', 1, 'approved'),
+  ('BF_SMS_1500_MO', '1500 SMS Monthly', 'sms', 100, 82, '*180*3*5*BF#', 'all_day', 1, '30 Days', 1, 'approved'),
+  ('BF_SMS_3500_MO', '3500 SMS Monthly', 'sms', 200, 165, '*180*3*6*BF#', 'all_day', 1, '30 Days', 1, 'approved'),
+  ('BF_MIN_45_3H', '45 Min 3 Hours', 'minutes', 22, 18, '*180*4*1*BF#', '12am-7pm', 2, '3 Hours', 1, 'approved'),
+  ('BF_MIN_50_MID', '50 Min Till Midnight', 'minutes', 51, 41, '*180*4*2*BF#', '12am-7pm', 2, 'Midnight', 1, 'approved'),
+  ('BF_MIN_150_DAY', '150 Min Daily', 'minutes', 102, 85, '*180*4*3*BF#', 'all_day', 2, '24 Hours', 1, 'approved'),
+  ('BF_MIN_300_WK', '300 Min Weekly', 'minutes', 252, 212, '*180*4*4*BF#', 'all_day', 2, '7 Days', 1, 'approved'),
+  ('BF_MIN_800_MO', '800 Min Monthly', 'minutes', 500, 425, '*180*4*5*BF#', 'all_day', 2, '30 Days', 1, 'approved'),
+  ('BF_MIN_100_EVE', '100 Min Evening Talk', 'minutes', 60, 48, '*180*4*6*BF#', '7pm-11pm', 2, '7pm-11pm', 1, 'approved'),
+  ('BF_MIN_1500_MO', '1500 Min Monthly All-Net', 'minutes', 998, 850, '*180*4*7*BF#', 'all_day', 2, '30 Days', 1, 'approved');

@@ -1,0 +1,15 @@
+{
+  "enterprise": "SCANFORDZION ENTERPRISE",
+  "app_label": "Scanford Zion",
+  "mpesa_till": "1731432",
+  "mpesa_shortcode": "1260696",
+  "offer_count": 31,
+  "route_b_enabled_default": false,
+  "api_origin_default": "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev",
+  "webview_source": "file:///android_asset/www/index.html",
+  "dual_pricing": {
+    "customer_payment_field": "bingwa_price_kes",
+    "airtime_deduction_field": "safaricom_price_kes"
+  },
+  "built_at": "2026-12-31T09:56:44.822Z"
+}

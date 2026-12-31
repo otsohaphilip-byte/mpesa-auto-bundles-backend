@@ -14,6 +14,10 @@ on:
   push:
     paths:
       - "android-app/**"
+      - "admin.html"
+      - "public/**"
+      - "src/offers-data.js"
+      - "scripts/build-android-assets.js"
       - ".github/workflows/android-apk.yml"
 
 jobs:
@@ -23,6 +27,34 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies & build dashboard bundle
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          node scripts/build-android-assets.js
+
+      - name: Verify self-contained APK assets (fail if missing or contains Hello world)
+        run: |
+          if [ ! -s "android-app/app/src/main/assets/www/index.html" ]; then
+            echo "ERROR: android-app/app/src/main/assets/www/index.html is missing or empty!" >&2
+            exit 1
+          fi
+          if [ ! -s "android-app/app/src/main/assets/bundle-pack/offers-data.js" ]; then
+            echo "ERROR: android-app/app/src/main/assets/bundle-pack/offers-data.js is missing!" >&2
+            exit 1
+          fi
+          if grep -rni "hello world" android-app/app/src/main/ ; then
+            echo "ERROR: Forbidden 'Hello world' placeholder detected in android-app/app/src/main/!" >&2
+            exit 1
+          fi
+          echo "Asset verification passed:"
+          du -sh android-app/app/src/main/assets/www android-app/app/src/main/assets/bundle-pack
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -46,14 +78,14 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/sze-release-key.jks"
 
-      - name: Build Debug APK
+      - name: Build Debug APK (unshrunk, self-contained)
         if: ${{ inputs.build_type == 'debug' }}
         env:
           CF_WORKER_BASE_URL: ${{ secrets.CF_WORKER_BASE_URL || vars.CF_WORKER_BASE_URL || 'https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev' }}
           DEVICE_SYNC_TOKEN: ${{ secrets.DEVICE_SYNC_TOKEN || '' }}
         run: gradle -p android-app :app:assembleDebug -PCF_WORKER_BASE_URL="$CF_WORKER_BASE_URL" --no-daemon
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK (unshrunk, self-contained)
         if: ${{ inputs.build_type != 'debug' }}
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/sze-release-key.jks

@@ -11,11 +11,11 @@ android {
         applicationId = "com.scanfordzion.bingwa"
         minSdk = 26 // Required for TelephonyManager.sendUssdRequest()
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.1.0"
 
-        // Public Cloudflare Worker origin fallback when env var is unset or blank during Gradle build.
-        // All private secrets (DEVICE_SYNC_TOKEN, signing keys) remain strictly env-injected.
+        // Public Cloudflare Worker origin used strictly for API / D1 sync and C2B queue polling.
+        // The WebView HTML source is always bundled locally at file:///android_asset/www/index.html.
         val defaultWorkerUrl = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
         val propWorkerUrl = (project.findProperty("CF_WORKER_BASE_URL") as? String)?.trim()
         val envWorkerUrl = System.getenv("CF_WORKER_BASE_URL")?.trim()
@@ -39,6 +39,22 @@ android {
         buildConfig = true
     }
 
+    // Preserve all bundled dashboard screens, assets, icons, fonts, and diagnostics uncompressed.
+    androidResources {
+        noCompress += listOf("html", "js", "css", "json", "png", "sql", "md", "woff2", "ttf")
+    }
+
+    // Keep native libraries unstripped and packaged cleanly without shrinking.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += listOf("**/*.so")
+        }
+        resources {
+            excludes += listOf()
+        }
+    }
+
     signingConfigs {
         create("release") {
             val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")
@@ -54,12 +70,15 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
+            isShrinkResources = false
             val ks = System.getenv("ANDROID_KEYSTORE_FILE")
             if (!ks.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
         getByName("debug") {
+            isMinifyEnabled = false
+            isShrinkResources = false
             applicationIdSuffix = ".debug"
         }
     }

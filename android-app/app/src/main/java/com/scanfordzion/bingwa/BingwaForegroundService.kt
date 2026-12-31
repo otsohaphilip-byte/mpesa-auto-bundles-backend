@@ -1,37 +1,47 @@
 package com.scanfordzion.bingwa
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Telephony
 import android.util.Log
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Persistent foreground service hardened for Redmi 14C / HyperOS (Android 14):
- * - Keeps SMS listener and USSD runner alive while automation is active.
- * - Matches dual pricing (bingwa_price_kes vs safaricom_price_kes), dispatches expanded USSD
- *   templates (with ACTION_CALL fallback), and logs MMI responses without overwriting templates.
- * - Runs airtime balance checks (*144#), native Test USSD diagnostics, and syncs orders +
- *   airtime metrics to Cloudflare D1 (/api/device/sync) using DEVICE_SYNC_TOKEN.
- * - Keeps Aggregator Route B disabled by default.
+ * - Path A: Polls Daraja C2B cloud queue (/api/device/orders) and deduplicates by TransID.
+ * - Path B: Keeps a dynamic backup MpesaSmsReceiver registered & auto-recovers if Path A sees
+ *   payments while Path B looks stale, killed, or unpermitted.
+ * - Dual pricing (bingwa_price_kes vs safaricom_price_kes), *144# balance checks, non-destructive
+ *   Test USSD runner, and Cloudflare D1 sync (/api/device/sync).
+ * - Aggregator Route B stays disabled by default.
  */
 class BingwaForegroundService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private lateinit var db: OrderDatabaseHelper
     private lateinit var dispatcher: UssdDispatcher
+    private var backupSmsReceiver: MpesaSmsReceiver? = null
+    private var smsReceiverRegistered = false
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +49,14 @@ class BingwaForegroundService : Service() {
         dispatcher = UssdDispatcher(applicationContext)
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification(currentStatusText()))
+        registerBackupSmsReceiver()
+        // Periodic Path A C2B queue poll + Path B sync loop every 45s while running
+        scheduler.scheduleWithFixedDelay({
+            if (AutomationState.isRunning(applicationContext) && isNetworkAvailable()) {
+                pollCloudQueueAndRecoverPathB()
+                syncPendingQueueToCloudflareD1()
+            }
+        }, 15L, 45L, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -52,9 +70,13 @@ class BingwaForegroundService : Service() {
                 val ussdOverride = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
                 if (AutomationState.isRunning(applicationContext)) {
                     executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot, ussdOverride) }
-                } else {
-                    Log.i("BingwaFgService", "Paused — keeping $transId queued locally")
                 }
+            }
+            ACTION_RESET_SMS_LISTENER -> {
+                reregisterBackupSmsReceiver()
+                AutomationState.setRecoveryReason(applicationContext, null)
+                updateNotification()
+                Log.i("BingwaFgService", "SMS listener reset & re-registered cleanly")
             }
             ACTION_DIAL_USSD -> {
                 val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
@@ -80,24 +102,156 @@ class BingwaForegroundService : Service() {
             ACTION_SYNC_NOW -> {
                 executor.execute {
                     if (AutomationState.isRunning(applicationContext)) {
+                        pollCloudQueueAndRecoverPathB()
                         drainQueuedOrdersIfRunning()
                     }
                     syncPendingQueueToCloudflareD1()
                 }
             }
             ACTION_REFRESH_STATE -> {
+                if (!smsReceiverRegistered) registerBackupSmsReceiver()
                 updateNotification()
                 if (AutomationState.isRunning(applicationContext)) {
-                    executor.execute { syncPendingQueueToCloudflareD1() }
+                    executor.execute {
+                        pollCloudQueueAndRecoverPathB()
+                        syncPendingQueueToCloudflareD1()
+                    }
                 }
             }
             else -> {
                 if (AutomationState.isRunning(applicationContext)) {
-                    executor.execute { syncPendingQueueToCloudflareD1() }
+                    executor.execute {
+                        pollCloudQueueAndRecoverPathB()
+                        syncPendingQueueToCloudflareD1()
+                    }
                 }
             }
         }
         return START_STICKY
+    }
+
+    private fun registerBackupSmsReceiver() {
+        if (smsReceiverRegistered) return
+        try {
+            val receiver = backupSmsReceiver ?: MpesaSmsReceiver().also { backupSmsReceiver = it }
+            val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
+                priority = 998
+            }
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            smsReceiverRegistered = true
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "Failed to register backup SMS receiver: ${ex.message}")
+            AutomationState.setRecoveryReason(applicationContext, "SMS listener registration failed — tap Reset SMS or Grant Permissions.")
+        }
+    }
+
+    private fun reregisterBackupSmsReceiver() {
+        if (smsReceiverRegistered && backupSmsReceiver != null) {
+            try {
+                unregisterReceiver(backupSmsReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered
+            }
+            smsReceiverRegistered = false
+        }
+        registerBackupSmsReceiver()
+    }
+
+    /**
+     * Path A: Polls Cloudflare Worker Daraja C2B cloud queue (/api/device/orders).
+     * Strictly deduplicates by TransID against local SQLite so Path A + Path B never double-deliver.
+     * If Path A sees a payment while Path B looks stale, killed, or unpermitted, triggers auto-recovery.
+     */
+    private fun pollCloudQueueAndRecoverPathB() {
+        if (!isNetworkAvailable()) return
+        val token = BuildConfig.DEVICE_SYNC_TOKEN.trim()
+        if (token.isBlank()) return
+        val baseUrl = resolveWorkerBaseUrl()
+
+        try {
+            val conn = (URL("$baseUrl/api/device/orders").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 12000
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                AutomationState.recordC2bPollTime(applicationContext)
+                val json = JSONObject(body)
+                val orders = json.optJSONArray("orders") ?: JSONArray()
+                var sawNewC2bOrder = false
+
+                for (i in 0 until orders.length()) {
+                    val o = orders.optJSONObject(i) ?: continue
+                    val transId = o.optString("trans_id").trim().uppercase()
+                    if (transId.isBlank()) continue
+                    val phone = o.optString("customer_phone").trim()
+                    val amount = o.optDouble("amount", 0.0)
+                    val matched = BingwaOffersCatalog.matchByAmount(amount)
+                    val expanded = o.optString("ussd_code").trim().ifBlank {
+                        matched?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) } ?: ""
+                    }
+                    val localOrder = LocalOrder(
+                        transId = transId,
+                        customerPhone = phone,
+                        customerName = o.optString("customer_name").takeIf { it.isNotBlank() },
+                        amount = amount,
+                        offerName = o.optString("offer_name").ifBlank { matched?.name ?: "C2B KSh $amount" },
+                        ussdCode = expanded.ifBlank { null },
+                        simSlot = o.optInt("sim_slot", matched?.simSlot ?: 1).coerceIn(1, 2),
+                        status = "queued",
+                        channel = "ussd_single_shot",
+                        syncState = "synced",
+                        bingwaPriceKes = o.optDouble("bingwa_price_kes", matched?.bingwaPriceKes ?: amount),
+                        safaricomPriceKes = o.optDouble("safaricom_price_kes", matched?.safaricomPriceKes ?: o.optDouble("agent_kes", 0.0))
+                    )
+                    val rowId = db.insertIfNew(localOrder)
+                    if (rowId != -1L) {
+                        sawNewC2bOrder = true
+                        AutomationState.notifyUi(applicationContext)
+                        if (AutomationState.isRunning(applicationContext)) {
+                            processOrderWithShortWakeLock(
+                                transId, phone, amount, localOrder.simSlot, localOrder.ussdCode.orEmpty()
+                            )
+                        }
+                    }
+                }
+
+                // Auto-recovery check when Path A sees a payment while Path B looks stale/unpermitted
+                if (sawNewC2bOrder) {
+                    val smsPermitted = hasSmsPermissions()
+                    val lastSms = AutomationState.getLastSmsHeartbeatMs(applicationContext)
+                    val stale = lastSms == 0L || (System.currentTimeMillis() - lastSms) > SMS_STALE_THRESHOLD_MS
+                    if (!smsPermitted) {
+                        AutomationState.setRecoveryReason(
+                            applicationContext,
+                            "Path A received C2B payment while SMS permission is denied. Tap Grant Permissions."
+                        )
+                    } else if (stale || !smsReceiverRegistered) {
+                        reregisterBackupSmsReceiver()
+                        AutomationState.setRecoveryReason(
+                            applicationContext,
+                            "Path A received C2B payment while SMS listener looked stale — auto-reset triggered."
+                        )
+                    }
+                }
+            }
+            conn.disconnect()
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "C2B cloud poll deferred: ${ex.message}")
+        }
+    }
+
+    private fun hasSmsPermissions(): Boolean {
+        val readOk = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+        val recvOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        return readOk && recvOk
     }
 
     private fun drainQueuedOrdersIfRunning() {
@@ -128,7 +282,6 @@ class BingwaForegroundService : Service() {
                 allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        Log.i("BingwaFgService", "Manual USSD OK [$transId] [$channel] $responseText")
                         AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Dialed $ussdCode → $responseText")
                     }
 
@@ -138,7 +291,6 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
-                        Log.w("BingwaFgService", "Manual USSD failed [$transId]: $error")
                         AutomationState.recordTestLog(applicationContext, "SIM $simSlot · Failed $ussdCode: $error")
                     }
                 }
@@ -181,7 +333,6 @@ class BingwaForegroundService : Service() {
         }
     }
 
-    /** Logs dialed code + MMI response strictly as a test run without overwriting saved offer USSD codes. */
     private fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
         val offer = BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
         val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, phone)
@@ -232,10 +383,7 @@ class BingwaForegroundService : Service() {
         simSlot: Int,
         ussdOverride: String
     ) {
-        if (!AutomationState.isRunning(applicationContext)) {
-            Log.i("BingwaFgService", "Skipping dispatch for $transId while PAUSED")
-            return
-        }
+        if (!AutomationState.isRunning(applicationContext)) return
         val matched = BingwaOffersCatalog.matchByAmount(amount)
         val ussd = when {
             ussdOverride.isNotBlank() && isValidUssdCode(ussdOverride) -> ussdOverride
@@ -247,14 +395,12 @@ class BingwaForegroundService : Service() {
             }
         }
         val effectiveSim = matched?.simSlot ?: simSlot
-
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
         try {
             wakeLock.acquire(SHORT_WAKELOCK_MS)
             val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
-
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
                     transId = transId,
@@ -311,16 +457,10 @@ class BingwaForegroundService : Service() {
     }
 
     private fun syncPendingQueueToCloudflareD1() {
-        if (!isNetworkAvailable()) {
-            Log.i("BingwaFgService", "Offline — sync deferred until connectivity returns")
-            return
-        }
+        if (!isNetworkAvailable()) return
         val baseUrl = resolveWorkerBaseUrl()
         val token = BuildConfig.DEVICE_SYNC_TOKEN.trim()
-        if (token.isBlank()) {
-            Log.i("BingwaFgService", "DEVICE_SYNC_TOKEN unset — keeping orders in local SQLite ledger")
-            return
-        }
+        if (token.isBlank()) return
         val pending = db.getPendingSyncOrders(50)
         if (pending.isEmpty()) return
 
@@ -365,7 +505,6 @@ class BingwaForegroundService : Service() {
             if (conn.responseCode in 200..299) {
                 db.markSynced(pending.map { it.transId })
                 AutomationState.recordSyncTime(applicationContext)
-                Log.i("BingwaFgService", "Synced ${pending.size} orders + airtime metrics to Cloudflare D1")
             }
             conn.disconnect()
         } catch (ex: Exception) {
@@ -392,7 +531,7 @@ class BingwaForegroundService : Service() {
 
     private fun currentStatusText(): String {
         val stateLabel = if (AutomationState.isRunning(applicationContext)) "RUNNING" else "PAUSED"
-        return "$stateLabel · M-Pesa SMS · Till 1731432"
+        return "$stateLabel · Scanford Zion · Till 1731432"
     }
 
     private fun updateNotification() {
@@ -418,7 +557,15 @@ class BingwaForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        scheduler.shutdownNow()
         executor.shutdown()
+        if (smsReceiverRegistered && backupSmsReceiver != null) {
+            try {
+                unregisterReceiver(backupSmsReceiver)
+            } catch (_: IllegalArgumentException) {
+                // ignore
+            }
+        }
         super.onDestroy()
     }
 
@@ -427,12 +574,14 @@ class BingwaForegroundService : Service() {
         const val CHANNEL_ID = "sze_bingwa_dispatch"
         const val NOTIFICATION_ID = 1731432
         const val SHORT_WAKELOCK_MS = 25_000L
+        const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
 
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"
         const val ACTION_DIAL_USSD = "com.scanfordzion.bingwa.DIAL_USSD"
         const val ACTION_CHECK_BALANCE = "com.scanfordzion.bingwa.CHECK_BALANCE"
         const val ACTION_TEST_USSD = "com.scanfordzion.bingwa.TEST_USSD"
+        const val ACTION_RESET_SMS_LISTENER = "com.scanfordzion.bingwa.RESET_SMS_LISTENER"
         const val ACTION_REFRESH_STATE = "com.scanfordzion.bingwa.REFRESH_STATE"
 
         const val EXTRA_TRANS_ID = "trans_id"

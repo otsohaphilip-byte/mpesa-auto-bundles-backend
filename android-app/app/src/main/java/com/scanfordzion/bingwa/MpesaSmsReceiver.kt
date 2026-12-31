@@ -7,10 +7,10 @@ import android.provider.Telephony
 import android.util.Log
 
 /**
- * Parses incoming Safaricom M-Pesa confirmation SMS messages, matches against bingwa_price_kes
- * (advertised customer payment) while recording safaricom_price_kes (airtime deduction),
- * deduplicates strictly by TransID in SQLite, queues locally when PAUSED/offline, and dispatches
- * through BingwaForegroundService when RUNNING.
+ * Path B: Local Safaricom M-Pesa SMS BroadcastReceiver.
+ * Records SMS heartbeat, parses dual-price offers (bingwa_price_kes vs safaricom_price_kes),
+ * deduplicates strictly by TransID in SQLite (shared with Path A C2B queue), queues locally when
+ * PAUSED/offline, and dispatches through BingwaForegroundService when RUNNING.
  */
 class MpesaSmsReceiver : BroadcastReceiver() {
 
@@ -20,20 +20,23 @@ class MpesaSmsReceiver : BroadcastReceiver() {
         val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase() ?: ""
         if (!sender.contains("MPESA")) return
 
+        val appCtx = context.applicationContext
+        AutomationState.recordSmsHeartbeat(appCtx)
+
         val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
         val parsed = parseMpesaSms(body) ?: return
 
-        val db = OrderDatabaseHelper(context.applicationContext)
+        val db = OrderDatabaseHelper(appCtx)
         val rowId = db.insertIfNew(parsed)
         if (rowId == -1L) {
-            Log.i("MpesaSmsReceiver", "Duplicate TransID skipped: ${parsed.transId}")
+            Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe): ${parsed.transId}")
             return
         }
 
-        val isRunning = AutomationState.isRunning(context.applicationContext)
-        AutomationState.notifyUi(context.applicationContext, isRunning)
+        val isRunning = AutomationState.isRunning(appCtx)
+        AutomationState.notifyUi(appCtx, isRunning)
 
-        val svcIntent = Intent(context.applicationContext, BingwaForegroundService::class.java).apply {
+        val svcIntent = Intent(appCtx, BingwaForegroundService::class.java).apply {
             if (isRunning) {
                 action = BingwaForegroundService.ACTION_PROCESS_ORDER
                 putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
@@ -47,7 +50,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             }
         }
         try {
-            context.startForegroundService(svcIntent)
+            appCtx.startForegroundService(svcIntent)
         } catch (ex: Exception) {
             Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
         }
