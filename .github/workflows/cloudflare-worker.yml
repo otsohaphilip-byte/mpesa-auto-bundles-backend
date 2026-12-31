@@ -46,6 +46,13 @@ jobs:
             echo "ERROR: Missing synced static assets in public/" >&2
             exit 1
           fi
+          cmp -s admin.html public/admin.html || { echo "ERROR: public/admin.html is stale!" >&2; exit 1; }
+          cmp -s admin.html public/index.html || { echo "ERROR: public/index.html is stale!" >&2; exit 1; }
+          DUP_MIG=$(ls migrations/*.sql | xargs -n1 basename | cut -d_ -f1 | sort | uniq -d)
+          if [ -n "$DUP_MIG" ]; then
+            echo "ERROR: Duplicate migration prefixes detected: $DUP_MIG" >&2
+            exit 1
+          fi
           if grep -qi "hello world" src/worker.js; then
             echo "ERROR: Forbidden 'Hello world' placeholder detected in src/worker.js!" >&2
             exit 1

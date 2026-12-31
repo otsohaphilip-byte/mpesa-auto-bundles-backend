@@ -29,16 +29,21 @@ html = html.replaceAll('src="/app-logo.png"', 'src="./app-logo.png"');
 // admin.html natively routes API requests via resolveApiBaseUrl() (AndroidBridge.getWorkerBaseUrl() / live Worker on file://).
 // Keep a guard here so builds remain idempotent without double-patching.
 if (!html.includes("function resolveApiBaseUrl()")) {
-  const apiTarget = 'const res = await fetch(path, { credentials: "include", ...options, headers });';
-  const apiReplacement = `const _apiOrigin = (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function")
+  const apiStart = html.indexOf("async function api(path, options = {}) {");
+  const apiEnd = html.indexOf("function switchScreen(name) {", apiStart);
+  if (apiStart === -1 || apiEnd === -1) {
+    throw new Error("Could not locate api() block in admin.html.");
+  }
+  const apiBlock = html.slice(apiStart, apiEnd);
+  const injectedHelper = `async function api(path, options = {}) {
+    const _apiOrigin = (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function")
       ? String(window.AndroidBridge.getWorkerBaseUrl() || "").replace(/\\/+$/, "")
       : "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
-    const _fullUrl = /^https?:\\/\\//i.test(path) ? path : (_apiOrigin + (path.startsWith("/") ? path : "/" + path));
-    const res = await fetch(_fullUrl, { credentials: "include", ...options, headers });`;
-  if (!html.includes(apiTarget)) {
-    throw new Error("Could not find api() fetch line or resolveApiBaseUrl() in admin.html.");
-  }
-  html = html.replace(apiTarget, apiReplacement);
+    const _fullUrl = /^https?:\\/\\//i.test(path) ? path : (_apiOrigin + (path.startsWith("/") ? path : "/" + path));`;
+  const patchedBlock = apiBlock
+    .replace("async function api(path, options = {}) {", injectedHelper)
+    .replaceAll("fetch(path, {", "fetch(_fullUrl, {");
+  html = html.slice(0, apiStart) + patchedBlock + html.slice(apiEnd);
 }
 
 // admin.html now ships the full Bingwa Flash-style Airtime card & AndroidBridge hooks natively.

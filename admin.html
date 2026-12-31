@@ -284,7 +284,7 @@
   .health-item-val.warn { color: var(--warn); }
   .health-item-val.danger { color: var(--danger); }
 
-  /* Clean Airtime Balance Widget (KSh 0.09 + eye toggle only) */
+  /* Clean Airtime Balance Widget (live balance + eye toggle + last-checked timestamp) */
   .airtime-widget {
     display: inline-flex; align-items: center; gap: 10px;
     padding: 8px 12px; border-radius: 11px;
@@ -658,11 +658,14 @@
       <!-- SCREEN 1: HOME -->
       <section id="screen-home">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
-          <div class="airtime-widget" style="margin-bottom:0;" aria-label="Airtime balance">
-            <button type="button" class="airtime-value-btn" id="airtimeValueBtn" title="Tap to refresh *144# airtime balance">KSh 0.09</button>
-            <button type="button" class="airtime-eye-btn" id="airtimeEyeBtn" aria-label="Hide or show airtime balance" title="Toggle visibility">
-              <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div class="airtime-widget" style="margin-bottom:0;" aria-label="Airtime balance">
+              <button type="button" class="airtime-value-btn" id="airtimeValueBtn" title="Tap to refresh *144# airtime balance on SIM 1">KSh —</button>
+              <button type="button" class="airtime-eye-btn" id="airtimeEyeBtn" aria-label="Hide or show airtime balance" title="Toggle visibility">
+                <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+            <span class="panel-meta mono" id="airtimeCheckedText" style="font-size:11px;"></span>
           </div>
           <span class="panel-meta mono" id="homePreviewPill">Preview Mode (Connect Worker)</span>
         </div>
@@ -788,7 +791,7 @@
           <div class="master-row">
             <div>
               <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
-              <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
+              <p class="master-desc">Matches Till 1731432 payments and opens a visible guided multi-step USSD menu locked to SIM 1 (<span class="mono">sub-1 · 0181678731</span>).</p>
               <div class="master-status-line" id="liveNetD1Status">Preview Mode (Connect Worker)</div>
             </div>
             <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
@@ -1455,8 +1458,8 @@
       pending_sync: "Unsynced",
       local_only: "Unsynced",
       duplicate_ignored: "Duplicate skipped",
-      ussd_single_shot: "USSD BF",
-      accessibility_fallback: "Accessibility",
+      ussd_single_shot: "Visible USSD",
+      accessibility_fallback: "Guided Menu (A11y)",
       aggregator_route_b: "Route B",
       manual: "Manual"
     };
@@ -1541,11 +1544,15 @@
   function renderAirtimeWidget() {
     const valBtn = document.getElementById("airtimeValueBtn");
     const eyeIcon = document.getElementById("airtimeEyeIcon");
+    const checkedEl = document.getElementById("airtimeCheckedText");
     if (!valBtn) return;
     const checkedLabel = formatEatTimeShort(state.airtimeLastCheckedAt);
     valBtn.title = checkedLabel
       ? `Last checked ${checkedLabel} · Tap to refresh *144# on SIM 1`
       : "Tap to check *144# airtime balance on SIM 1";
+    if (checkedEl) {
+      checkedEl.textContent = checkedLabel ? `Checked ${checkedLabel}` : "";
+    }
     if (state.airtimeHidden) {
       valBtn.textContent = "KSh ••••";
       if (eyeIcon) eyeIcon.innerHTML = `<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>`;
@@ -1699,7 +1706,20 @@
       ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
       ...(options.headers || {})
     };
-    const res = await fetch(path, { credentials: "include", ...options, headers });
+    const isRetryableMethod = !options.method || options.method === "GET";
+    let res;
+    try {
+      res = await fetch(path, { credentials: "include", ...options, headers });
+      if (isRetryableMethod && [502, 503, 504].includes(res.status)) {
+        res = await fetch(path, { credentials: "include", ...options, headers });
+      }
+    } catch (netErr) {
+      if (isRetryableMethod) {
+        res = await fetch(path, { credentials: "include", ...options, headers });
+      } else {
+        throw netErr;
+      }
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.message || data.error || "Request failed (" + res.status + ")");
@@ -2339,10 +2359,47 @@
     await refreshAll();
   }
 
+  function persistNativeSession(token, phone) {
+    try {
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.saveSession === "function" && token) {
+        window.ScanfordBridge.saveSession(token, phone || "");
+      }
+    } catch { /* ignore */ }
+  }
+
+  function clearNativeSession() {
+    try {
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.clearSession === "function") {
+        window.ScanfordBridge.clearSession();
+      }
+    } catch { /* ignore */ }
+  }
+
+  function loadNativeSession() {
+    try {
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.getSessionJson === "function") {
+        const parsed = JSON.parse(window.ScanfordBridge.getSessionJson() || "{}");
+        if (parsed && typeof parsed.token === "string" && parsed.token.length > 10) {
+          return { token: parsed.token, phone: String(parsed.phone || "") };
+        }
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
   async function checkBootstrap() {
     hydrateAirtimeFromBridge();
     renderAirtimeWidget();
-    // Auto-restore persistent HttpOnly session cookie across WebView reloads/restarts
+
+    // 1) Restore Keystore-encrypted Android native session immediately (never lost on SMS/Activity recreate/offline)
+    const nativeSession = loadNativeSession();
+    if (nativeSession) {
+      authToken = nativeSession.token;
+      await enterDashboard(nativeSession.phone);
+      return;
+    }
+
+    // 2) Auto-restore persistent HttpOnly session cookie across WebView/browser reloads
     try {
       const me = await api("/api/admin/me");
       if (me && me.role === "admin") {
@@ -2375,6 +2432,7 @@
     try {
       const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
       authToken = data.token;
+      persistNativeSession(authToken, data.phone || phone);
       await enterDashboard(data.phone || phone);
     } catch (err) {
       setAuthBanner(err.message, true);
@@ -2389,6 +2447,7 @@
     try {
       const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
       authToken = data.token;
+      persistNativeSession(authToken, data.phone || phone);
       toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
       await enterDashboard(data.phone || phone);
     } catch (err) {
@@ -2401,6 +2460,7 @@
     state.authenticated = false;
     state.sessionPhone = "";
     authToken = "";
+    clearNativeSession();
     try {
       await fetch("/api/admin/logout", {
         method: "POST",
@@ -2479,7 +2539,7 @@
       toast("Checking *144# airtime balance on SIM 1...");
       window.ScanfordBridge.refreshAirtime();
     } else {
-      toast("Open in Android app to refresh *144# silently on SIM 1.");
+      toast("Open in Android app to refresh *144# airtime balance on SIM 1.");
     }
   });
 

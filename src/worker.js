@@ -2292,9 +2292,16 @@ export default {
       });
     }
 
-    if (url.pathname === "/" || url.pathname === "/admin" || url.pathname === "/admin.html") {
+    if (url.pathname === "/" || url.pathname === "/admin" || url.pathname === "/admin.html" || url.pathname === "/index.html") {
       const htmlUrl = new URL("/admin.html", url.origin);
-      return env.ASSETS.fetch(new Request(htmlUrl.toString(), request));
+      const htmlRes = await env.ASSETS.fetch(new Request(htmlUrl.toString(), request));
+      return new Response(htmlRes.body, {
+        status: htmlRes.status,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, must-revalidate"
+        }
+      });
     }
 
     return env.ASSETS.fetch(request);

@@ -261,6 +261,8 @@ class BingwaForegroundService : Service() {
         }
     }
 
+    private val activeVisibleSession = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun processOrderWithShortWakeLock(
         transId: String,
         phone: String,
@@ -268,7 +270,12 @@ class BingwaForegroundService : Service() {
         customTemplate: String?
     ) {
         val cleanTid = transId.trim().uppercase()
+        if (!activeVisibleSession.compareAndSet(false, true)) {
+            Log.i("BingwaFgService", "Visible USSD menu busy on SIM 1; leaving $cleanTid queued for next cycle.")
+            return
+        }
         if (!inFlightTransIds.add(cleanTid)) {
+            activeVisibleSession.set(false)
             Log.i("BingwaFgService", "Order $cleanTid already in flight; skipping duplicate dial.")
             return
         }
@@ -276,7 +283,7 @@ class BingwaForegroundService : Service() {
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
         try {
-            wakeLock.acquire(SHORT_WAKELOCK_MS)
+            wakeLock.acquire(VISIBLE_MENU_WAKELOCK_MS)
             // Normalize 2547->07 and 2541->01 for USSD dialing while keeping 254... for server storage
             val localPhone = MpesaSmsReceiver.formatLocalKenyanPhone(phone)
             val cachedMatch = db.findCachedOfferTemplateByAmount(amount)
@@ -290,10 +297,16 @@ class BingwaForegroundService : Service() {
                 .replace("{PHONE}", localPhone)
                 .replace(Regex("""\bBF\b"""), localPhone)
             val executionLine = dispatcher.resolveExecutionLineLabel(resolvedSim)
+            val guidedSteps = listOf(localPhone, "1")
 
             // Explicit transition: Queued -> Dispatching (dialing)
-            db.updateStatus(cleanTid, "dialing", "ussd_single_shot", null, executionLine)
-            reportOrderStatusToServer(cleanTid, "dialing", "ussd_single_shot", null, executionLine)
+            val a11yHint = if (BingwaAccessibilityService.isConnected) {
+                "Opening guided USSD menu $ussd on SIM 1"
+            } else {
+                "Opening visible USSD menu $ussd on SIM 1 (AccessibilityService disabled)"
+            }
+            db.updateStatus(cleanTid, "dialing", "accessibility_fallback", a11yHint, executionLine)
+            reportOrderStatusToServer(cleanTid, "dialing", "accessibility_fallback", a11yHint, executionLine)
 
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
@@ -305,7 +318,7 @@ class BingwaForegroundService : Service() {
                     ussdCode = ussd,
                     simSlot = resolvedSim,
                     status = "dialing",
-                    channel = "ussd_single_shot",
+                    channel = "accessibility_fallback",
                     syncState = "pending_sync",
                     executionLine = executionLine
                 )
@@ -313,19 +326,23 @@ class BingwaForegroundService : Service() {
             if (routeB.ok) {
                 db.updateStatus(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
                 inFlightTransIds.remove(cleanTid)
+                activeVisibleSession.set(false)
                 reportOrderStatusToServer(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
                 return
             }
 
-            dispatcher.sendSingleShot(
+            dispatcher.launchVisibleUssdMenu(
                 transId = cleanTid,
                 ussdCode = ussd,
                 simSlot = resolvedSim,
-                allowAccessibilityFallback = true,
+                steps = guidedSteps,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        db.updateStatus(transId, "fulfilled", channel, null, executionLine)
+                        val summary = responseText.trim().take(240).ifBlank { "Confirmed via visible USSD menu on SIM 1" }
+                        db.updateStatus(transId, "fulfilled", channel, summary, executionLine)
                         inFlightTransIds.remove(transId)
+                        activeVisibleSession.set(false)
+                        if (wakeLock.isHeld) wakeLock.release()
                         executor.execute {
                             reportOrderStatusToServer(transId, "fulfilled", channel, null, executionLine)
                             syncPendingQueueToCloudflareD1()
@@ -338,26 +355,26 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
-                        val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
-                        db.updateStatus(transId, "failed", channel, error, executionLine)
+                        val cleanErr = error.trim().take(280).ifBlank { "Visible USSD menu failed on SIM 1" }
+                        db.updateStatus(transId, "failed", "accessibility_fallback", cleanErr, executionLine)
                         inFlightTransIds.remove(transId)
+                        activeVisibleSession.set(false)
+                        if (wakeLock.isHeld) wakeLock.release()
                         executor.execute {
-                            reportOrderStatusToServer(transId, "failed", channel, error, executionLine)
+                            reportOrderStatusToServer(transId, "failed", "accessibility_fallback", cleanErr, executionLine)
                             syncPendingQueueToCloudflareD1()
                         }
                     }
                 }
             )
         } catch (ex: Exception) {
-            val err = ex.message ?: "Unexpected dispatch error"
-            db.updateStatus(cleanTid, "failed", "ussd_single_shot", err, dispatcher.resolveExecutionLineLabel(1))
+            val err = ex.message ?: "Unexpected visible USSD dispatch error"
+            db.updateStatus(cleanTid, "failed", "accessibility_fallback", err, dispatcher.resolveExecutionLineLabel(1))
             inFlightTransIds.remove(cleanTid)
+            activeVisibleSession.set(false)
+            if (wakeLock.isHeld) wakeLock.release()
             executor.execute {
-                reportOrderStatusToServer(cleanTid, "failed", "ussd_single_shot", err, dispatcher.resolveExecutionLineLabel(1))
-            }
-        } finally {
-            if (wakeLock.isHeld) {
-                wakeLock.release()
+                reportOrderStatusToServer(cleanTid, "failed", "accessibility_fallback", err, dispatcher.resolveExecutionLineLabel(1))
             }
         }
     }
@@ -528,6 +545,7 @@ class BingwaForegroundService : Service() {
         const val CHANNEL_ID = "sze_bingwa_dispatch"
         const val NOTIFICATION_ID = 1731432
         const val SHORT_WAKELOCK_MS = 25_000L
+        const val VISIBLE_MENU_WAKELOCK_MS = 50_000L
         const val QUEUE_POLL_INTERVAL_SECONDS = 15L
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"

@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -19,15 +22,22 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Hybrid host activity launching the Scanford Zion 5-screen dashboard (served from
  * Cloudflare Worker HTTPS origin):
  * - Applies safe-area WindowInsets padding so nothing overlaps the Redmi 14C status bar or nav bar.
- * - Persists server-issued HttpOnly session cookies via CookieManager.flush() so background polls,
- *   incoming SMS, and WebView restarts never log the operator out (no plaintext JWT in localStorage).
- * - Exposes ScanfordBridge for offline SQLite offer caching, live *144# / SMS airtime balance,
- *   Queue-to-SIM-1 dispatch triggers, and Start/Stop service control.
+ * - Persists auth/session state OUTSIDE volatile WebView memory using BOTH:
+ *   1) Android Keystore-encrypted private SharedPreferences (AES/GCM/NoPadding, allowBackup="false")
+ *   2) Server-issued HttpOnly session cookie flushed via CookieManager.flush()
+ *   so incoming SMS, Activity recreations, or transient 401/sync retries never log the user out.
+ * - Exposes ScanfordBridge for persistent session restore, offline SQLite offer caching,
+ *   live *144# / SMS airtime balance, visible Queue-to-SIM-1 dispatch triggers, and Accessibility status.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -94,7 +104,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = false // Auth uses server-issued HttpOnly session cookie, never localStorage JWT
+            domStorageEnabled = false // Tokens live in Keystore-encrypted native prefs + HttpOnly cookie
             allowFileAccess = false
         }
 
@@ -185,7 +195,88 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun getOrCreateSessionKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getKey(KEYSTORE_ALIAS, null)
+        if (existing is SecretKey) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun encryptSessionValue(plaintext: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSessionKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+    }
+
+    private fun decryptSessionValue(encoded: String): String? {
+        return try {
+            val parts = encoded.split(":")
+            if (parts.size != 2) return null
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSessionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     inner class ScanfordBridge {
+        @JavascriptInterface
+        fun saveSession(token: String?, phone: String?) {
+            val prefs = getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+            if (token.isNullOrBlank()) return
+            try {
+                val payload = JSONObject().apply {
+                    put("token", token)
+                    put("phone", phone ?: "")
+                    put("saved_at", System.currentTimeMillis())
+                }.toString()
+                prefs.edit().putString(KEY_SESSION_BLOB, encryptSessionValue(payload)).apply()
+            } catch (_: Exception) {
+                // fallback if Keystore temporarily unavailable during screen lock
+            }
+        }
+
+        @JavascriptInterface
+        fun getSessionJson(): String {
+            return try {
+                val prefs = getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                val blob = prefs.getString(KEY_SESSION_BLOB, null) ?: return "{}"
+                decryptSessionValue(blob) ?: "{}"
+            } catch (_: Exception) {
+                "{}"
+            }
+        }
+
+        @JavascriptInterface
+        fun clearSession() {
+            try {
+                getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_SESSION_BLOB)
+                    .apply()
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+
+        @JavascriptInterface
+        fun isAccessibilityEnabled(): Boolean = BingwaAccessibilityService.isConnected
+
         @JavascriptInterface
         fun refreshAirtime() {
             val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
@@ -253,5 +344,11 @@ class MainActivity : AppCompatActivity() {
             }
             startForegroundService(intent)
         }
+    }
+
+    companion object {
+        private const val SESSION_PREFS = "sze_session_prefs"
+        private const val KEY_SESSION_BLOB = "enc_session_v1"
+        private const val KEYSTORE_ALIAS = "sze_session_aes_key"
     }
 }

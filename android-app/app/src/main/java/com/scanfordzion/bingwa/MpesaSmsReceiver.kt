@@ -50,13 +50,13 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             appCtx.startForegroundService(pushIntent)
             Log.i("MpesaSmsReceiver", "Parsed airtime balance from SMS: KSh $directBalance")
         } else if (isAirtimeTopUpSms(body)) {
-            // 2) Airtime top-up receipt detected -> trigger silent *144# refresh on SIM 1
+            // 2) Airtime top-up receipt detected -> trigger *144# balance refresh on SIM 1
             val checkIntent = Intent(appCtx, BingwaForegroundService::class.java).apply {
                 action = BingwaForegroundService.ACTION_CHECK_AIRTIME
                 putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, 1)
             }
             appCtx.startForegroundService(checkIntent)
-            Log.i("MpesaSmsReceiver", "Airtime top-up SMS detected; triggering silent *144# check on SIM 1")
+            Log.i("MpesaSmsReceiver", "Airtime top-up SMS detected; triggering *144# check on SIM 1")
             if (!isMpesa) return
         }
 
