@@ -84,28 +84,74 @@ function getDeviceSyncToken(env) {
   return getEnvString(env, "DEVICE_SYNC_TOKEN");
 }
 
+const SESSION_COOKIE_NAME = "sze_session";
+const SESSION_TTL_SECONDS = 604800; // 7 days so background polls never expire active sessions prematurely
+
+function parseCookies(request) {
+  const raw = request.headers.get("Cookie") || "";
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function buildSessionCookieHeader(request, token, maxAgeSeconds = SESSION_TTL_SECONDS) {
+  let isHttps = false;
+  try {
+    isHttps = new URL(request.url).protocol === "https:";
+  } catch {
+    isHttps = false;
+  }
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token || "")}`,
+    "Path=/",
+    "HttpOnly",
+    `Max-Age=${maxAgeSeconds}`
+  ];
+  if (isHttps) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  return parts.join("; ");
+}
+
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const allowedOrigin = getAllowedOrigin(env);
   const headers = {
     "Vary": "Origin",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id"
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id, X-Requested-With"
   };
 
   if (origin && allowedOrigin && origin === allowedOrigin) {
     headers["Access-Control-Allow-Origin"] = allowedOrigin;
+    headers["Access-Control-Allow-Credentials"] = "true";
   }
   return headers;
 }
 
-function jsonResponse(request, env, payload, status = 200) {
+function jsonResponse(request, env, payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      ...getCorsHeaders(request, env)
+      ...getCorsHeaders(request, env),
+      ...extraHeaders
     }
   });
 }
@@ -166,7 +212,7 @@ async function importHmacKey(secret) {
   );
 }
 
-async function signJwt(payload, env, ttlSeconds = 43200) {
+async function signJwt(payload, env, ttlSeconds = SESSION_TTL_SECONDS) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
   const body = base64UrlEncode(
@@ -347,18 +393,39 @@ async function readJson(request) {
   return JSON.parse(text);
 }
 
+function isSafeCookieOrigin(request, env) {
+  const method = request.method;
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  if (request.headers.get("X-Requested-With") === "ScanfordZion") return true;
+  const origin = request.headers.get("Origin") || "";
+  if (!origin) return false;
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (origin === reqOrigin) return true;
+  } catch {
+    // ignore
+  }
+  const allowed = getAllowedOrigin(env);
+  return Boolean(allowed && origin === allowed);
+}
+
 async function authenticateRequest(request, env) {
   const auth = request.headers.get("Authorization") || "";
-  if (!auth.startsWith("Bearer ")) return null;
-  const token = auth.slice(7).trim();
-  if (!token) return null;
-
-  const deviceSyncToken = getDeviceSyncToken(env);
-  if (deviceSyncToken && timingSafeEqual(token, deviceSyncToken)) {
-    return { role: "device", deviceId: request.headers.get("X-Device-Id") || "redmi-14c" };
+  if (auth.startsWith("Bearer ")) {
+    const token = auth.slice(7).trim();
+    if (!token) return null;
+    const deviceSyncToken = getDeviceSyncToken(env);
+    if (deviceSyncToken && timingSafeEqual(token, deviceSyncToken)) {
+      return { role: "device", deviceId: request.headers.get("X-Device-Id") || "redmi-14c" };
+    }
+    return verifyJwt(token, env);
   }
 
-  return verifyJwt(token, env);
+  const cookies = parseCookies(request);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (!cookieToken) return null;
+  if (!isSafeCookieOrigin(request, env)) return null;
+  return verifyJwt(cookieToken, env);
 }
 
 function hasD1(env) {
@@ -671,10 +738,15 @@ async function loadSettingsMap(env) {
       out[row.key] = row.value === "true";
     } else if (["wake_lock_seconds", "max_retries"].includes(row.key)) {
       out[row.key] = Number(row.value);
+    } else if (row.key === "airtime_balance_kes") {
+      const parsedBal = Number(row.value);
+      out.airtime_balance_kes = Number.isFinite(parsedBal) && parsedBal >= 0 ? parsedBal : null;
     } else if (!["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "ussd_execution_line_sub_id"].includes(row.key)) {
       out[row.key] = row.value;
     }
   }
+  if (out.airtime_balance_kes === undefined) out.airtime_balance_kes = null;
+  if (out.airtime_last_checked_at === undefined) out.airtime_last_checked_at = null;
   out.active_sim_data = SINGLE_SIM_SLOT;
   out.active_sim_tunukiwa = SINGLE_SIM_SLOT;
   out.ussd_execution_line_sim = SINGLE_SIM_SLOT;
@@ -804,11 +876,19 @@ async function handleApi(request, env, url) {
     let schemaError = null;
     let masterEnabled = true;
     let offerCount = null;
+    let airtimeBalanceKes = null;
+    let airtimeLastCheckedAt = null;
     if (dbCheck.d1) {
       try {
         await ensureD1Schema(env);
         const val = await getSetting(env, "master_enabled");
         if (val !== null) masterEnabled = val === "true";
+        const balRaw = await getSetting(env, "airtime_balance_kes");
+        if (balRaw !== null) {
+          const parsedBal = Number(balRaw);
+          if (Number.isFinite(parsedBal) && parsedBal >= 0) airtimeBalanceKes = parsedBal;
+        }
+        airtimeLastCheckedAt = await getSetting(env, "airtime_last_checked_at");
         const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
         offerCount = Number(oc?.cnt ?? 0);
       } catch (err) {
@@ -832,6 +912,8 @@ async function handleApi(request, env, url) {
       dialing_line: "0181678731",
       offer_count: offerCount,
       master_enabled: masterEnabled,
+      airtime_balance_kes: airtimeBalanceKes,
+      airtime_last_checked_at: airtimeLastCheckedAt,
       active_window: getCurrentEatWindow(),
       daraja_configured: daraja.configured,
       daraja_base_url: daraja.baseUrl,
@@ -911,7 +993,13 @@ async function handleApi(request, env, url) {
       return sendError(request, env, 409, "Admin account has already been claimed.");
     }
     const token = await signJwt({ role: "admin", phone: normalizedPhone }, env);
-    return jsonResponse(request, env, { status: "OK", role: "admin", phone: normalizedPhone, token }, 201);
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", role: "admin", phone: normalizedPhone, token },
+      201,
+      { "Set-Cookie": buildSessionCookieHeader(request, token) }
+    );
   }
 
   // Admin Login
@@ -965,7 +1053,23 @@ async function handleApi(request, env, url) {
     }
 
     const token = await signJwt({ role: "admin", phone: resolvedPhone }, env);
-    return jsonResponse(request, env, { status: "OK", token, role: "admin", phone: resolvedPhone });
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", token, role: "admin", phone: resolvedPhone },
+      200,
+      { "Set-Cookie": buildSessionCookieHeader(request, token) }
+    );
+  }
+
+  if (path === "/api/admin/logout" && method === "POST") {
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", logged_out: true },
+      200,
+      { "Set-Cookie": buildSessionCookieHeader(request, "", 0) }
+    );
   }
 
   // Public Daraja C2B Validation & Confirmation
@@ -1200,6 +1304,43 @@ async function handleApi(request, env, url) {
 
         const claimed = await claimTransId(env, transId, `sms:${deviceId}`);
         if (!claimed) {
+          // Allow existing queued/dialing orders to advance status instead of dropping progression as a duplicate
+          const existing = await env.DB.prepare("SELECT id, status, sync_state FROM orders WHERE trans_id = ? LIMIT 1")
+            .bind(transId)
+            .first();
+          if (
+            existing &&
+            ["queued", "dialing"].includes(existing.status) &&
+            ["dialing", "fulfilled", "failed", "manual_review"].includes(validStatus) &&
+            validStatus !== existing.status
+          ) {
+            await env.DB.prepare(
+              `UPDATE orders
+               SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, last_error = ?,
+                   sync_state = 'synced', source_device = ?, updated_at = datetime('now')
+               WHERE id = ?`
+            )
+              .bind(
+                validStatus,
+                validChannel,
+                itemSim,
+                execLine,
+                item.last_error ? String(item.last_error).slice(0, 300) : null,
+                deviceId,
+                existing.id
+              )
+              .run();
+            synced += 1;
+            await logSyncEvent(env, {
+              transId,
+              deviceId,
+              direction: "device_to_d1",
+              syncState: "synced",
+              executionLine: execLine,
+              message: `Order ${transId} transitioned ${existing.status} -> ${validStatus} via ${execLine}${item.last_error ? ` (${String(item.last_error).slice(0, 120)})` : ""}`
+            });
+            continue;
+          }
           duplicates += 1;
           await logSyncEvent(env, {
             transId,
@@ -1264,6 +1405,94 @@ async function handleApi(request, env, url) {
     }
 
     return jsonResponse(request, env, { status: "OK", synced, duplicates, failed, device_id: deviceId });
+  }
+
+  // Explicit Queue-to-SIM-1 status transition endpoint (Queued -> Dispatching/dialing -> Fulfilled/Failed)
+  if (path === "/api/device/orders/status" && method === "POST") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const transId = String(body.trans_id || "").trim().toUpperCase();
+    const orderId = body.order_id !== undefined && body.order_id !== null ? Number(body.order_id) : null;
+    const nextStatus = String(body.status || "").trim().toLowerCase();
+    if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
+      return sendError(request, env, 400, "Invalid order status.");
+    }
+    const existing = transId
+      ? await env.DB.prepare("SELECT * FROM orders WHERE trans_id = ? LIMIT 1").bind(transId).first()
+      : (orderId ? await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(orderId).first() : null);
+    if (!existing) return sendError(request, env, 404, "Order not found.");
+
+    const allowedTransitions = {
+      queued: ["queued", "dialing", "fulfilled", "failed", "manual_review"],
+      dialing: ["dialing", "fulfilled", "failed", "manual_review", "queued"],
+      failed: ["failed", "queued", "dialing", "fulfilled"],
+      manual_review: ["manual_review", "queued", "dialing", "fulfilled", "failed"],
+      fulfilled: ["fulfilled"]
+    };
+    if (!(allowedTransitions[existing.status] || []).includes(nextStatus)) {
+      return jsonResponse(request, env, { status: "OK", order: existing, unchanged: true });
+    }
+
+    const validChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(body.channel)
+      ? body.channel
+      : (existing.channel || "ussd_single_shot");
+    const settingsMap = await loadSettingsMap(env);
+    const execLine = String(body.execution_line || existing.execution_line || formatExecutionLine(settingsMap, SINGLE_SIM_SLOT)).slice(0, 120);
+    const deviceId = String(body.device_id || user.deviceId || "redmi-14c").slice(0, 80);
+    const lastError = nextStatus === "fulfilled"
+      ? null
+      : (body.last_error !== undefined && body.last_error !== null ? String(body.last_error).slice(0, 300) : existing.last_error);
+
+    await env.DB.prepare(
+      `UPDATE orders
+       SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, last_error = ?,
+           sync_state = 'synced', source_device = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    )
+      .bind(nextStatus, validChannel, SINGLE_SIM_SLOT, execLine, lastError, deviceId, existing.id)
+      .run();
+
+    await logSyncEvent(env, {
+      transId: existing.trans_id,
+      deviceId,
+      direction: "device_to_d1",
+      syncState: "synced",
+      executionLine: execLine,
+      message: `Dispatch ${existing.trans_id}: ${existing.status} -> ${nextStatus} via ${execLine}${lastError ? ` (${lastError.slice(0, 120)})` : ""}`
+    });
+
+    const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(existing.id).first();
+    return jsonResponse(request, env, { status: "OK", order: updated });
+  }
+
+  // Persist live *144# / SMS airtime balance snapshot to D1
+  if (path === "/api/device/airtime" && method === "POST") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const bal = Number(body.balance_kes);
+    if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
+      return sendError(request, env, 400, "Provide a valid non-negative balance_kes.");
+    }
+    const checkedAt = body.checked_at ? String(body.checked_at).slice(0, 64) : new Date().toISOString();
+    const source = String(body.source || "ussd_144").slice(0, 40);
+    await setSetting(env, "airtime_balance_kes", bal.toFixed(2));
+    await setSetting(env, "airtime_last_checked_at", checkedAt);
+    await setSetting(env, "airtime_last_source", source);
+    await logSyncEvent(env, {
+      deviceId: String(body.device_id || user.deviceId || "redmi-14c").slice(0, 80),
+      direction: "device_to_d1",
+      syncState: "synced",
+      executionLine: formatExecutionLine(null, SINGLE_SIM_SLOT),
+      message: `Airtime balance updated: KSh ${bal.toFixed(2)} (${source})`
+    });
+    return jsonResponse(request, env, {
+      status: "OK",
+      airtime_balance_kes: Number(bal.toFixed(2)),
+      airtime_last_checked_at: checkedAt,
+      source
+    });
   }
 
   // Reseller profile
@@ -1344,6 +1573,13 @@ async function handleApi(request, env, url) {
         await setSetting(env, key, Number(body[key]));
       }
     }
+    if (body.airtime_balance_kes !== undefined && body.airtime_balance_kes !== null) {
+      const bal = Number(body.airtime_balance_kes);
+      if (Number.isFinite(bal) && bal >= 0 && bal <= 10000000) {
+        await setSetting(env, "airtime_balance_kes", bal.toFixed(2));
+        await setSetting(env, "airtime_last_checked_at", new Date().toISOString());
+      }
+    }
     // Single-SIM lock: always persist SIM 1 (sub-1, 0181678731) to D1
     await setSetting(env, "active_sim_data", SINGLE_SIM_SLOT);
     await setSetting(env, "active_sim_tunukiwa", SINGLE_SIM_SLOT);
@@ -1385,6 +1621,7 @@ async function handleApi(request, env, url) {
       total_orders: 0,
       fulfilled: 0,
       queued: 0,
+      dialing: 0,
       failed: 0,
       manual_review: 0,
       revenue_kes: 0,
@@ -1404,6 +1641,7 @@ async function handleApi(request, env, url) {
              COUNT(*) AS total_orders,
              SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
              SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
+             SUM(CASE WHEN status = 'dialing' THEN 1 ELSE 0 END) AS dialing,
              SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
              SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
              SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
@@ -1428,6 +1666,7 @@ async function handleApi(request, env, url) {
             total_orders: Number(agg.total_orders || 0),
             fulfilled: Number(agg.fulfilled || 0),
             queued: Number(agg.queued || 0),
+            dialing: Number(agg.dialing || 0),
             failed: Number(agg.failed || 0),
             manual_review: Number(agg.manual_review || 0),
             revenue_kes: rev,
@@ -1518,6 +1757,7 @@ async function handleApi(request, env, url) {
     const settings = await loadSettingsMap(env);
     const execSim = SINGLE_SIM_SLOT;
     const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
+    await claimTransId(env, transId, "admin_quick_bf");
     const res = await env.DB.prepare(
       `INSERT INTO orders
        (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)

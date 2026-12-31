@@ -135,11 +135,18 @@ class UssdDispatcher(private val context: Context) {
     }
 
     companion object {
+        private val AIRTIME_EXPLICIT_REGEX = Regex(
+            """(?:airtime|credit)\s+balance(?:\s+is)?[:\s]*(?:Ksh|KSh|Shs?|KES)?\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)""",
+            RegexOption.IGNORE_CASE
+        )
         private val BALANCE_REGEX = Regex("""(?:Ksh|KSh|Shs?|KES)\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         private val BAL_ALT_REGEX = Regex("""balance(?:\s+is)?[:\s]+([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
 
         fun parseAirtimeBalance(responseText: String): Double? {
-            val match = BALANCE_REGEX.find(responseText) ?: BAL_ALT_REGEX.find(responseText) ?: return null
+            val match = AIRTIME_EXPLICIT_REGEX.find(responseText)
+                ?: BAL_ALT_REGEX.find(responseText)
+                ?: BALANCE_REGEX.find(responseText)
+                ?: return null
             return match.groupValues[1].replace(",", "").toDoubleOrNull()
         }
     }

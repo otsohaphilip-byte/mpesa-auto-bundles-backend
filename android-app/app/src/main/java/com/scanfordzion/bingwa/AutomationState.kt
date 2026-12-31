@@ -19,7 +19,9 @@ object AutomationState {
     private const val KEY_LAST_SMS_MS = "last_sms_heartbeat_ms"
     private const val KEY_LAST_C2B_MS = "last_c2b_poll_ms"
     private const val KEY_AIRTIME_BALANCE = "airtime_balance_text"
+    private const val KEY_AIRTIME_BALANCE_KES = "airtime_balance_kes"
     private const val KEY_AIRTIME_CHECKED_MS = "airtime_balance_checked_ms"
+    private const val KEY_AIRTIME_CHECKED_ISO = "airtime_balance_checked_iso"
     private const val KEY_SMS_RECEIVER_ACTIVE = "sms_receiver_active"
     private const val KEY_LAST_TEST_LOG = "last_test_ussd_log"
     private const val KEY_RECOVERY_REASON = "sms_recovery_reason"
@@ -118,8 +120,16 @@ object AutomationState {
     fun getAirtimeBalance(context: Context): String =
         prefs(context).getString(KEY_AIRTIME_BALANCE, "") ?: ""
 
+    fun getAirtimeBalanceKes(context: Context): Double? {
+        val raw = prefs(context).getString(KEY_AIRTIME_BALANCE_KES, null) ?: return null
+        return raw.toDoubleOrNull()?.takeIf { it >= 0.0 }
+    }
+
     fun getAirtimeLastCheckedMs(context: Context): Long =
         prefs(context).getLong(KEY_AIRTIME_CHECKED_MS, 0L)
+
+    fun getAirtimeLastCheckedIso(context: Context): String? =
+        prefs(context).getString(KEY_AIRTIME_CHECKED_ISO, null)?.takeIf { it.isNotBlank() }
 
     fun formatAirtimeLastCheckedLabel(context: Context): String {
         val ts = getAirtimeLastCheckedMs(context)
@@ -139,15 +149,41 @@ object AutomationState {
 
     fun recordAirtimeBalance(context: Context, balanceText: String) {
         val clean = balanceText.trim().take(240)
+        val nowMs = System.currentTimeMillis()
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date(nowMs))
         prefs(context).edit()
             .putString(KEY_AIRTIME_BALANCE, clean)
-            .putLong(KEY_AIRTIME_CHECKED_MS, System.currentTimeMillis())
+            .putLong(KEY_AIRTIME_CHECKED_MS, nowMs)
+            .putString(KEY_AIRTIME_CHECKED_ISO, iso)
             .apply()
         val intent = Intent(ACTION_BALANCE_UPDATED).apply {
             setPackage(context.packageName)
             putExtra(EXTRA_BALANCE, clean)
         }
         context.sendBroadcast(intent)
+    }
+
+    fun recordAirtimeNumeric(context: Context, balanceKes: Double, messageText: String = ""): String {
+        val nowMs = System.currentTimeMillis()
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date(nowMs))
+        val formatted = String.format(Locale.US, "%.2f", balanceKes)
+        val display = messageText.trim().ifBlank { "KSh $formatted" }.take(240)
+        prefs(context).edit()
+            .putString(KEY_AIRTIME_BALANCE, display)
+            .putString(KEY_AIRTIME_BALANCE_KES, formatted)
+            .putLong(KEY_AIRTIME_CHECKED_MS, nowMs)
+            .putString(KEY_AIRTIME_CHECKED_ISO, iso)
+            .apply()
+        val intent = Intent(ACTION_BALANCE_UPDATED).apply {
+            setPackage(context.packageName)
+            putExtra(EXTRA_BALANCE, display)
+        }
+        context.sendBroadcast(intent)
+        return iso
     }
 
     fun getLastTestLog(context: Context): String = prefs(context).getString(KEY_LAST_TEST_LOG, "") ?: ""

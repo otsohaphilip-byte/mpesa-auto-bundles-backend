@@ -64,16 +64,57 @@ function getJwtSecret() {
   return getEnvString("JWT_SECRET") || EPHEMERAL_JWT_SECRET;
 }
 
+const SESSION_COOKIE_NAME = "sze_session";
+const SESSION_TTL_SECONDS = 604800; // 7 days
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || "";
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(req, res, token, maxAgeSeconds = SESSION_TTL_SECONDS) {
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http").split(",")[0].trim().toLowerCase();
+  const isHttps = proto === "https" || req.secure;
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token || "")}`,
+    "Path=/",
+    "HttpOnly",
+    `Max-Age=${maxAgeSeconds}`
+  ];
+  if (isHttps) {
+    parts.push("Secure", "SameSite=None", "Partitioned");
+  } else {
+    parts.push("SameSite=Lax");
+  }
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+
 // Strict CORS: never send wildcard '*' on authenticated endpoints.
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   const allowedOrigin = process.env.ALLOWED_ORIGIN || "";
   if (origin && allowedOrigin && origin === allowedOrigin) {
     res.header("Access-Control-Allow-Origin", allowedOrigin);
+    res.header("Access-Control-Allow-Credentials", "true");
     res.header("Vary", "Origin");
   }
   res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id, X-Requested-With");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
@@ -310,15 +351,32 @@ function matchOfferByAmount(amount) {
   );
 }
 
+function isSafeCookieOrigin(req) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return true;
+  if (req.headers["x-requested-with"] === "ScanfordZion") return true;
+  const origin = req.headers.origin || "";
+  if (!origin) return false;
+  const host = req.get("host") || "";
+  if (host && (origin === `http://${host}` || origin === `https://${host}`)) return true;
+  const allowed = process.env.ALLOWED_ORIGIN || "";
+  return Boolean(allowed && origin === allowed);
+}
+
 function authenticate(req, res, next) {
   const auth = req.headers.authorization || "";
-  if (!auth.startsWith("Bearer ")) return sendError(res, 401, "Authentication required.");
-  const token = auth.slice(7).trim();
-  if (!token) return sendError(res, 401, "Authentication required.");
-
-  if (process.env.DEVICE_SYNC_TOKEN && process.env.DEVICE_SYNC_TOKEN.trim() && timingSafeEqualStr(token, process.env.DEVICE_SYNC_TOKEN.trim())) {
-    req.user = { role: "device", deviceId: req.headers["x-device-id"] || "redmi-14c" };
-    return next();
+  let token = "";
+  if (auth.startsWith("Bearer ")) {
+    token = auth.slice(7).trim();
+    if (!token) return sendError(res, 401, "Authentication required.");
+    if (process.env.DEVICE_SYNC_TOKEN && process.env.DEVICE_SYNC_TOKEN.trim() && timingSafeEqualStr(token, process.env.DEVICE_SYNC_TOKEN.trim())) {
+      req.user = { role: "device", deviceId: req.headers["x-device-id"] || "redmi-14c" };
+      return next();
+    }
+  } else {
+    const cookies = parseCookies(req);
+    token = cookies[SESSION_COOKIE_NAME] || "";
+    if (!token) return sendError(res, 401, "Authentication required.");
+    if (!isSafeCookieOrigin(req)) return sendError(res, 403, "Invalid request origin.");
   }
 
   try {
@@ -372,6 +430,8 @@ app.get(["/health", "/api/status", "/api/health"], async (req, res) => {
     dialing_line: store.settings.dialing_line_phone || "0181678731",
     offer_count: store.offers.length,
     master_enabled: Boolean(store.settings.master_enabled),
+    airtime_balance_kes: typeof store.settings.airtime_balance_kes === "number" ? store.settings.airtime_balance_kes : null,
+    airtime_last_checked_at: store.settings.airtime_last_checked_at || null,
     active_window: getCurrentEatWindow(),
     daraja_configured: daraja.configured,
     daraja_ok: daraja.ok,
@@ -416,7 +476,8 @@ app.post("/api/admin/bootstrap", (req, res) => {
   }
   store.adminPhoneOverride = normalized;
   store.adminPasswordHash = hashPassword(password);
-  const token = jwt.sign({ role: "admin", phone: normalized }, getJwtSecret(), { expiresIn: "12h" });
+  const token = jwt.sign({ role: "admin", phone: normalized }, getJwtSecret(), { expiresIn: SESSION_TTL_SECONDS });
+  setSessionCookie(req, res, token);
   logSync(null, "local-preview", "admin_action", "synced", "Claimed initial admin password");
   res.status(201).json({ status: "OK", role: "admin", phone: normalized, token });
 });
@@ -456,8 +517,14 @@ app.post("/api/admin/login", (req, res) => {
   }
 
   if (!authorized) return sendError(res, 401, "Invalid administrator credentials.");
-  const token = jwt.sign({ role: "admin", phone: resolvedPhone }, getJwtSecret(), { expiresIn: "12h" });
+  const token = jwt.sign({ role: "admin", phone: resolvedPhone }, getJwtSecret(), { expiresIn: SESSION_TTL_SECONDS });
+  setSessionCookie(req, res, token);
   res.json({ status: "OK", role: "admin", phone: resolvedPhone, token });
+});
+
+app.post("/api/admin/logout", (req, res) => {
+  setSessionCookie(req, res, "", 0);
+  res.json({ status: "OK", logged_out: true });
 });
 
 // Daraja C2B public callbacks with TransID idempotency
@@ -573,7 +640,35 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
     try {
       const transId = String(item.trans_id || "").trim().toUpperCase();
       if (!transId) { failed += 1; continue; }
-      if (!claimTransId(transId) || store.orders.some((o) => o.trans_id === transId)) {
+      const validStatus = ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued";
+      const validChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot";
+      const itemSim = SINGLE_SIM_SLOT;
+      const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
+      const existing = store.orders.find((o) => o.trans_id === transId);
+      if (existing) {
+        if (
+          ["queued", "dialing"].includes(existing.status) &&
+          ["dialing", "fulfilled", "failed", "manual_review"].includes(validStatus) &&
+          validStatus !== existing.status
+        ) {
+          const prev = existing.status;
+          existing.status = validStatus;
+          existing.channel = validChannel;
+          existing.sim_slot = itemSim;
+          existing.execution_line = execLine;
+          existing.last_error = validStatus === "fulfilled" ? null : (item.last_error ? String(item.last_error).slice(0, 300) : existing.last_error);
+          existing.sync_state = "synced";
+          existing.source_device = deviceId;
+          existing.updated_at = new Date().toISOString();
+          synced += 1;
+          logSync(transId, deviceId, "device_to_d1", "synced", `Order ${transId} transitioned ${prev} -> ${validStatus}`, execLine);
+          continue;
+        }
+        duplicates += 1;
+        logSync(transId, deviceId, "device_to_d1", "duplicate_ignored", `Duplicate TransID ${transId} blocked by dedup_transids (C2B/SMS)`);
+        continue;
+      }
+      if (!claimTransId(transId)) {
         duplicates += 1;
         logSync(transId, deviceId, "device_to_d1", "duplicate_ignored", `Duplicate TransID ${transId} blocked by dedup_transids (C2B/SMS)`);
         continue;
@@ -584,8 +679,6 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
         : matchOfferByAmount(amount);
-      const itemSim = SINGLE_SIM_SLOT;
-      const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
       store.orders.unshift({
         id: store.nextOrderId++,
         order_reference: `DEV-${transId}`,
@@ -599,8 +692,8 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
         sim_slot: itemSim,
         ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
-        status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",
-        channel: ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot",
+        status: validStatus,
+        channel: validChannel,
         sync_state: "synced",
         execution_line: execLine,
         retry_count: 0,
@@ -616,6 +709,50 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
     }
   }
   res.json({ status: "OK", synced, duplicates, failed, device_id: deviceId });
+});
+
+app.post("/api/device/orders/status", authenticate, requireDeviceOrAdmin, (req, res) => {
+  const body = req.body || {};
+  const transId = String(body.trans_id || "").trim().toUpperCase();
+  const orderId = body.order_id !== undefined && body.order_id !== null ? Number(body.order_id) : null;
+  const nextStatus = String(body.status || "").trim().toLowerCase();
+  if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
+    return sendError(res, 400, "Invalid order status.");
+  }
+  const existing = transId
+    ? store.orders.find((o) => o.trans_id === transId)
+    : (orderId ? store.orders.find((o) => o.id === orderId) : null);
+  if (!existing) return sendError(res, 404, "Order not found.");
+
+  const prev = existing.status;
+  existing.status = nextStatus;
+  if (["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(body.channel)) {
+    existing.channel = body.channel;
+  }
+  existing.sim_slot = SINGLE_SIM_SLOT;
+  existing.execution_line = String(body.execution_line || existing.execution_line || formatExecutionLine()).slice(0, 120);
+  existing.last_error = nextStatus === "fulfilled"
+    ? null
+    : (body.last_error !== undefined && body.last_error !== null ? String(body.last_error).slice(0, 300) : existing.last_error);
+  existing.sync_state = "synced";
+  existing.source_device = String(body.device_id || req.user.deviceId || "redmi-14c").slice(0, 80);
+  existing.updated_at = new Date().toISOString();
+  logSync(existing.trans_id, existing.source_device, "device_to_d1", "synced", `Dispatch ${existing.trans_id}: ${prev} -> ${nextStatus}`, existing.execution_line);
+  res.json({ status: "OK", order: existing });
+});
+
+app.post("/api/device/airtime", authenticate, requireDeviceOrAdmin, (req, res) => {
+  const bal = Number(req.body?.balance_kes);
+  if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
+    return sendError(res, 400, "Provide a valid non-negative balance_kes.");
+  }
+  const checkedAt = req.body?.checked_at ? String(req.body.checked_at).slice(0, 64) : new Date().toISOString();
+  const source = String(req.body?.source || "ussd_144").slice(0, 40);
+  store.settings.airtime_balance_kes = Number(bal.toFixed(2));
+  store.settings.airtime_last_checked_at = checkedAt;
+  store.settings.airtime_last_source = source;
+  logSync(null, String(req.body?.device_id || req.user.deviceId || "redmi-14c").slice(0, 80), "device_to_d1", "synced", `Airtime balance updated: KSh ${bal.toFixed(2)} (${source})`, formatExecutionLine());
+  res.json({ status: "OK", airtime_balance_kes: store.settings.airtime_balance_kes, airtime_last_checked_at: checkedAt, source });
 });
 
 // Protected offers
@@ -650,6 +787,13 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
+  if (body.airtime_balance_kes !== undefined && body.airtime_balance_kes !== null) {
+    const bal = Number(body.airtime_balance_kes);
+    if (Number.isFinite(bal) && bal >= 0 && bal <= 10000000) {
+      store.settings.airtime_balance_kes = Number(bal.toFixed(2));
+      store.settings.airtime_last_checked_at = new Date().toISOString();
+    }
+  }
   // Single-SIM lock: SIM 1 (sub-1, 0181678731)
   store.settings.active_sim_data = SINGLE_SIM_SLOT;
   store.settings.active_sim_tunukiwa = SINGLE_SIM_SLOT;
@@ -710,6 +854,7 @@ app.get("/api/admin/overview", authenticate, requireAdmin, async (req, res) => {
       total_orders: store.orders.length,
       fulfilled: fulfilled.length,
       queued: store.orders.filter((o) => o.status === "queued").length,
+      dialing: store.orders.filter((o) => o.status === "dialing").length,
       failed: store.orders.filter((o) => o.status === "failed").length,
       manual_review: store.orders.filter((o) => o.status === "manual_review").length,
       revenue_kes: revenue,
@@ -775,6 +920,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
+  claimTransId(transId);
   store.orders.unshift(order);
   logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`, execLine);
   res.status(201).json({ status: "OK", order, ussd: expanded, execution_line: execLine });

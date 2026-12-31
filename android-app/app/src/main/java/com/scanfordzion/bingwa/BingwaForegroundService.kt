@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -14,20 +16,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Persistent foreground worker hardened for Redmi 14C / HyperOS:
- * - Default dialing line: SIM 1 (0181678731)
- * - Acquires SHORT partial WakeLocks strictly during active USSD/airtime/sync execution and releases in finally.
- * - Syncs offline SQLite orders to Cloudflare D1 (/api/device/sync) whenever connectivity returns.
- * - Supports silent *144# airtime balance refresh and Start/Stop dispatch toggling.
+ * - Hard-locked execution line: SIM 1 (sub-1, 0181678731)
+ * - Polls GET /api/device/orders every 15s for server-queued orders (Quick BF, Daraja C2B, retries)
+ *   and runs real Queued -> Dispatching (dialing) -> Fulfilled/Failed transitions with error reasons.
+ * - Offline resilient: keeps SQLite SMS parsing/dedup/queuing working offline and auto-flushes
+ *   pending (Unsynced) writes via ConnectivityManager.NetworkCallback when connectivity returns.
+ * - Persists live *144# & SMS-parsed airtime balances to AutomationState and /api/device/airtime.
  */
 class BingwaForegroundService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val inFlightTransIds = ConcurrentHashMap.newKeySet<String>()
     private lateinit var db: OrderDatabaseHelper
     private lateinit var dispatcher: UssdDispatcher
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     @Volatile
     private var dispatchEnabled: Boolean = true
 
@@ -35,46 +47,128 @@ class BingwaForegroundService : Service() {
         super.onCreate()
         db = OrderDatabaseHelper(applicationContext)
         dispatcher = UssdDispatcher(applicationContext)
+        dispatchEnabled = AutomationState.isRunning(applicationContext)
         ensureChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Listening for M-Pesa SMS · Till 1731432"))
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification(
+                if (dispatchEnabled) "Active · SIM 1 (0181678731) · Till 1731432"
+                else "Paused · SMS logged locally · Till 1731432"
+            )
+        )
+        registerNetworkAutoFlush()
+        scheduler.scheduleWithFixedDelay(
+            {
+                executor.execute {
+                    syncPendingQueueToCloudflareD1()
+                    if (dispatchEnabled) {
+                        pollServerQueueAndDispatch()
+                    }
+                }
+            },
+            3L,
+            QUEUE_POLL_INTERVAL_SECONDS,
+            TimeUnit.SECONDS
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_DISPATCH -> {
                 dispatchEnabled = true
+                AutomationState.setRunning(applicationContext, true)
                 updateNotification("Active · SIM 1 (0181678731) · Till 1731432")
+                executor.execute {
+                    syncPendingQueueToCloudflareD1()
+                    pollServerQueueAndDispatch()
+                }
             }
             ACTION_STOP_DISPATCH -> {
                 dispatchEnabled = false
+                AutomationState.setRunning(applicationContext, false)
                 updateNotification("Paused · SMS logged locally · Till 1731432")
             }
             ACTION_CHECK_AIRTIME -> {
-                val simSlot = 1
-                executor.execute { checkAirtimeWithShortWakeLock(simSlot) }
+                executor.execute { checkAirtimeWithShortWakeLock(1) }
+            }
+            ACTION_PUSH_AIRTIME -> {
+                val bal = intent.getDoubleExtra(EXTRA_BALANCE_KES, -1.0)
+                val iso = intent.getStringExtra(EXTRA_CHECKED_ISO)
+                val src = intent.getStringExtra(EXTRA_MESSAGE) ?: "sms_parsed"
+                if (bal >= 0.0) {
+                    executor.execute { pushAirtimeToServer(bal, iso, src) }
+                }
             }
             ACTION_PROCESS_ORDER -> {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                val requestedSim = 1
                 val customTemplate = intent.getStringExtra(EXTRA_USSD_TEMPLATE)
                 if (!dispatchEnabled) {
                     Log.i("BingwaFgService", "Dispatch paused; leaving $transId queued locally.")
-                    db.updateStatus(transId, "queued", "ussd_single_shot", "Paused by operator", dispatcher.resolveExecutionLineLabel(requestedSim))
+                    db.updateStatus(
+                        transId,
+                        "queued",
+                        "ussd_single_shot",
+                        "Paused by operator",
+                        dispatcher.resolveExecutionLineLabel(1)
+                    )
                     executor.execute { syncPendingQueueToCloudflareD1() }
                 } else {
-                    executor.execute { processOrderWithShortWakeLock(transId, phone, amount, requestedSim, customTemplate) }
+                    executor.execute { processOrderWithShortWakeLock(transId, phone, amount, customTemplate) }
+                }
+            }
+            ACTION_POLL_AND_DISPATCH -> {
+                executor.execute {
+                    syncPendingQueueToCloudflareD1()
+                    if (dispatchEnabled) {
+                        pollServerQueueAndDispatch()
+                    }
                 }
             }
             ACTION_SYNC_NOW -> {
                 executor.execute { syncPendingQueueToCloudflareD1() }
             }
             else -> {
-                executor.execute { syncPendingQueueToCloudflareD1() }
+                executor.execute {
+                    syncPendingQueueToCloudflareD1()
+                    if (dispatchEnabled) {
+                        pollServerQueueAndDispatch()
+                    }
+                }
             }
         }
         return START_STICKY
+    }
+
+    private fun registerNetworkAutoFlush() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            connectivityManager = cm
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    Log.i("BingwaFgService", "Network restored; auto-flushing Unsynced queue & polling server.")
+                    executor.execute {
+                        syncPendingQueueToCloudflareD1()
+                        val cachedBal = AutomationState.getAirtimeBalanceKes(applicationContext)
+                        if (cachedBal != null) {
+                            pushAirtimeToServer(
+                                cachedBal,
+                                AutomationState.getAirtimeLastCheckedIso(applicationContext),
+                                "cached_reconnect"
+                            )
+                        }
+                        if (dispatchEnabled) {
+                            pollServerQueueAndDispatch()
+                        }
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "NetworkCallback registration failed: ${ex.message}")
+        }
     }
 
     private fun checkAirtimeWithShortWakeLock(simSlot: Int) {
@@ -83,13 +177,23 @@ class BingwaForegroundService : Service() {
         wakeLock.setReferenceCounted(false)
         try {
             wakeLock.acquire(SHORT_WAKELOCK_MS)
-            dispatcher.checkAirtimeBalance(simSlot) { balanceKes, msg ->
+            dispatcher.checkAirtimeBalance(1) { balanceKes, msg ->
+                val checkedIso = if (balanceKes != null && balanceKes >= 0.0) {
+                    val iso = AutomationState.recordAirtimeNumeric(applicationContext, balanceKes, msg)
+                    executor.execute { pushAirtimeToServer(balanceKes, iso, "ussd_144") }
+                    iso
+                } else {
+                    null
+                }
                 val result = Intent(ACTION_AIRTIME_RESULT).apply {
                     setPackage(packageName)
                     if (balanceKes != null) {
                         putExtra(EXTRA_BALANCE_KES, balanceKes)
                     }
                     putExtra(EXTRA_MESSAGE, msg)
+                    if (checkedIso != null) {
+                        putExtra(EXTRA_CHECKED_ISO, checkedIso)
+                    }
                 }
                 sendBroadcast(result)
             }
@@ -100,13 +204,74 @@ class BingwaForegroundService : Service() {
         }
     }
 
+    private fun pollServerQueueAndDispatch() {
+        val baseUrl = BuildConfig.CF_WORKER_BASE_URL.trimEnd('/')
+        val token = BuildConfig.DEVICE_SYNC_TOKEN
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://") || token.isBlank()) {
+            return
+        }
+        try {
+            val conn = (URL("$baseUrl/api/device/orders").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("X-Device-Id", "${Build.MANUFACTURER}-${Build.MODEL}")
+            }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+                AutomationState.recordC2bPollTime(applicationContext)
+                val json = JSONObject(body)
+                val arr = json.optJSONArray("orders") ?: return
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val transId = obj.optString("trans_id", "").trim().uppercase()
+                    val phone = obj.optString("customer_phone", "").trim()
+                    val amount = obj.optDouble("amount", 0.0)
+                    val ussd = obj.optString("ussd_code", "").trim().takeIf { it.isNotEmpty() }
+                    val offerName = obj.optString("offer_name", "Amount KSh $amount")
+                    val execLine = obj.optString("execution_line", "").trim().takeIf { it.isNotEmpty() }
+                    if (transId.isEmpty() || phone.isEmpty() || amount <= 0.0) continue
+                    if (inFlightTransIds.contains(transId)) continue
+
+                    val localOrder = LocalOrder(
+                        transId = transId,
+                        customerPhone = phone,
+                        customerName = obj.optString("customer_name", "").takeIf { it.isNotBlank() },
+                        amount = amount,
+                        offerName = offerName,
+                        ussdCode = ussd,
+                        simSlot = 1,
+                        status = "queued",
+                        channel = obj.optString("channel", "ussd_single_shot"),
+                        syncState = "synced",
+                        executionLine = execLine
+                    )
+                    val shouldDispatch = db.upsertQueuedFromServer(localOrder)
+                    if (shouldDispatch && dispatchEnabled) {
+                        processOrderWithShortWakeLock(transId, phone, amount, ussd)
+                    }
+                }
+            } else {
+                conn.disconnect()
+            }
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "Queue poll deferred (offline): ${ex.message}")
+        }
+    }
+
     private fun processOrderWithShortWakeLock(
         transId: String,
         phone: String,
         amount: Double,
-        simSlot: Int,
         customTemplate: String?
     ) {
+        val cleanTid = transId.trim().uppercase()
+        if (!inFlightTransIds.add(cleanTid)) {
+            Log.i("BingwaFgService", "Order $cleanTid already in flight; skipping duplicate dial.")
+            return
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
@@ -126,36 +291,45 @@ class BingwaForegroundService : Service() {
                 .replace(Regex("""\bBF\b"""), localPhone)
             val executionLine = dispatcher.resolveExecutionLineLabel(resolvedSim)
 
+            // Explicit transition: Queued -> Dispatching (dialing)
+            db.updateStatus(cleanTid, "dialing", "ussd_single_shot", null, executionLine)
+            reportOrderStatusToServer(cleanTid, "dialing", "ussd_single_shot", null, executionLine)
+
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
-                    transId = transId,
+                    transId = cleanTid,
                     customerPhone = phone,
                     customerName = null,
                     amount = amount,
                     offerName = "Amount KSh $amount",
                     ussdCode = ussd,
                     simSlot = resolvedSim,
-                    status = "queued",
+                    status = "dialing",
                     channel = "ussd_single_shot",
                     syncState = "pending_sync",
                     executionLine = executionLine
                 )
             )
             if (routeB.ok) {
-                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null, executionLine)
-                syncPendingQueueToCloudflareD1()
+                db.updateStatus(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
+                inFlightTransIds.remove(cleanTid)
+                reportOrderStatusToServer(cleanTid, "fulfilled", "aggregator_route_b", null, executionLine)
                 return
             }
 
             dispatcher.sendSingleShot(
-                transId = transId,
+                transId = cleanTid,
                 ussdCode = ussd,
                 simSlot = resolvedSim,
                 allowAccessibilityFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         db.updateStatus(transId, "fulfilled", channel, null, executionLine)
-                        executor.execute { syncPendingQueueToCloudflareD1() }
+                        inFlightTransIds.remove(transId)
+                        executor.execute {
+                            reportOrderStatusToServer(transId, "fulfilled", channel, null, executionLine)
+                            syncPendingQueueToCloudflareD1()
+                        }
                     }
 
                     override fun onFailure(
@@ -166,14 +340,99 @@ class BingwaForegroundService : Service() {
                     ) {
                         val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
                         db.updateStatus(transId, "failed", channel, error, executionLine)
-                        executor.execute { syncPendingQueueToCloudflareD1() }
+                        inFlightTransIds.remove(transId)
+                        executor.execute {
+                            reportOrderStatusToServer(transId, "failed", channel, error, executionLine)
+                            syncPendingQueueToCloudflareD1()
+                        }
                     }
                 }
             )
+        } catch (ex: Exception) {
+            val err = ex.message ?: "Unexpected dispatch error"
+            db.updateStatus(cleanTid, "failed", "ussd_single_shot", err, dispatcher.resolveExecutionLineLabel(1))
+            inFlightTransIds.remove(cleanTid)
+            executor.execute {
+                reportOrderStatusToServer(cleanTid, "failed", "ussd_single_shot", err, dispatcher.resolveExecutionLineLabel(1))
+            }
         } finally {
             if (wakeLock.isHeld) {
                 wakeLock.release()
             }
+        }
+    }
+
+    private fun reportOrderStatusToServer(
+        transId: String,
+        status: String,
+        channel: String,
+        lastError: String?,
+        executionLine: String
+    ) {
+        val baseUrl = BuildConfig.CF_WORKER_BASE_URL.trimEnd('/')
+        val token = BuildConfig.DEVICE_SYNC_TOKEN
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://") || token.isBlank()) {
+            return
+        }
+        try {
+            val payload = JSONObject().apply {
+                put("trans_id", transId)
+                put("status", status)
+                put("channel", channel)
+                put("sim_slot", 1)
+                put("execution_line", executionLine)
+                put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
+                if (!lastError.isNullOrBlank()) {
+                    put("last_error", lastError.take(300))
+                }
+            }
+            val conn = (URL("$baseUrl/api/device/orders/status").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) {
+                db.markSyncedExact(transId, status)
+                AutomationState.recordSyncTime(applicationContext)
+                Log.i("BingwaFgService", "Reported $transId -> $status to D1")
+            }
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "Status report for $transId kept Unsynced (offline): ${ex.message}")
+        }
+    }
+
+    private fun pushAirtimeToServer(balanceKes: Double, checkedIso: String?, source: String) {
+        val baseUrl = BuildConfig.CF_WORKER_BASE_URL.trimEnd('/')
+        val token = BuildConfig.DEVICE_SYNC_TOKEN
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://") || token.isBlank()) {
+            return
+        }
+        try {
+            val payload = JSONObject().apply {
+                put("balance_kes", balanceKes)
+                if (!checkedIso.isNullOrBlank()) put("checked_at", checkedIso)
+                put("source", source)
+                put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
+            }
+            val conn = (URL("$baseUrl/api/device/airtime").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+            conn.disconnect()
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "Airtime push deferred (offline): ${ex.message}")
         }
     }
 
@@ -197,7 +456,7 @@ class BingwaForegroundService : Service() {
                         put("amount", o.amount)
                         put("offer_name", o.offerName)
                         put("ussd_code", o.ussdCode ?: "")
-                        put("sim_slot", o.simSlot)
+                        put("sim_slot", 1)
                         put("status", o.status)
                         put("channel", o.channel)
                         put("execution_line", o.executionLine ?: "")
@@ -219,7 +478,10 @@ class BingwaForegroundService : Service() {
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode in 200..299) {
-                db.markSynced(pending.map { it.transId })
+                for (o in pending) {
+                    db.markSyncedExact(o.transId, o.status)
+                }
+                AutomationState.recordSyncTime(applicationContext)
                 Log.i("BingwaFgService", "Synced ${pending.size} orders to Cloudflare D1")
             }
             conn.disconnect()
@@ -251,6 +513,13 @@ class BingwaForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        try {
+            val cb = networkCallback
+            if (cb != null) connectivityManager?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+            // ignore
+        }
+        scheduler.shutdownNow()
         executor.shutdown()
         super.onDestroy()
     }
@@ -259,9 +528,12 @@ class BingwaForegroundService : Service() {
         const val CHANNEL_ID = "sze_bingwa_dispatch"
         const val NOTIFICATION_ID = 1731432
         const val SHORT_WAKELOCK_MS = 25_000L
+        const val QUEUE_POLL_INTERVAL_SECONDS = 15L
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"
+        const val ACTION_POLL_AND_DISPATCH = "com.scanfordzion.bingwa.POLL_AND_DISPATCH"
         const val ACTION_CHECK_AIRTIME = "com.scanfordzion.bingwa.CHECK_AIRTIME"
+        const val ACTION_PUSH_AIRTIME = "com.scanfordzion.bingwa.PUSH_AIRTIME"
         const val ACTION_AIRTIME_RESULT = "com.scanfordzion.bingwa.AIRTIME_RESULT"
         const val ACTION_START_DISPATCH = "com.scanfordzion.bingwa.START_DISPATCH"
         const val ACTION_STOP_DISPATCH = "com.scanfordzion.bingwa.STOP_DISPATCH"
@@ -271,6 +543,7 @@ class BingwaForegroundService : Service() {
         const val EXTRA_SIM_SLOT = "sim_slot"
         const val EXTRA_USSD_TEMPLATE = "ussd_template"
         const val EXTRA_BALANCE_KES = "balance_kes"
+        const val EXTRA_CHECKED_ISO = "checked_iso"
         const val EXTRA_MESSAGE = "message"
     }
 }

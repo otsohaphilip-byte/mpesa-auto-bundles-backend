@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -23,8 +24,10 @@ import org.json.JSONObject
  * Hybrid host activity launching the Scanford Zion 5-screen dashboard (served from
  * Cloudflare Worker HTTPS origin):
  * - Applies safe-area WindowInsets padding so nothing overlaps the Redmi 14C status bar or nav bar.
- * - Keeps domStorageEnabled = false so auth tokens remain strictly in JS memory.
- * - Exposes ScanfordBridge for offline SQLite offer caching, silent *144# airtime check, and Start/Stop service control.
+ * - Persists server-issued HttpOnly session cookies via CookieManager.flush() so background polls,
+ *   incoming SMS, and WebView restarts never log the operator out (no plaintext JWT in localStorage).
+ * - Exposes ScanfordBridge for offline SQLite offer caching, live *144# / SMS airtime balance,
+ *   Queue-to-SIM-1 dispatch triggers, and Start/Stop service control.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -41,9 +44,14 @@ class MainActivity : AppCompatActivity() {
                 "null"
             }
             val msg = JSONObject.quote(intent.getStringExtra(BingwaForegroundService.EXTRA_MESSAGE) ?: "")
+            val checkedIso = intent.getStringExtra(BingwaForegroundService.EXTRA_CHECKED_ISO)
+            val isoArg = if (!checkedIso.isNullOrBlank()) JSONObject.quote(checkedIso) else "null"
             runOnUiThread {
                 if (::webView.isInitialized) {
-                    webView.evaluateJavascript("window.onAirtimeBalance && window.onAirtimeBalance($balArg, $msg);", null)
+                    webView.evaluateJavascript(
+                        "window.onAirtimeBalance && window.onAirtimeBalance($balArg, $msg, $isoArg);",
+                        null
+                    )
                 }
             }
         }
@@ -86,9 +94,14 @@ class MainActivity : AppCompatActivity() {
 
         webView.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = false // Keep auth tokens strictly in memory
+            domStorageEnabled = false // Auth uses server-issued HttpOnly session cookie, never localStorage JWT
             allowFileAccess = false
         }
+
+        // Persist HttpOnly session cookie across backgrounding/process restarts.
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
 
         webView.addJavascriptInterface(ScanfordBridge(), "ScanfordBridge")
 
@@ -105,6 +118,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                CookieManager.getInstance().flush()
                 // Root container already applies native safe-area insets so keep WebView CSS var at 0px to avoid double-padding.
                 view?.evaluateJavascript(
                     "document.documentElement.style.setProperty('--sat','0px');document.documentElement.style.setProperty('--sab','0px');",
@@ -136,6 +150,32 @@ class MainActivity : AppCompatActivity() {
         startForegroundService(Intent(this, BingwaForegroundService::class.java))
     }
 
+    override fun onResume() {
+        super.onResume()
+        val intent = Intent(this, BingwaForegroundService::class.java).apply {
+            action = BingwaForegroundService.ACTION_SYNC_NOW
+        }
+        startForegroundService(intent)
+    }
+
+    override fun onPause() {
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+            // ignore
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+            // ignore
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         try {
             unregisterReceiver(airtimeReceiver)
@@ -153,6 +193,22 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, 1)
             }
             startForegroundService(intent)
+        }
+
+        @JavascriptInterface
+        fun getLastAirtimeJson(): String {
+            return try {
+                val bal = AutomationState.getAirtimeBalanceKes(this@MainActivity)
+                val checkedMs = AutomationState.getAirtimeLastCheckedMs(this@MainActivity)
+                val checkedIso = AutomationState.getAirtimeLastCheckedIso(this@MainActivity)
+                JSONObject().apply {
+                    if (bal != null) put("balance_kes", bal)
+                    put("checked_ms", checkedMs)
+                    if (!checkedIso.isNullOrBlank()) put("checked_iso", checkedIso)
+                }.toString()
+            } catch (_: Exception) {
+                "{}"
+            }
         }
 
         @JavascriptInterface
@@ -178,6 +234,14 @@ class MainActivity : AppCompatActivity() {
         fun setServiceRunning(running: Boolean) {
             val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                 action = if (running) BingwaForegroundService.ACTION_START_DISPATCH else BingwaForegroundService.ACTION_STOP_DISPATCH
+            }
+            startForegroundService(intent)
+        }
+
+        @JavascriptInterface
+        fun triggerDispatchQueue() {
+            val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
+                action = BingwaForegroundService.ACTION_POLL_AND_DISPATCH
             }
             startForegroundService(intent)
         }

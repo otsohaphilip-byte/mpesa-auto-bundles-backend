@@ -29,12 +29,12 @@ html = html.replaceAll('src="/app-logo.png"', 'src="./app-logo.png"');
 // admin.html natively routes API requests via resolveApiBaseUrl() (AndroidBridge.getWorkerBaseUrl() / live Worker on file://).
 // Keep a guard here so builds remain idempotent without double-patching.
 if (!html.includes("function resolveApiBaseUrl()")) {
-  const apiTarget = 'const res = await fetch(path, { ...options, headers });';
+  const apiTarget = 'const res = await fetch(path, { credentials: "include", ...options, headers });';
   const apiReplacement = `const _apiOrigin = (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function")
       ? String(window.AndroidBridge.getWorkerBaseUrl() || "").replace(/\\/+$/, "")
       : "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
     const _fullUrl = /^https?:\\/\\//i.test(path) ? path : (_apiOrigin + (path.startsWith("/") ? path : "/" + path));
-    const res = await fetch(_fullUrl, { ...options, headers });`;
+    const res = await fetch(_fullUrl, { credentials: "include", ...options, headers });`;
   if (!html.includes(apiTarget)) {
     throw new Error("Could not find api() fetch line or resolveApiBaseUrl() in admin.html.");
   }

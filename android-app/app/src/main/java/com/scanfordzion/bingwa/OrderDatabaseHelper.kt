@@ -217,6 +217,52 @@ class OrderDatabaseHelper(context: Context) :
         return null
     }
 
+    /**
+     * Upserts a server-queued order (e.g. Quick BF or Daraja C2B) into local SQLite.
+     * Returns true when the order should be dispatched now on SIM 1, false if already in progress/done.
+     */
+    fun upsertQueuedFromServer(order: LocalOrder): Boolean {
+        val cleanTid = order.transId.trim().uppercase()
+        if (cleanTid.isEmpty()) return false
+        val existingStatus = getOrderStatus(cleanTid)
+        if (existingStatus != null) {
+            return existingStatus == "queued"
+        }
+        claimTransId(cleanTid, "server_queue")
+        val values = ContentValues().apply {
+            put("trans_id", cleanTid)
+            put("customer_phone", order.customerPhone)
+            put("customer_name", order.customerName)
+            put("amount", order.amount)
+            put("offer_name", order.offerName)
+            put("ussd_code", order.ussdCode)
+            put("sim_slot", 1)
+            put("status", "queued")
+            put("channel", order.channel)
+            put("sync_state", "synced")
+            put("last_error", order.lastError)
+            put("execution_line", order.executionLine)
+            put("created_at", System.currentTimeMillis())
+        }
+        val row = writableDatabase.insertWithOnConflict(
+            "local_orders",
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
+        return row != -1L
+    }
+
+    fun getOrderStatus(transId: String): String? {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT status FROM local_orders WHERE trans_id = ? LIMIT 1",
+            arrayOf(transId.trim().uppercase())
+        )
+        cursor.use { c ->
+            return if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
     fun updateStatus(
         transId: String,
         status: String,
@@ -238,6 +284,16 @@ class OrderDatabaseHelper(context: Context) :
             values,
             "trans_id = ?",
             arrayOf(transId.trim().uppercase())
+        )
+    }
+
+    fun markSyncedExact(transId: String, expectedStatus: String) {
+        val values = ContentValues().apply { put("sync_state", "synced") }
+        writableDatabase.update(
+            "local_orders",
+            values,
+            "trans_id = ? AND status = ?",
+            arrayOf(transId.trim().uppercase(), expectedStatus)
         )
     }
 

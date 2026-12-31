@@ -787,7 +787,10 @@
             <h2 class="page-title">Orders & Dispatch Control</h2>
             <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SQLite and Cloudflare D1.</p>
           </div>
-          <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="dispatchQueueBtn">Dispatch Queue (SIM 1)</button>
+            <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
+          </div>
         </div>
 
         <div class="glass panel master-hero" style="margin-bottom:16px;">
@@ -830,16 +833,17 @@
               <div class="segmented" id="orderStatusTabs">
                 <button class="seg-btn active" data-status="all">All</button>
                 <button class="seg-btn" data-status="queued">Queued</button>
+                <button class="seg-btn" data-status="dialing">Dispatching</button>
                 <button class="seg-btn" data-status="fulfilled">Fulfilled</button>
                 <button class="seg-btn" data-status="failed">Failed</button>
                 <button class="seg-btn" data-status="manual_review">Review</button>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; flex:1; justify-content:flex-end;">
-                <select id="orderSyncFilter" class="select" style="width:155px; min-height:36px;">
+                <select id="orderSyncFilter" class="select" style="width:165px; min-height:36px;">
                   <option value="all">All sync states</option>
                   <option value="synced">Synced to D1</option>
-                  <option value="pending_sync">Pending sync</option>
-                  <option value="local_only">Local only</option>
+                  <option value="pending_sync">Unsynced (Pending)</option>
+                  <option value="local_only">Unsynced (Local)</option>
                 </select>
                 <input id="orderSearch" class="input search-box" type="search" placeholder="Search TransID or 07XX...">
               </div>
@@ -1379,9 +1383,13 @@
     offerWindow: "all",
     chartRange: "week",
     chartMetric: "kes",
-    airtimeBalance: 0.09,
-    airtimeHidden: false
+    airtimeBalance: null,
+    airtimeLastCheckedAt: null,
+    airtimeHidden: false,
+    authenticated: false,
+    sessionPhone: ""
   };
+  let pollTimer = null;
 
   const SCREEN_TITLES = {
     home: "Home",
@@ -1448,13 +1456,13 @@
   function statusLabel(status) {
     const map = {
       queued: "Queued",
-      dialing: "Dialing",
+      dialing: "Dispatching",
       fulfilled: "Fulfilled",
       failed: "Failed",
       manual_review: "Manual review",
       synced: "Synced (D1)",
-      pending_sync: "Pending sync",
-      local_only: "Local only",
+      pending_sync: "Unsynced",
+      local_only: "Unsynced",
       duplicate_ignored: "Duplicate skipped",
       ussd_single_shot: "USSD BF",
       accessibility_fallback: "Accessibility",
@@ -1488,24 +1496,93 @@
     el.className = "banner " + (isError ? "banner-error" : "banner-ok");
   }
 
+  function hydrateAirtimeFromBridge() {
+    try {
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.getLastAirtimeJson === "function") {
+        const raw = window.ScanfordBridge.getLastAirtimeJson();
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.balance_kes === "number" && Number.isFinite(parsed.balance_kes) && parsed.balance_kes >= 0) {
+            const bridgeTs = parsed.checked_ms ? Number(parsed.checked_ms) : 0;
+            const curTs = state.airtimeLastCheckedAt ? Date.parse(state.airtimeLastCheckedAt) || 0 : 0;
+            if (state.airtimeBalance === null || bridgeTs >= curTs) {
+              state.airtimeBalance = parsed.balance_kes;
+              if (parsed.checked_iso) state.airtimeLastCheckedAt = parsed.checked_iso;
+            }
+          }
+        }
+      }
+    } catch { /* ignore bridge parse issues */ }
+  }
+
+  function applyAirtimeFromServer(source) {
+    if (!source) return;
+    const rawBal = source.airtime_balance_kes;
+    const rawTs = source.airtime_last_checked_at;
+    if (typeof rawBal === "number" && Number.isFinite(rawBal) && rawBal >= 0) {
+      const serverTs = rawTs ? Date.parse(rawTs) || 0 : 0;
+      const curTs = state.airtimeLastCheckedAt ? Date.parse(state.airtimeLastCheckedAt) || 0 : 0;
+      if (state.airtimeBalance === null || serverTs >= curTs) {
+        state.airtimeBalance = rawBal;
+        if (rawTs) state.airtimeLastCheckedAt = rawTs;
+      }
+    }
+  }
+
+  function formatEatTimeShort(iso) {
+    if (!iso) return "";
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return "";
+    try {
+      return new Intl.DateTimeFormat("en-KE", {
+        timeZone: "Africa/Nairobi",
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(new Date(ms)) + " EAT";
+    } catch {
+      return "";
+    }
+  }
+
   function renderAirtimeWidget() {
     const valBtn = document.getElementById("airtimeValueBtn");
     const eyeIcon = document.getElementById("airtimeEyeIcon");
     if (!valBtn) return;
+    const checkedLabel = formatEatTimeShort(state.airtimeLastCheckedAt);
+    valBtn.title = checkedLabel
+      ? `Last checked ${checkedLabel} · Tap to refresh *144# on SIM 1`
+      : "Tap to check *144# airtime balance on SIM 1";
     if (state.airtimeHidden) {
       valBtn.textContent = "KSh ••••";
       if (eyeIcon) eyeIcon.innerHTML = `<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>`;
+    } else if (typeof state.airtimeBalance === "number" && Number.isFinite(state.airtimeBalance)) {
+      valBtn.textContent = "KSh " + state.airtimeBalance.toFixed(2);
+      if (eyeIcon) eyeIcon.innerHTML = `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>`;
     } else {
-      valBtn.textContent = "KSh " + Number(state.airtimeBalance ?? 0.09).toFixed(2);
+      valBtn.textContent = "KSh —";
       if (eyeIcon) eyeIcon.innerHTML = `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>`;
     }
   }
 
-  window.onAirtimeBalance = function (balanceKes, message) {
-    if (typeof balanceKes === "number" && Number.isFinite(balanceKes)) {
+  window.onAirtimeBalance = function (balanceKes, message, checkedAtIso) {
+    if (typeof balanceKes === "number" && Number.isFinite(balanceKes) && balanceKes >= 0) {
       state.airtimeBalance = balanceKes;
+      state.airtimeLastCheckedAt = checkedAtIso || new Date().toISOString();
       renderAirtimeWidget();
       toast("Airtime balance: KSh " + balanceKes.toFixed(2), "ok");
+      if (state.authenticated && navigator.onLine) {
+        api("/api/device/airtime", {
+          method: "POST",
+          body: JSON.stringify({
+            balance_kes: balanceKes,
+            checked_at: state.airtimeLastCheckedAt,
+            source: message && /sms|top/i.test(String(message)) ? "sms_parsed" : "ussd_144"
+          })
+        }).catch(() => { /* offline — Android service will persist on reconnect */ });
+      }
     } else if (message) {
       toast(String(message).slice(0, 120), "error");
     }
@@ -1627,6 +1704,7 @@
   async function api(path, options = {}) {
     const headers = {
       "Content-Type": "application/json",
+      "X-Requested-With": "ScanfordZion",
       ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
       ...(options.headers || {})
     };
@@ -1634,10 +1712,13 @@
       ? String(window.AndroidBridge.getWorkerBaseUrl() || "").replace(/\/+$/, "")
       : "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
     const _fullUrl = /^https?:\/\//i.test(path) ? path : (_apiOrigin + (path.startsWith("/") ? path : "/" + path));
-    const res = await fetch(_fullUrl, { ...options, headers });
+    const res = await fetch(_fullUrl, { credentials: "include", ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.message || data.error || "Request failed (" + res.status + ")");
+      const err = new Error(data.message || data.error || "Request failed (" + res.status + ")");
+      err.status = res.status;
+      // Never auto-logout on transient 401/5xx/offline retries — keep session alive until explicit Sign out.
+      throw err;
     }
     return data;
   }
@@ -1859,7 +1940,7 @@
     document.getElementById("kpiProfit").textContent = fmtNum(sum.profit_kes);
     document.getElementById("kpiAirtimeToday").textContent = "KSh " + fmtNum(airtimeToday);
     document.getElementById("kpiOfferCount").textContent = fmtNum(ov.offer_count || state.offers.length);
-    document.getElementById("kpiQueue").textContent = fmtNum((sum.queued || 0) + (sum.manual_review || 0));
+    document.getElementById("kpiQueue").textContent = fmtNum((sum.queued || 0) + (sum.dialing || 0) + (sum.manual_review || 0));
     document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
     document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
 
@@ -1875,7 +1956,7 @@
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}</td>
-        <td>${esc(o.offer_name)}${o.execution_line ? `<div class="muted mono" style="font-size:11px;">${esc(o.execution_line)}</div>` : ""}</td>
+        <td>${esc(o.offer_name)}${o.execution_line ? `<div class="muted mono" style="font-size:11px;">${esc(o.execution_line)}</div>` : ""}${o.last_error && o.status === "failed" ? `<div class="st-danger" style="font-size:11px;">${esc(o.last_error)}</div>` : ""}</td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
         <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
@@ -1894,7 +1975,7 @@
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}${o.customer_name ? `<div class="muted" style="font-size:11px;font-family:var(--font-sans);">${esc(o.customer_name)}</div>` : ""}</td>
-        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">${esc(o.execution_line || ("SIM " + Number(o.sim_slot || 1)))}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div></td>
+        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">${esc(o.execution_line || ("SIM " + Number(o.sim_slot || 1)))}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div>${o.last_error ? `<div class="${o.status === "failed" ? "st-danger" : "muted"}" style="font-size:11px;">${esc(o.last_error)}</div>` : ""}</td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="muted">${esc(statusLabel(o.channel))}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
@@ -2152,6 +2233,8 @@
     ]);
     state.overview = data;
     state.settings = data.settings || state.settings;
+    applyAirtimeFromServer(state.settings);
+    hydrateAirtimeFromBridge();
     if (statsData) state.stats = statsData;
     renderOverview();
   }
@@ -2238,15 +2321,50 @@
     }
   }
 
+  function startSessionPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(() => {
+      if (!state.authenticated || document.hidden || !navigator.onLine) return;
+      loadOverview().catch(() => { /* transient error — never log out */ });
+      if (currentScreen === "orders") {
+        loadOrders().catch(() => { /* transient error — never log out */ });
+      }
+    }, 15000);
+  }
+
+  function stopSessionPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   async function enterDashboard(phone) {
+    state.authenticated = true;
+    state.sessionPhone = phone || "";
+    hydrateAirtimeFromBridge();
+    renderAirtimeWidget();
     document.getElementById("sideAdminPhone").textContent = phone || "";
     document.getElementById("authView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     switchScreen("home");
+    startSessionPolling();
     await refreshAll();
   }
 
   async function checkBootstrap() {
+    hydrateAirtimeFromBridge();
+    renderAirtimeWidget();
+    // Auto-restore persistent HttpOnly session cookie across WebView reloads/restarts
+    try {
+      const me = await api("/api/admin/me");
+      if (me && me.role === "admin") {
+        await enterDashboard(me.phone || "");
+        return;
+      }
+    } catch {
+      // Not signed in or offline — fall through to login/bootstrap view
+    }
     try {
       const info = await api("/api/admin/bootstrap-status");
       if (info.needs_bootstrap) {
@@ -2291,8 +2409,18 @@
     }
   });
 
-  document.getElementById("logoutBtn").addEventListener("click", () => {
+  document.getElementById("logoutBtn").addEventListener("click", async () => {
+    stopSessionPolling();
+    state.authenticated = false;
+    state.sessionPhone = "";
     authToken = "";
+    try {
+      await fetch("/api/admin/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-Requested-With": "ScanfordZion" }
+      });
+    } catch { /* ignore */ }
     document.getElementById("appView").classList.add("hidden");
     document.getElementById("authView").classList.remove("hidden");
     document.getElementById("loginPassword").value = "";
@@ -2319,9 +2447,37 @@
   });
 
   document.getElementById("dockRefreshBtn").addEventListener("click", async () => {
+    try {
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.refreshAirtime === "function") {
+        window.ScanfordBridge.refreshAirtime();
+      }
+      if (window.ScanfordBridge && typeof window.ScanfordBridge.triggerDispatchQueue === "function") {
+        window.ScanfordBridge.triggerDispatchQueue();
+      }
+    } catch { /* ignore */ }
     await refreshAll();
-    toast("Dashboard synced.");
+    toast("Dashboard & SIM 1 airtime synced.");
   });
+
+  const dispatchQueueBtn = document.getElementById("dispatchQueueBtn");
+  if (dispatchQueueBtn) {
+    dispatchQueueBtn.addEventListener("click", async () => {
+      try {
+        if (window.ScanfordBridge && typeof window.ScanfordBridge.triggerDispatchQueue === "function") {
+          window.ScanfordBridge.triggerDispatchQueue();
+          toast("Dispatching queued orders on SIM 1 (sub-1)...", "ok");
+        } else if (window.ScanfordBridge && typeof window.ScanfordBridge.syncNow === "function") {
+          window.ScanfordBridge.syncNow();
+          toast("Sync triggered for SIM 1 queue.", "ok");
+        } else {
+          toast("Queued orders dispatch automatically when connected to the Android SIM 1 runner.");
+        }
+        await loadOrders();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
 
   async function toggleMasterState(next) {
     try {
@@ -2417,9 +2573,16 @@
     const execution_sim = Number(document.getElementById("qfExecSim").value || 1);
     try {
       const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone, offer_id, execution_sim }) });
-      toast(`Queued Quick BF: ${data.ussd} (${data.execution_line || "SIM " + execution_sim})`, "ok");
+      toast(`Queued Quick BF: ${data.ussd} (${data.execution_line || "SIM 1"})`, "ok");
       document.getElementById("qfPhone").value = "";
       updateUssdPreview();
+      try {
+        if (window.ScanfordBridge && typeof window.ScanfordBridge.triggerDispatchQueue === "function") {
+          window.ScanfordBridge.triggerDispatchQueue();
+        } else if (window.ScanfordBridge && typeof window.ScanfordBridge.syncNow === "function") {
+          window.ScanfordBridge.syncNow();
+        }
+      } catch { /* ignore */ }
       await loadOverview();
     } catch (err) {
       toast(err.message, "error");
