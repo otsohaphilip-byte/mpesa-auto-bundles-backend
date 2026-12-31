@@ -622,6 +622,10 @@
     </header>
 
     <main class="content">
+      <div id="globalApiBanner" class="banner hidden" style="display:none; margin-bottom:14px; align-items:center; justify-content:space-between; gap:10px;" role="alert">
+        <span id="globalApiBannerText"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="dismissApiBannerBtn">Dismiss</button>
+      </div>
       <!-- SCREEN 1: HOME / CONTROL -->
       <section id="screen-home">
         <div class="page-head">
@@ -988,8 +992,10 @@
             <h2 class="page-title">Settings & Redmi 14C Keep-Alive</h2>
             <p class="page-sub">Appearance, USSD routing defaults, Route B hook, Daraja check, and 7-item HyperOS checklist.</p>
           </div>
-          <button class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
+          <button type="button" class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
         </div>
+
+        <div id="darajaResultBanner" class="banner hidden" style="margin-bottom:16px;" role="status" aria-live="polite"></div>
 
         <div class="equal-2">
           <div class="glass panel">
@@ -1193,11 +1199,11 @@
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label for="eoPrice">Customer / Safaricom price (KSh)</label>
+          <label for="eoPrice">Bingwa price (customer pay · bingwa_price_kes)</label>
           <input id="eoPrice" class="input mono" type="number" min="1" step="0.01" required>
         </div>
         <div class="field">
-          <label for="eoAgent">Agent cost (agent_kes)</label>
+          <label for="eoAgent">Safaricom cost (deduction · safaricom_price_kes)</label>
           <input id="eoAgent" class="input mono" type="number" min="0" step="0.01" required>
         </div>
         <div class="field">
@@ -1330,11 +1336,102 @@
   let authToken = "";
   let currentScreen = "home";
   const THEME_KEY = "sz_ui_theme";
+  const OFFERS_STORAGE_KEY = "sz_offers_catalog_v1";
+  const DEFAULT_WORKER_BASE_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+
+  const SEED_31_OFFERS = [
+    // DATA (10)
+    { id: 1, code: "BF_DATA_1GB_1H", name: "1GB 1 Hour Express", category: "data", price: 19, agent_kes: 15, ussd_code: "*180*1*1*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "1 Hour", active: true, retry_limit: 2 },
+    { id: 2, code: "BF_DATA_250MB_24H", name: "250MB 24 Hours", category: "data", price: 20, agent_kes: 16, ussd_code: "*180*1*2*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 3, code: "BF_DATA_1GB_24H", name: "1GB 24 Hours", category: "data", price: 99, agent_kes: 82, ussd_code: "*180*1*3*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 4, code: "BF_DATA_1_5GB_3H", name: "1.5GB 3 Hours", category: "data", price: 49, agent_kes: 39, ussd_code: "*180*1*4*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "3 Hours", active: true, retry_limit: 2 },
+    { id: 5, code: "BF_DATA_1_25GB_MID", name: "1.25GB Till Midnight", category: "data", price: 55, agent_kes: 44, ussd_code: "*180*1*5*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "Midnight", active: true, retry_limit: 2 },
+    { id: 6, code: "BF_DATA_2GB_24H", name: "2GB 24 Hours", category: "data", price: 110, agent_kes: 92, ussd_code: "*180*1*6*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 7, code: "BF_DATA_2_5GB_7D", name: "2.5GB 7 Days", category: "data", price: 300, agent_kes: 255, ussd_code: "*180*1*7*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 8, code: "BF_DATA_6GB_7D", name: "6GB 7 Days", category: "data", price: 700, agent_kes: 595, ussd_code: "*180*1*8*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 9, code: "BF_DATA_1GB_NIGHT", name: "1GB Night Surge", category: "data", price: 29, agent_kes: 22, ussd_code: "*180*1*9*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, retry_limit: 2 },
+    { id: 10, code: "BF_DATA_3GB_EVE", name: "3GB Evening Bundle", category: "data", price: 79, agent_kes: 64, ussd_code: "*180*1*10*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, retry_limit: 2 },
+    // TUNUKIWA (8)
+    { id: 11, code: "BF_TUN_1GB_DAY", name: "Tunukiwa 1GB Daily", category: "tunukiwa", price: 50, agent_kes: 40, ussd_code: "*180*2*1*BF#", time_window: "12am-7pm", sim_slot: 2, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 12, code: "BF_TUN_2GB_DAY", name: "Tunukiwa 2GB Daily", category: "tunukiwa", price: 95, agent_kes: 78, ussd_code: "*180*2*2*BF#", time_window: "12am-7pm", sim_slot: 2, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 13, code: "BF_TUN_500MB_SMS", name: "Tunukiwa 500MB + 25 SMS", category: "tunukiwa", price: 35, agent_kes: 28, ussd_code: "*180*2*3*BF#", time_window: "all_day", sim_slot: 2, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 14, code: "BF_TUN_1_5GB_MIN", name: "Tunukiwa 1.5GB + 50 Min", category: "tunukiwa", price: 150, agent_kes: 124, ussd_code: "*180*2*4*BF#", time_window: "all_day", sim_slot: 2, validity: "48 Hours", active: true, retry_limit: 2 },
+    { id: 15, code: "BF_TUN_3_5GB_WK", name: "Tunukiwa 3.5GB Weekly", category: "tunukiwa", price: 250, agent_kes: 210, ussd_code: "*180*2*5*BF#", time_window: "all_day", sim_slot: 2, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 16, code: "BF_TUN_2GB_NIGHT", name: "Tunukiwa Night 2GB", category: "tunukiwa", price: 45, agent_kes: 35, ussd_code: "*180*2*6*BF#", time_window: "7pm-11pm", sim_slot: 2, validity: "7pm-11pm", active: true, retry_limit: 2 },
+    { id: 17, code: "BF_TUN_5GB_WKND", name: "Tunukiwa Weekend 5GB", category: "tunukiwa", price: 199, agent_kes: 165, ussd_code: "*180*2*7*BF#", time_window: "7pm-11pm", sim_slot: 2, validity: "72 Hours", active: true, retry_limit: 2 },
+    { id: 18, code: "BF_TUN_10GB_MO", name: "Tunukiwa Monthly 10GB", category: "tunukiwa", price: 999, agent_kes: 860, ussd_code: "*180*2*8*BF#", time_window: "all_day", sim_slot: 2, validity: "30 Days", active: true, retry_limit: 2 },
+    // SMS (6)
+    { id: 19, code: "BF_SMS_20_DAY", name: "20 SMS Daily", category: "sms", price: 5, agent_kes: 4, ussd_code: "*180*3*1*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 20, code: "BF_SMS_200_DAY", name: "200 SMS Daily", category: "sms", price: 10, agent_kes: 8, ussd_code: "*180*3*2*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 21, code: "BF_SMS_100_WK", name: "100 SMS Weekly", category: "sms", price: 21, agent_kes: 17, ussd_code: "*180*3*3*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 22, code: "BF_SMS_1000_WK", name: "1000 SMS Weekly", category: "sms", price: 30, agent_kes: 24, ussd_code: "*180*3*4*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 23, code: "BF_SMS_1500_MO", name: "1500 SMS Monthly", category: "sms", price: 100, agent_kes: 82, ussd_code: "*180*3*5*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, retry_limit: 2 },
+    { id: 24, code: "BF_SMS_3500_MO", name: "3500 SMS Monthly", category: "sms", price: 200, agent_kes: 165, ussd_code: "*180*3*6*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, retry_limit: 2 },
+    // MINUTES (7)
+    { id: 25, code: "BF_MIN_45_3H", name: "45 Min 3 Hours", category: "minutes", price: 22, agent_kes: 18, ussd_code: "*180*4*1*BF#", time_window: "12am-7pm", sim_slot: 2, validity: "3 Hours", active: true, retry_limit: 2 },
+    { id: 26, code: "BF_MIN_50_MID", name: "50 Min Till Midnight", category: "minutes", price: 51, agent_kes: 41, ussd_code: "*180*4*2*BF#", time_window: "12am-7pm", sim_slot: 2, validity: "Midnight", active: true, retry_limit: 2 },
+    { id: 27, code: "BF_MIN_150_DAY", name: "150 Min Daily", category: "minutes", price: 102, agent_kes: 85, ussd_code: "*180*4*3*BF#", time_window: "all_day", sim_slot: 2, validity: "24 Hours", active: true, retry_limit: 2 },
+    { id: 28, code: "BF_MIN_300_WK", name: "300 Min Weekly", category: "minutes", price: 252, agent_kes: 212, ussd_code: "*180*4*4*BF#", time_window: "all_day", sim_slot: 2, validity: "7 Days", active: true, retry_limit: 2 },
+    { id: 29, code: "BF_MIN_800_MO", name: "800 Min Monthly", category: "minutes", price: 500, agent_kes: 425, ussd_code: "*180*4*5*BF#", time_window: "all_day", sim_slot: 2, validity: "30 Days", active: true, retry_limit: 2 },
+    { id: 30, code: "BF_MIN_100_EVE", name: "100 Min Evening Talk", category: "minutes", price: 60, agent_kes: 48, ussd_code: "*180*4*6*BF#", time_window: "7pm-11pm", sim_slot: 2, validity: "7pm-11pm", active: true, retry_limit: 2 },
+    { id: 31, code: "BF_MIN_1500_MO", name: "1500 Min Monthly All-Net", category: "minutes", price: 998, agent_kes: 850, ussd_code: "*180*4*7*BF#", time_window: "all_day", sim_slot: 2, validity: "30 Days", active: true, retry_limit: 2 }
+  ];
+
+  function normalizeUssdLocal(tpl) {
+    return String(tpl || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
+  }
+
+  function normalizeOffer(o, idx = 0) {
+    const bingwa = Number(o?.bingwa_price_kes ?? o?.price ?? 0);
+    const safaricom = Number(o?.safaricom_price_kes ?? o?.agent_kes ?? 0);
+    const id = Number(o?.id) > 0 ? Number(o.id) : (Date.now() + idx);
+    const category = ["data", "tunukiwa", "sms", "minutes"].includes(String(o?.category || "").toLowerCase())
+      ? String(o.category).toLowerCase()
+      : "data";
+    return {
+      id,
+      code: String(o?.code || `BF_${category.toUpperCase()}_${bingwa || id}`).trim().toUpperCase(),
+      name: String(o?.name || "Unnamed Offer").trim(),
+      category,
+      price: bingwa,
+      agent_kes: safaricom,
+      bingwa_price_kes: bingwa,
+      safaricom_price_kes: safaricom,
+      ussd_code: normalizeUssdLocal(o?.ussd_code),
+      time_window: ["12am-7pm", "7pm-11pm", "all_day"].includes(o?.time_window) ? o.time_window : "all_day",
+      sim_slot: Number(o?.sim_slot) === 2 ? 2 : 1,
+      validity: String(o?.validity || "24 Hours").trim(),
+      retry_limit: Math.max(0, Math.min(5, Number(o?.retry_limit ?? 2))),
+      active: o?.active === undefined ? true : Boolean(o.active),
+      approval_status: o?.approval_status || "approved"
+    };
+  }
+
+  function saveOffersLocal(list) {
+    const normalized = (Array.isArray(list) ? list : []).map((o, i) => normalizeOffer(o, i));
+    try {
+      localStorage.setItem(OFFERS_STORAGE_KEY, JSON.stringify(normalized));
+    } catch { /* ignore quota errors */ }
+    return normalized;
+  }
+
+  function loadOffersLocal() {
+    try {
+      const raw = localStorage.getItem(OFFERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((o, i) => normalizeOffer(o, i));
+        }
+      }
+    } catch { /* fall through to seed */ }
+    return saveOffersLocal(SEED_31_OFFERS);
+  }
 
   let state = {
     overview: null,
     settings: {},
-    offers: [],
+    offers: loadOffersLocal(),
     orders: [],
     stats: { by_category: [], daily: [], daily_7: [], hourly: [] },
     clients: [],
@@ -1454,42 +1551,90 @@
     el.className = "banner " + (isError ? "banner-error" : "banner-ok");
   }
 
+  function resolveApiBaseUrl() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function") {
+      try {
+        const bridgeUrl = String(window.AndroidBridge.getWorkerBaseUrl() || "").trim().replace(/\/+$/, "");
+        if (bridgeUrl.startsWith("https://")) return bridgeUrl;
+      } catch { /* fall back to default worker */ }
+      return DEFAULT_WORKER_BASE_URL;
+    }
+    if (window.location.protocol === "file:") {
+      return DEFAULT_WORKER_BASE_URL;
+    }
+    return "";
+  }
+
+  function setApiBanner(msg, isError = true) {
+    const el = document.getElementById("globalApiBanner");
+    const textEl = document.getElementById("globalApiBannerText");
+    if (!el || !textEl) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      el.style.display = "none";
+      textEl.textContent = "";
+      return;
+    }
+    textEl.textContent = msg;
+    el.className = "banner " + (isError ? "banner-error" : "banner-ok");
+    el.style.display = "flex";
+  }
+
+  const dismissBtn = document.getElementById("dismissApiBannerBtn");
+  if (dismissBtn) dismissBtn.addEventListener("click", () => setApiBanner(""));
+
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
     const d1Bound = Boolean(state.overview && state.overview.d1_bound);
+    const hasOverview = Boolean(state.overview);
+    const apiBase = resolveApiBaseUrl() || window.location.origin;
     const badge = document.getElementById("syncBadge");
     const line = document.getElementById("liveNetD1Status");
     if (!isOnline) {
-      badge.textContent = "Offline · Queuing Local";
+      badge.textContent = "Offline · Local Offers Saved";
       badge.className = "sync-readout danger";
-      line.textContent = "Offline mode — SMS orders queue locally until reconnect";
+      line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
     } else if (d1Bound) {
       badge.textContent = "Online · D1 Synced";
       badge.className = "sync-readout";
-      line.textContent = "Network Online · Cloudflare D1 bound & ready";
-    } else {
-      badge.textContent = "Online · Local Preview";
+      line.textContent = "Live Worker connected · Cloudflare D1 bound (" + apiBase + ")";
+    } else if (hasOverview) {
+      badge.textContent = "Online · Worker (No D1)";
       badge.className = "sync-readout warn";
-      line.textContent = "Network Online · Using local preview store (bind D1 for cloud sync)";
+      line.textContent = "Live Worker connected (" + apiBase + ") · Bind D1 scanfordzion_db for cloud persistence";
+    } else {
+      badge.textContent = "Connecting Worker…";
+      badge.className = "sync-readout warn";
+      line.textContent = "Target Worker: " + apiBase;
     }
   }
   window.addEventListener("online", updateOnlineIndicators);
   window.addEventListener("offline", updateOnlineIndicators);
 
   async function api(path, options = {}) {
+    const base = resolveApiBaseUrl();
+    const fullUrl = /^https?:\/\//i.test(path) ? path : (base + (path.startsWith("/") ? path : "/" + path));
     const headers = {
       "Content-Type": "application/json",
       ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
       ...(options.headers || {})
     };
-    const _apiOrigin = (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function")
-      ? String(window.AndroidBridge.getWorkerBaseUrl() || "").replace(/\/+$/, "")
-      : "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
-    const _fullUrl = /^https?:\/\//i.test(path) ? path : (_apiOrigin + (path.startsWith("/") ? path : "/" + path));
-    const res = await fetch(_fullUrl, { ...options, headers });
-    const data = await res.json().catch(() => ({}));
+    let res;
+    try {
+      res = await fetch(fullUrl, { ...options, mode: "cors", headers });
+    } catch (netErr) {
+      const msg = `Network/CORS error reaching ${fullUrl}: ${netErr.message || "Request failed"}`;
+      setApiBanner(msg, true);
+      throw new Error(msg);
+    }
+    const rawText = await res.text().catch(() => "");
+    let data = {};
+    try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = {}; }
     if (!res.ok) {
-      throw new Error(data.message || data.error || "Request failed (" + res.status + ")");
+      const detail = data.message || data.error || rawText.slice(0, 180) || res.statusText || "Request failed";
+      const msg = `HTTP ${res.status} — ${detail}`;
+      setApiBanner(msg, true);
+      throw new Error(msg);
     }
     return data;
   }
@@ -1720,7 +1865,12 @@
     const sum = ov.summary || {};
 
     document.getElementById("activeWindowText").textContent = ov.active_window || "12am-7pm";
-    const masterOn = Boolean(s.master_enabled);
+    const hasBridgeState = Boolean(window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function");
+    const masterOn = hasBridgeState
+      ? Boolean(window.AndroidBridge.isAutomationRunning())
+      : Boolean(s.master_enabled);
+    state.settings = { ...(state.settings || {}), master_enabled: masterOn };
+    if (ov.settings) ov.settings.master_enabled = masterOn;
     document.getElementById("masterToggleBtn").setAttribute("aria-checked", String(masterOn));
     document.getElementById("masterStateLabel").textContent = masterOn
       ? "Auto-Fulfillment Active"
@@ -1731,7 +1881,7 @@
       dbEl.textContent = "D1 Connected";
       dbEl.className = "health-item-val ok";
     } else {
-      dbEl.textContent = "Local Preview";
+      dbEl.textContent = "Worker (No D1)";
       dbEl.className = "health-item-val warn";
     }
     updateOnlineIndicators();
@@ -1845,7 +1995,9 @@
     const defaultExecSub = String(state.settings?.ussd_execution_line_sub_id || ("sub-" + defaultExecSim)).trim();
 
     listEl.innerHTML = filtered.map((o) => {
-      const margin = Number(o.price) - Number(o.agent_kes || 0);
+      const bingwaPrice = Number(o.bingwa_price_kes ?? o.price ?? 0);
+      const safaricomCost = Number(o.safaricom_price_kes ?? o.agent_kes ?? 0);
+      const margin = bingwaPrice - safaricomCost;
       const winLabel = o.time_window === "all_day" ? "All day" : o.time_window;
       const retryLimit = Number(o.retry_limit ?? 2);
       const simSlot = Number(o.sim_slot || 1);
@@ -1869,13 +2021,13 @@
 
           <div class="offer-strip">
             <div class="offer-cell">
-              <div class="offer-cell-label">Agent KES</div>
-              <div class="offer-cell-val mono">KSh ${fmtNum(o.agent_kes)}</div>
-              <div class="offer-cell-sub">Buy cost</div>
+              <div class="offer-cell-label">Safaricom Cost</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(safaricomCost)}</div>
+              <div class="offer-cell-sub">Airtime deduction</div>
             </div>
             <div class="offer-cell">
-              <div class="offer-cell-label">Customer Price</div>
-              <div class="offer-cell-val mono">KSh ${fmtNum(o.price)}</div>
+              <div class="offer-cell-label">Bingwa Pay</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(bingwaPrice)}</div>
               <div class="offer-cell-sub ${margin >= 0 ? "st-ok" : "st-danger"} mono">+${fmtNum(margin)} margin</div>
             </div>
             <div class="offer-cell">
@@ -2051,10 +2203,22 @@
   }
 
   async function loadOffers() {
-    const data = await api("/api/offers");
-    state.offers = data.offers || [];
+    // Always render persisted localStorage offers immediately so file:// never looks empty
+    if (!state.offers.length) {
+      state.offers = loadOffersLocal();
+    }
     renderOffers();
     renderQuickOfferSelect();
+    try {
+      const data = await api("/api/offers");
+      if (Array.isArray(data.offers) && data.offers.length > 0) {
+        state.offers = saveOffersLocal(data.offers);
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+    } catch (err) {
+      toast("Showing saved offers (" + err.message + ")", "error");
+    }
   }
 
   async function loadOrders() {
@@ -2254,21 +2418,24 @@
 
   document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
     const next = e.currentTarget.getAttribute("aria-checked") !== "true";
+    // Native bottom bar + WebView toggle stay immediately in sync as single source of truth
+    window.onAutomationStateChanged(next);
     if (window.AndroidBridge && typeof window.AndroidBridge.setAutomationRunning === "function") {
       try { window.AndroidBridge.setAutomationRunning(next); } catch {}
     }
     try {
       const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ master_enabled: next }) });
-      state.settings = data.settings;
-      if (state.overview) state.overview.settings = data.settings;
+      const syncedSettings = { ...(data.settings || {}), master_enabled: next };
+      state.settings = syncedSettings;
+      if (state.overview) state.overview.settings = syncedSettings;
       renderOverview();
       toast(next ? "Auto-fulfillment enabled." : "Auto-fulfillment paused.", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast("Updated locally · Worker sync failed: " + err.message, "error");
     }
   });
 
-  // Native Android bridge callback invoked when FAB or Start/Stop bar toggles state
+  // Native Android bridge callback invoked when Start/Stop bottom bar toggles state
   window.onAutomationStateChanged = (isRunning) => {
     const enabled = Boolean(isRunning);
     state.settings = { ...(state.settings || {}), master_enabled: enabled };
@@ -2433,12 +2600,14 @@
     if (toggleBtn) {
       const id = Number(toggleBtn.getAttribute("data-toggle-offer"));
       const active = toggleBtn.getAttribute("data-next-active") === "true";
+      state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? { ...o, active } : o)));
+      renderOffers();
+      renderQuickOfferSelect();
       try {
         await api(`/api/admin/offers/${id}/active`, { method: "PATCH", body: JSON.stringify({ active }) });
-        toast(active ? "Offer enabled." : "Offer paused.", "ok");
-        await loadOffers();
+        toast(active ? "Offer enabled & synced to D1." : "Offer paused & synced to D1.", "ok");
       } catch (err) {
-        toast(err.message, "error");
+        toast("Saved locally · D1 sync failed: " + err.message, "error");
       }
       return;
     }
@@ -2472,32 +2641,61 @@
     e.preventDefault();
     const mode = document.getElementById("eoMode").value;
     const id = Number(document.getElementById("eoId").value);
+    const bingwaPrice = Number(document.getElementById("eoPrice").value);
+    const safaricomCost = Number(document.getElementById("eoAgent").value);
     const payload = {
       name: document.getElementById("eoName").value.trim(),
-      price: Number(document.getElementById("eoPrice").value),
-      agent_kes: Number(document.getElementById("eoAgent").value),
+      price: bingwaPrice,
+      agent_kes: safaricomCost,
+      bingwa_price_kes: bingwaPrice,
+      safaricom_price_kes: safaricomCost,
       time_window: document.getElementById("eoWindow").value,
       sim_slot: Number(document.getElementById("eoSim").value),
       retry_limit: Number(document.getElementById("eoRetryLimit").value),
-      ussd_code: document.getElementById("eoUssd").value.trim()
+      ussd_code: normalizeUssdLocal(document.getElementById("eoUssd").value.trim())
     };
-    try {
-      if (mode === "create") {
-        payload.category = document.getElementById("eoCategory").value;
-        payload.validity = document.getElementById("eoValidity").value.trim() || "24 Hours";
-        const codeRaw = document.getElementById("eoCode").value.trim();
-        if (codeRaw) payload.code = codeRaw;
-        payload.active = true;
-        await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
-        toast("Offer added (normalized to BF).", "ok");
-      } else {
-        await api(`/api/admin/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-        toast("Offer updated (normalized to BF).", "ok");
-      }
+    if (mode === "create") {
+      payload.category = document.getElementById("eoCategory").value;
+      payload.validity = document.getElementById("eoValidity").value.trim() || "24 Hours";
+      const codeRaw = document.getElementById("eoCode").value.trim();
+      payload.code = (codeRaw || `BF_${payload.category.toUpperCase()}_${bingwaPrice}_${Date.now().toString(36)}`).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+      payload.active = true;
+      const nextId = Math.max(0, ...state.offers.map((o) => Number(o.id) || 0)) + 1;
+      const localOffer = normalizeOffer({ ...payload, id: nextId }, state.offers.length);
+      state.offers = saveOffersLocal([localOffer, ...state.offers]);
+      renderOffers();
+      renderQuickOfferSelect();
+      document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
       closeModal();
-      await loadOffers();
-    } catch (err) {
-      toast(err.message, "error");
+      try {
+        const res = await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
+        if (res.offer) {
+          const synced = normalizeOffer(res.offer);
+          state.offers = saveOffersLocal(state.offers.map((o) => (o.id === localOffer.id ? synced : o)));
+          renderOffers();
+          renderQuickOfferSelect();
+        }
+        toast("Offer created & synced to Cloudflare D1.", "ok");
+      } catch (err) {
+        toast("Offer saved locally · D1 sync failed: " + err.message, "error");
+      }
+    } else {
+      state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? normalizeOffer({ ...o, ...payload, id }) : o)));
+      renderOffers();
+      renderQuickOfferSelect();
+      closeModal();
+      try {
+        const res = await api(`/api/admin/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        if (res.offer) {
+          const synced = normalizeOffer(res.offer);
+          state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? synced : o)));
+          renderOffers();
+          renderQuickOfferSelect();
+        }
+        toast("Offer updated & synced to Cloudflare D1.", "ok");
+      } catch (err) {
+        toast("Offer saved locally · D1 sync failed: " + err.message, "error");
+      }
     }
   });
 
@@ -2516,18 +2714,30 @@
     e.preventDefault();
     const category = document.getElementById("trCategory").value;
     const target_sim = Number(document.getElementById("trTargetSim").value);
+    let localUpdated = 0;
+    state.offers = saveOffersLocal(state.offers.map((o) => {
+      if (category === "all" || o.category === category) {
+        localUpdated += 1;
+        return { ...o, sim_slot: target_sim };
+      }
+      return o;
+    }));
+    renderOffers();
+    renderQuickOfferSelect();
+    closeTransferModal();
     try {
       const res = await api("/api/admin/offers/transfer", {
         method: "POST",
         body: JSON.stringify({ category, target_sim })
       });
-      state.offers = res.offers || state.offers;
-      renderOffers();
-      renderQuickOfferSelect();
-      closeTransferModal();
-      toast(`Transferred ${res.updated} offer(s) to SIM ${target_sim}.`, "ok");
+      if (Array.isArray(res.offers) && res.offers.length) {
+        state.offers = saveOffersLocal(res.offers);
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      toast(`Transferred ${res.updated ?? localUpdated} offer(s) to SIM ${target_sim} & synced.`, "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast(`Updated locally (${localUpdated}) · D1 sync failed: ${err.message}`, "error");
     }
   });
 
@@ -2540,13 +2750,16 @@
   document.getElementById("confirmDeleteOfferBtn").addEventListener("click", async () => {
     const id = Number(document.getElementById("delOfferId").value);
     if (!id) return;
+    state.offers = saveOffersLocal(state.offers.filter((o) => Number(o.id) !== id));
+    renderOffers();
+    renderQuickOfferSelect();
+    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    closeDeleteModal();
     try {
       await api(`/api/admin/offers/${id}`, { method: "DELETE" });
-      closeDeleteModal();
-      toast("Offer deleted.", "ok");
-      await loadOffers();
+      toast("Offer deleted & synced to D1.", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast("Deleted locally · D1 sync failed: " + err.message, "error");
     }
   });
 
@@ -2602,31 +2815,50 @@
       banner.className = "banner banner-error";
       return;
     }
+    const list = Array.isArray(parsed) ? parsed : parsed?.offers;
+    if (!Array.isArray(list) || list.length === 0) {
+      banner.textContent = "Provide a JSON array with at least 1 offer.";
+      banner.className = "banner banner-error";
+      return;
+    }
+    // Persist immediately to localStorage and update UI right away
+    state.offers = saveOffersLocal(list);
+    renderOffers();
+    renderQuickOfferSelect();
+    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    closeImportModal();
     try {
       const res = await api("/api/admin/offers/import", {
         method: "POST",
-        body: JSON.stringify({ offers: Array.isArray(parsed) ? parsed : parsed.offers })
+        body: JSON.stringify({ offers: list })
       });
-      state.offers = res.offers || state.offers;
-      renderOffers();
-      renderQuickOfferSelect();
-      closeImportModal();
-      toast(`Imported ${res.imported} offers (BF template normalized).`, "ok");
+      if (Array.isArray(res.offers) && res.offers.length) {
+        state.offers = saveOffersLocal(res.offers);
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      toast(`Imported ${res.imported ?? list.length} offers & synced to D1.`, "ok");
     } catch (err) {
-      banner.textContent = err.message;
-      banner.className = "banner banner-error";
+      toast(`Imported ${list.length} offers locally · D1 sync failed: ${err.message}`, "error");
     }
   });
 
   document.getElementById("resetSeedBtn").addEventListener("click", async () => {
+    // Always restore canonical 31 offers locally right away so UI updates instantly
+    state.offers = saveOffersLocal(SEED_31_OFFERS);
+    renderOffers();
+    renderQuickOfferSelect();
+    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
     try {
       const res = await api("/api/admin/offers/reset-seed", { method: "POST" });
-      state.offers = res.offers || [];
-      renderOffers();
-      renderQuickOfferSelect();
-      toast("Restored canonical 31 Bingwa Sokoni offers.", "ok");
+      if (Array.isArray(res.offers) && res.offers.length) {
+        state.offers = saveOffersLocal(res.offers);
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      toast("Restored 31 Bingwa Sokoni offers & synced to D1.", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast("Restored 31 offers locally · D1 sync failed: " + err.message, "error");
     }
   });
 
@@ -2694,12 +2926,33 @@
     }
   });
 
+  function setDarajaBanner(msg, kind = "ok") {
+    const el = document.getElementById("darajaResultBanner");
+    if (!el) return;
+    if (!msg) { el.className = "banner hidden"; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.className = "banner " + (kind === "error" ? "banner-error" : "banner-ok");
+  }
+
   document.getElementById("checkDarajaBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("checkDarajaBtn");
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Testing OAuth…";
+    setDarajaBanner("");
+    const targetUrl = (resolveApiBaseUrl() || window.location.origin) + "/api/admin/daraja-check";
     try {
       const data = await api("/api/admin/daraja-check");
-      toast(data.message || "Daraja credentials OK.", "ok");
+      const msg = "✓ " + (data.message || `Daraja OAuth token active (${data.environment || "live"}).`) + " · Endpoint: " + targetUrl;
+      setDarajaBanner(msg, "ok");
+      toast(data.message || "Daraja OAuth token active.", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      const msg = "✕ Daraja OAuth failed — " + err.message + " · Endpoint: " + targetUrl;
+      setDarajaBanner(msg, "error");
+      toast("Daraja OAuth failed: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   });
 
@@ -2709,6 +2962,14 @@
     checklistState[id] = e.target.checked;
     renderSettings();
   });
+
+  // Render pre-seeded/saved 31 offers immediately and sync bottom bar state on load
+  renderOffers();
+  renderQuickOfferSelect();
+  updateOnlineIndicators();
+  if (window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function") {
+    try { window.onAutomationStateChanged(window.AndroidBridge.isAutomationRunning()); } catch {}
+  }
 
   checkBootstrap();
 })();

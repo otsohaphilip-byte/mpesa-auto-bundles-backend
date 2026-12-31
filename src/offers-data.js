@@ -41,7 +41,12 @@ export const BINGWA_OFFERS = [
   { id: 29, code: "BF_MIN_800_MO", name: "800 Min Monthly", category: "minutes", price: 500, agent_kes: 425, ussd_code: "*180*4*5*BF#", time_window: "all_day", sim_slot: 2, validity: "30 Days", active: true, approval_status: "approved" },
   { id: 30, code: "BF_MIN_100_EVE", name: "100 Min Evening Talk", category: "minutes", price: 60, agent_kes: 48, ussd_code: "*180*4*6*BF#", time_window: "7pm-11pm", sim_slot: 2, validity: "7pm-11pm", active: true, approval_status: "approved" },
   { id: 31, code: "BF_MIN_1500_MO", name: "1500 Min Monthly All-Net", category: "minutes", price: 998, agent_kes: 850, ussd_code: "*180*4*7*BF#", time_window: "all_day", sim_slot: 2, validity: "30 Days", active: true, approval_status: "approved" }
-];
+].map((o) => ({
+  ...o,
+  bingwa_price_kes: o.price,
+  safaricom_price_kes: o.agent_kes,
+  retry_limit: o.retry_limit ?? 2
+}));
 
 export const DEFAULT_SETTINGS = {
   master_enabled: true,

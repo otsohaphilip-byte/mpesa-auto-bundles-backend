@@ -81,6 +81,10 @@ function getCorsHeaders(request, env) {
 
   if (origin && allowedOrigin && origin === allowedOrigin) {
     headers["Access-Control-Allow-Origin"] = allowedOrigin;
+  } else if (origin === "null" || (origin && origin.startsWith("file://"))) {
+    // Android WebView bundled asset dashboard (file://) sends Origin: null.
+    // Safe without credentials because auth strictly uses Authorization: Bearer headers.
+    headers["Access-Control-Allow-Origin"] = "*";
   }
   return headers;
 }
@@ -253,8 +257,8 @@ function expandUssd(template, msisdn) {
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const price = Number(raw?.price);
-  const agentKes = Number(raw?.agent_kes ?? 0);
+  const price = Number(raw?.bingwa_price_kes ?? raw?.price);
+  const agentKes = Number(raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
@@ -389,7 +393,7 @@ async function getDarajaAccessToken(env) {
   const key = getDarajaConsumerKey(env);
   const secret = getDarajaConsumerSecret(env);
   if (!key || !secret) {
-    throw new Error("Daraja credentials are not configured in Worker secrets.");
+    throw new Error("Daraja credentials (CONSUMER_KEY / CONSUMER_SECRET) are not configured in Worker secrets.");
   }
   const credentials = btoa(`${key}:${secret}`);
   const baseUrl = getDarajaBaseUrl(env);
@@ -399,9 +403,14 @@ async function getDarajaAccessToken(env) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
-    throw new Error("Unable to obtain Daraja access token.");
+    const detail = data.errorMessage || data.error_description || data.error || "Unable to obtain Daraja access token.";
+    throw new Error(`Daraja HTTP ${response.status}: ${detail}`);
   }
-  return data.access_token;
+  return {
+    access_token: data.access_token,
+    expires_in: data.expires_in || "3599",
+    environment: baseUrl.includes("sandbox") ? "sandbox" : "production"
+  };
 }
 
 async function matchOfferByAmount(env, amount) {
@@ -950,8 +959,14 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/admin/daraja-check" && method === "GET") {
     try {
-      await getDarajaAccessToken(env);
-      return jsonResponse(request, env, { status: "OK", message: "Daraja credentials are working." });
+      const tokenInfo = await getDarajaAccessToken(env);
+      return jsonResponse(request, env, {
+        status: "OK",
+        token_status: "active",
+        environment: tokenInfo.environment,
+        expires_in: tokenInfo.expires_in,
+        message: `Daraja OAuth token active (${tokenInfo.environment}, expires in ${tokenInfo.expires_in}s).`
+      });
     } catch (err) {
       return sendError(request, env, 400, err.message);
     }

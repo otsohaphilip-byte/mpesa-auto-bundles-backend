@@ -49,6 +49,9 @@ app.use((req, res, next) => {
   if (origin && allowedOrigin && origin === allowedOrigin) {
     res.header("Access-Control-Allow-Origin", allowedOrigin);
     res.header("Vary", "Origin");
+  } else if (origin === "null" || (origin && origin.startsWith("file://"))) {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Vary", "Origin");
   }
   res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id");
@@ -121,8 +124,8 @@ function expandUssd(template, msisdn) {
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const price = Number(raw?.price);
-  const agentKes = Number(raw?.agent_kes ?? 0);
+  const price = Number(raw?.bingwa_price_kes ?? raw?.price);
+  const agentKes = Number(raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
@@ -547,7 +550,9 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
 app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
   const key = getDarajaConsumerKey();
   const secret = getDarajaConsumerSecret();
-  if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
+  if (!key || !secret) {
+    return sendError(res, 400, "Daraja credentials (CONSUMER_KEY / CONSUMER_SECRET) are not configured in environment secrets.");
+  }
   try {
     const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
@@ -555,8 +560,19 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token) throw new Error("Unable to obtain Daraja access token.");
-    res.json({ status: "OK", message: "Daraja credentials are working." });
+    if (!response.ok || !data.access_token) {
+      const detail = data.errorMessage || data.error_description || data.error || "Unable to obtain Daraja access token.";
+      throw new Error(`Daraja HTTP ${response.status}: ${detail}`);
+    }
+    const environment = baseUrl.includes("sandbox") ? "sandbox" : "production";
+    const expiresIn = data.expires_in || "3599";
+    res.json({
+      status: "OK",
+      token_status: "active",
+      environment,
+      expires_in: expiresIn,
+      message: `Daraja OAuth token active (${environment}, expires in ${expiresIn}s).`
+    });
   } catch (err) {
     sendError(res, 400, err.message);
   }
