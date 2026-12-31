@@ -61,25 +61,43 @@ class MpesaSmsReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private val TRANS_ID_REGEX = Regex("""\b([A-Z0-9]{10})\s+Confirmed\.""", RegexOption.IGNORE_CASE)
-        private val AMOUNT_REGEX = Regex("""Ksh\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
-        private val PHONE_REGEX = Regex("""((?:\+?254|0)[17]\d{8})""")
-        private val NAME_REGEX = Regex("""from\s+([A-Z\s]+?)\s+(?:0|\+?254)""", RegexOption.IGNORE_CASE)
+        // Matches both classic "ABCD123456 Confirmed." and compact "ULV9K80JCT Confirmed.on 31/12/26..."
+        private val TRANS_ID_REGEX = Regex("""\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)""", RegexOption.IGNORE_CASE)
+        // Matches both "Ksh19.00" and jammed compact "PMKSH19.00" / "AMKSH100.00"
+        private val AMOUNT_REGEX = Regex("""(?:PM|AM|[\s.,:])?KSH\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
+        private val PHONE_REGEX = Regex("""((?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8})""")
+        // Format A (compact Till): "received from 254768196361 JOHN DOE on 31/12/26..."
+        private val NAME_AFTER_PHONE_REGEX = Regex(
+            """from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)""",
+            RegexOption.IGNORE_CASE
+        )
+        // Format B (classic M-Pesa): "received from JOHN DOE 0712345678..."
+        private val NAME_BEFORE_PHONE_REGEX = Regex(
+            """from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}""",
+            RegexOption.IGNORE_CASE
+        )
 
         fun parseMpesaSms(
             body: String,
             preferredSimSlot: Int = BuildConfig.PREFERRED_SIM_SLOT,
             executionLine: String = "SIM ${preferredSimSlot.coerceIn(1, 2)} · ${BuildConfig.DIALING_MSISDN}"
         ): LocalOrder? {
-            val transMatch = TRANS_ID_REGEX.find(body.trim()) ?: return null
-            val amountMatch = AMOUNT_REGEX.find(body) ?: return null
-            val phoneMatch = PHONE_REGEX.find(body) ?: return null
+            val trimmed = body.trim()
+            val transMatch = TRANS_ID_REGEX.find(trimmed) ?: return null
+            val amountMatch = AMOUNT_REGEX.find(trimmed) ?: return null
+            val phoneMatch = PHONE_REGEX.find(trimmed) ?: return null
 
             val transId = transMatch.groupValues[1].uppercase()
             val amount = amountMatch.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
-            val phone = normalizeKenyanPhone(phoneMatch.groupValues[1]) ?: return null
-            val localUssdPhone = BingwaOffersCatalog.normalizeKenyanPhone(phoneMatch.groupValues[1])
-            val name = NAME_REGEX.find(body)?.groupValues?.get(1)?.trim()
+            if (amount <= 0.0) return null
+            val rawMsisdn = phoneMatch.groupValues[1]
+            val phone = normalizeKenyanPhone(rawMsisdn) ?: return null
+            val localUssdPhone = BingwaOffersCatalog.normalizeKenyanPhone(rawMsisdn)
+            val name = (NAME_AFTER_PHONE_REGEX.find(trimmed)?.groupValues?.get(1)
+                ?: NAME_BEFORE_PHONE_REGEX.find(trimmed)?.groupValues?.get(1))
+                ?.replace(Regex("""\s+"""), " ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
 
             // Dual-price matching: bingwa_price_kes (customer payment) vs safaricom_price_kes (deduction)
             val matchedOffer = BingwaOffersCatalog.matchByAmount(amount)

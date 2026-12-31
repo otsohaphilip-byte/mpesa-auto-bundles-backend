@@ -296,6 +296,53 @@
     background: linear-gradient(160deg, rgba(8, 145, 178, 0.07) 0%, rgba(255, 255, 255, 0.90) 60%);
   }
 
+  /* Bingwa Flash-style Airtime Card & Status Indicators */
+  .bf-airtime-card {
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(13, 21, 36, 0.88) 58%, rgba(34, 211, 238, 0.07) 100%);
+    border-color: rgba(16, 185, 129, 0.28);
+  }
+  html[data-theme="light"] .bf-airtime-card {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.10) 0%, rgba(255, 255, 255, 0.94) 65%);
+  }
+  .bf-airtime-top {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .bf-balance-row {
+    display: flex; align-items: center; gap: 10px; margin-top: 4px; flex-wrap: wrap;
+  }
+  .bf-balance-amount {
+    font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+  }
+  .bf-balance-raw { font-size: 12px; color: var(--text-soft); margin-top: 4px; word-break: break-word; }
+  .bf-airtime-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bf-counters {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+  }
+  .bf-counter-box {
+    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px;
+  }
+  .bf-counter-label { font-size: 11px; color: var(--text-soft); font-weight: 600; }
+  .bf-counter-val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .bf-status-actions {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
+  }
+  .bf-sys-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    text-align: left; width: 100%; padding: 9px 11px; border-radius: 9px;
+    background: var(--glass-subtle); border: 1px solid var(--border); color: var(--text);
+    font-size: 12px; font-weight: 600; transition: border-color 0.15s ease;
+  }
+  .bf-sys-btn:hover { border-color: var(--border-strong); }
+  .bf-sys-btn.ok { border-color: rgba(16, 185, 129, 0.38); }
+  .bf-sys-btn.warn { border-color: rgba(245, 158, 11, 0.45); }
+  .bf-sys-state { font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .bf-sys-state.ok { color: var(--ok); }
+  .bf-sys-state.warn { color: var(--warn); }
+  .bf-sys-state.danger { color: var(--danger); }
+
   /* Segmented Controls */
   .segmented {
     display: inline-flex; align-items: center; gap: 3px; padding: 3px;
@@ -478,6 +525,8 @@
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .split-2, .equal-2 { grid-template-columns: 1fr; }
     .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bf-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bf-status-actions { grid-template-columns: 1fr; }
   }
   @media (max-width: 780px) {
     .app-shell { grid-template-columns: 1fr; padding-bottom: 66px; }
@@ -717,6 +766,61 @@
             <div class="kpi-label">Queue & Exceptions</div>
             <div class="kpi-value" id="kpiQueue">0</div>
             <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
+          </div>
+        </div>
+
+        <!-- Bingwa Flash-style Airtime Balance Card & One-Tap Controls -->
+        <div class="glass panel bf-airtime-card" id="androidAirtimeCards">
+          <div class="bf-airtime-top">
+            <div style="min-width:0; flex:1;">
+              <div class="kpi-label">Airtime Balance · <span class="mono" id="homeDialingLineMeta">SIM 1 · 0181678731</span></div>
+              <div class="bf-balance-row">
+                <div class="bf-balance-amount mono" id="homeAirtimeBalance">KSh ••••</div>
+                <button type="button" class="btn btn-secondary btn-sm" id="airtimeMaskBtn" aria-label="Show or hide airtime balance">Show</button>
+              </div>
+              <div class="bf-balance-raw mono" id="homeAirtimeRaw">Tap Check *144# to fetch live Safaricom balance</div>
+              <div class="kpi-foot mono" style="margin-top:4px;">
+                <span id="homeAirtimeChecked">Not checked yet</span> · Till 1731432 · SC 1260696
+              </div>
+            </div>
+            <div class="bf-airtime-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="checkAirtimeBalBtn">Check *144#</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="airtimeRefreshBtn">Refresh</button>
+            </div>
+          </div>
+
+          <div class="bf-counters">
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Done</div>
+              <div class="bf-counter-val" style="color:var(--ok);" id="bfDoneCount">0</div>
+            </div>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Failed</div>
+              <div class="bf-counter-val" style="color:var(--danger);" id="bfFailedCount">0</div>
+            </div>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Pending</div>
+              <div class="bf-counter-val" style="color:var(--warn);" id="bfPendingCount">0</div>
+            </div>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Airtime Used Today</div>
+              <div class="bf-counter-val mono" style="color:var(--accent-2);" id="homeAirtimeUsedToday">KSh 0</div>
+            </div>
+          </div>
+
+          <div class="bf-status-actions">
+            <button type="button" class="bf-sys-btn" id="permStatusBtn">
+              <span>SMS & Call Permissions</span>
+              <span class="bf-sys-state" id="permStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="a11yStatusBtn">
+              <span>Accessibility Fallback</span>
+              <span class="bf-sys-state" id="a11yStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="resetSmsPathBtn">
+              <span>SMS Listener (Path B)</span>
+              <span class="bf-sys-state" id="smsListenerText">Reset SMS</span>
+            </button>
           </div>
         </div>
 
@@ -1318,7 +1422,16 @@
   const THEME_KEY = "sz_ui_theme";
   const OFFERS_STORAGE_KEY = "sz_offers_catalog_v1";
   const DARAJA_OAUTH_KEY = "sz_daraja_oauth_live";
+  const AIRTIME_MASK_KEY = "sz_airtime_masked";
   const DEFAULT_WORKER_BASE_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+  let lastAirtimeRawText = "Tap *144# to check";
+  let lastHealthSnapshot = null;
+  let airtimeMasked = (() => {
+    try {
+      const v = localStorage.getItem(AIRTIME_MASK_KEY);
+      return v === null ? false : v === "true";
+    } catch { return false; }
+  })();
 
   function isDarajaOAuthLiveLocal() {
     try {
@@ -1555,25 +1668,51 @@
   const dismissBtn = document.getElementById("dismissApiBannerBtn");
   if (dismissBtn) dismissBtn.addEventListener("click", () => setApiBanner(""));
 
+  function isD1Live() {
+    if (state.overview && (state.overview.d1_connected === true || state.overview.d1_bound === true)) return true;
+    if (lastHealthSnapshot && (lastHealthSnapshot.d1_connected === true || lastHealthSnapshot.d1_bound === true)) return true;
+    return false;
+  }
+
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
-    const d1Bound = Boolean(state.overview && state.overview.d1_bound);
-    const hasOverview = Boolean(state.overview);
+    const d1Info = state.overview || lastHealthSnapshot;
+    const d1Bound = Boolean(d1Info && d1Info.d1_bound);
+    const d1Connected = Boolean(d1Info && (d1Info.d1_connected === true || d1Info.d1_bound === true));
+    const d1Error = d1Info && d1Info.d1_error ? String(d1Info.d1_error) : "";
+    const hasProbe = Boolean(d1Info);
     const apiBase = resolveApiBaseUrl() || window.location.origin;
     const badge = document.getElementById("syncBadge");
     const line = document.getElementById("liveNetD1Status");
+    const dbEl = document.getElementById("healthDb");
+    if (dbEl) {
+      if (d1Connected && !d1Error) {
+        dbEl.textContent = "D1 Connected";
+        dbEl.className = "health-item-val ok";
+      } else if (d1Bound && d1Error) {
+        dbEl.textContent = "D1 Error";
+        dbEl.className = "health-item-val danger";
+      } else if (hasProbe) {
+        dbEl.textContent = "Worker (No D1)";
+        dbEl.className = "health-item-val warn";
+      }
+    }
     if (!isOnline) {
       badge.textContent = "Offline · Local Offers Saved";
       badge.className = "sync-readout danger";
       line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
-    } else if (d1Bound) {
+    } else if (d1Connected && !d1Error) {
       badge.textContent = "Online · D1 Synced";
       badge.className = "sync-readout";
-      line.textContent = "Live Worker connected · Cloudflare D1 bound (" + apiBase + ")";
-    } else if (hasOverview) {
+      line.textContent = "Live Worker connected · Cloudflare D1 bound (DB · scanfordzion_db)";
+    } else if (d1Bound && d1Error) {
+      badge.textContent = "Online · D1 Error";
+      badge.className = "sync-readout danger";
+      line.textContent = "D1 DB bound but probe failed: " + d1Error;
+    } else if (hasProbe) {
       badge.textContent = "Online · Worker (No D1)";
       badge.className = "sync-readout warn";
-      line.textContent = "Live Worker connected (" + apiBase + ") · Bind D1 scanfordzion_db for cloud persistence";
+      line.textContent = "Live Worker connected (" + apiBase + ") · Bind env.DB (scanfordzion_db) for cloud persistence";
     } else {
       badge.textContent = "Connecting Worker…";
       badge.className = "sync-readout warn";
@@ -1849,9 +1988,12 @@
       : "Auto-Fulfillment Paused";
 
     const dbEl = document.getElementById("healthDb");
-    if (ov.d1_bound) {
+    if (ov.d1_connected === true || (ov.d1_bound && !ov.d1_error)) {
       dbEl.textContent = "D1 Connected";
       dbEl.className = "health-item-val ok";
+    } else if (ov.d1_bound && ov.d1_error) {
+      dbEl.textContent = "D1 Error";
+      dbEl.className = "health-item-val danger";
     } else {
       dbEl.textContent = "Worker (No D1)";
       dbEl.className = "health-item-val warn";
@@ -1871,7 +2013,7 @@
       darajaEl.className = "health-item-val warn";
     }
     const netLine = document.getElementById("liveNetD1Status");
-    if (netLine && navigator.onLine && ov.d1_bound && darajaLive) {
+    if (netLine && navigator.onLine && isD1Live() && darajaLive) {
       netLine.textContent = "D1 Connected · Daraja C2B: OAuth Live";
     }
 
@@ -1890,6 +2032,7 @@
     document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
     document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
 
+    renderAirtimeCard();
     renderHomeChart();
 
     const body = document.getElementById("recentOrdersBody");
@@ -2874,10 +3017,201 @@
     renderSettings();
   });
 
+  function extractKesAmount(text) {
+    const m = String(text || "").match(/(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    return m ? `KSh ${m[1]}` : "";
+  }
+
+  function renderAirtimeCard() {
+    const balEl = document.getElementById("homeAirtimeBalance");
+    const rawEl = document.getElementById("homeAirtimeRaw");
+    const checkedEl = document.getElementById("homeAirtimeChecked");
+    const maskBtn = document.getElementById("airtimeMaskBtn");
+    const usedEl = document.getElementById("homeAirtimeUsedToday");
+    const metaEl = document.getElementById("homeDialingLineMeta");
+    const doneEl = document.getElementById("bfDoneCount");
+    const failEl = document.getElementById("bfFailedCount");
+    const pendEl = document.getElementById("bfPendingCount");
+
+    let localSummary = null;
+    if (window.AndroidBridge) {
+      try {
+        if (typeof window.AndroidBridge.getAirtimeBalance === "function") {
+          lastAirtimeRawText = window.AndroidBridge.getAirtimeBalance() || lastAirtimeRawText;
+        }
+        if (typeof window.AndroidBridge.getQueueSummaryJson === "function") {
+          localSummary = JSON.parse(window.AndroidBridge.getQueueSummaryJson() || "null");
+        }
+        if (metaEl) {
+          const m = typeof window.AndroidBridge.getDialingMsisdn === "function" ? window.AndroidBridge.getDialingMsisdn() : "0181678731";
+          const sim = typeof window.AndroidBridge.getPreferredSimSlot === "function" ? window.AndroidBridge.getPreferredSimSlot() : 1;
+          metaEl.textContent = `Safaricom SIM ${sim} · ${m}`;
+        }
+        if (checkedEl && typeof window.AndroidBridge.getAirtimeLastCheckedLabel === "function") {
+          checkedEl.textContent = window.AndroidBridge.getAirtimeLastCheckedLabel() || "Not checked yet";
+        }
+      } catch {}
+    }
+
+    if (balEl) {
+      const kes = extractKesAmount(lastAirtimeRawText);
+      if (airtimeMasked) {
+        balEl.textContent = "KSh ••••";
+      } else {
+        balEl.textContent = kes || (String(lastAirtimeRawText || "").includes("Checking") ? "Checking…" : "Tap *144#");
+      }
+    }
+    if (rawEl) {
+      rawEl.textContent = airtimeMasked ? "Balance hidden · tap Show to reveal" : (lastAirtimeRawText || "Tap Check *144# to fetch live Safaricom balance");
+    }
+    if (maskBtn) {
+      maskBtn.textContent = airtimeMasked ? "Show" : "Hide";
+    }
+
+    const sum = (state.overview && state.overview.summary) || {};
+    const doneCount = Math.max(Number(sum.fulfilled || 0), Number(localSummary?.fulfilled || 0));
+    const failCount = Math.max(Number(sum.failed || 0), Number(localSummary?.failed || 0));
+    const pendCount = Math.max(Number(sum.queued || 0) + Number(sum.manual_review || 0), Number(localSummary?.queued || 0));
+    const usedKes = Math.max(Number(sum.agent_cost_kes || 0), Number(localSummary?.daily_airtime_used_kes || 0));
+
+    if (doneEl) doneEl.textContent = fmtNum(doneCount);
+    if (failEl) failEl.textContent = fmtNum(failCount);
+    if (pendEl) pendEl.textContent = fmtNum(pendCount);
+    if (usedEl) usedEl.textContent = "KSh " + fmtNum(Math.round(usedKes));
+
+    // One-tap permission & Accessibility status indicators
+    const permBtn = document.getElementById("permStatusBtn");
+    const permText = document.getElementById("permStatusText");
+    const a11yBtn = document.getElementById("a11yStatusBtn");
+    const a11yText = document.getElementById("a11yStatusText");
+    const smsBtn = document.getElementById("resetSmsPathBtn");
+    const smsText = document.getElementById("smsListenerText");
+
+    if (window.AndroidBridge && typeof window.AndroidBridge.getPermissionsStatusJson === "function") {
+      try {
+        const ps = JSON.parse(window.AndroidBridge.getPermissionsStatusJson() || "{}");
+        if (permBtn && permText) {
+          permBtn.className = "bf-sys-btn " + (ps.all_granted ? "ok" : "warn");
+          permText.className = "bf-sys-state " + (ps.all_granted ? "ok" : "warn");
+          permText.textContent = ps.all_granted ? "Granted" : `Grant (${ps.missing_count || 1})`;
+        }
+        if (a11yBtn && a11yText) {
+          a11yBtn.className = "bf-sys-btn " + (ps.accessibility_enabled ? "ok" : "warn");
+          a11yText.className = "bf-sys-state " + (ps.accessibility_enabled ? "ok" : "warn");
+          a11yText.textContent = ps.accessibility_enabled ? "Active" : "Enable";
+        }
+        if (smsBtn && smsText) {
+          const recoveredAlert = Boolean(ps.recovery_reason);
+          const active = Boolean(ps.sms_listener_active) && !recoveredAlert;
+          smsBtn.className = "bf-sys-btn " + (active ? "ok" : "warn");
+          smsText.className = "bf-sys-state " + (active ? "ok" : "warn");
+          smsText.textContent = active ? "Active" : "Reset SMS";
+        }
+      } catch {}
+    } else {
+      if (permText) { permText.textContent = "APK"; permText.className = "bf-sys-state"; }
+      if (a11yText) { a11yText.textContent = "APK"; a11yText.className = "bf-sys-state"; }
+      if (smsText) { smsText.textContent = "APK"; smsText.className = "bf-sys-state"; }
+    }
+  }
+
+  window.onAirtimeBalanceUpdated = (text) => {
+    lastAirtimeRawText = text || "Updated";
+    renderAirtimeCard();
+  };
+  window.onTestUssdResult = (msg) => {
+    if (msg) toast(String(msg).slice(0, 140), String(msg).includes("FAIL") ? "error" : "ok");
+  };
+  window.onRecoveryAlert = (reason) => {
+    renderAirtimeCard();
+    if (reason) toast(String(reason).slice(0, 140), "error");
+  };
+
+  async function probeWorkerHealth() {
+    try {
+      const base = resolveApiBaseUrl();
+      if (!base) return;
+      const res = await fetch(`${base}/health`, { mode: "cors" });
+      if (res.ok) {
+        lastHealthSnapshot = await res.json().catch(() => null);
+        updateOnlineIndicators();
+      }
+    } catch { /* offline or unreachable */ }
+  }
+
+  const _maskBtn = document.getElementById("airtimeMaskBtn");
+  if (_maskBtn) {
+    _maskBtn.addEventListener("click", () => {
+      airtimeMasked = !airtimeMasked;
+      try { localStorage.setItem(AIRTIME_MASK_KEY, String(airtimeMasked)); } catch {}
+      renderAirtimeCard();
+    });
+  }
+  const _balBtn = document.getElementById("checkAirtimeBalBtn");
+  if (_balBtn) {
+    _balBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        lastAirtimeRawText = "Checking *144# on SIM 1…";
+        renderAirtimeCard();
+        window.AndroidBridge.refreshAirtimeBalance("*144#");
+      } else {
+        toast("Airtime balance check (*144#) runs inside the Android APK.", "ok");
+      }
+    });
+  }
+  const _airtimeRefBtn = document.getElementById("airtimeRefreshBtn");
+  if (_airtimeRefBtn) {
+    _airtimeRefBtn.addEventListener("click", async () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        lastAirtimeRawText = "Checking *144# on SIM 1…";
+        renderAirtimeCard();
+        try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
+      }
+      await Promise.all([probeWorkerHealth(), refreshAll()]);
+      toast("Refreshed status & requested *144# balance.");
+    });
+  }
+  const _permBtn = document.getElementById("permStatusBtn");
+  if (_permBtn) {
+    _permBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.requestPermissions === "function") {
+        window.AndroidBridge.requestPermissions();
+        setTimeout(renderAirtimeCard, 1200);
+      } else if (window.AndroidBridge && typeof window.AndroidBridge.openAppSettings === "function") {
+        window.AndroidBridge.openAppSettings();
+      } else {
+        toast("Runtime SMS/Call permissions are managed in the Android APK.", "ok");
+      }
+    });
+  }
+  const _a11yBtn = document.getElementById("a11yStatusBtn");
+  if (_a11yBtn) {
+    _a11yBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.openAccessibilitySettings === "function") {
+        window.AndroidBridge.openAccessibilitySettings();
+      } else {
+        toast("Accessibility fallback settings open inside the Android APK.", "ok");
+      }
+    });
+  }
+  const _rstBtn = document.getElementById("resetSmsPathBtn");
+  if (_rstBtn) {
+    _rstBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.resetSmsListener === "function") {
+        window.AndroidBridge.resetSmsListener();
+        setTimeout(renderAirtimeCard, 600);
+      } else {
+        toast("SMS listener reset runs inside the Android APK.", "ok");
+      }
+    });
+  }
+
   // Render cached offers immediately while D1 loads as master source of truth on sign-in / refresh
   renderOffers();
   renderQuickOfferSelect();
+  renderAirtimeCard();
   updateOnlineIndicators();
+  probeWorkerHealth();
   if (window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function") {
     try { window.onAutomationStateChanged(window.AndroidBridge.isAutomationRunning()); } catch {}
   }

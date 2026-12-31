@@ -19,6 +19,8 @@ object AutomationState {
     private const val KEY_LAST_SMS_MS = "last_sms_heartbeat_ms"
     private const val KEY_LAST_C2B_MS = "last_c2b_poll_ms"
     private const val KEY_AIRTIME_BALANCE = "airtime_balance_text"
+    private const val KEY_AIRTIME_CHECKED_MS = "airtime_balance_checked_ms"
+    private const val KEY_SMS_RECEIVER_ACTIVE = "sms_receiver_active"
     private const val KEY_LAST_TEST_LOG = "last_test_ussd_log"
     private const val KEY_RECOVERY_REASON = "sms_recovery_reason"
     private const val KEY_DIALING_MSISDN = "dialing_msisdn"
@@ -119,9 +121,31 @@ object AutomationState {
     fun getAirtimeBalance(context: Context): String =
         prefs(context).getString(KEY_AIRTIME_BALANCE, "Tap *144# to check") ?: "Tap *144# to check"
 
+    fun getAirtimeLastCheckedMs(context: Context): Long =
+        prefs(context).getLong(KEY_AIRTIME_CHECKED_MS, 0L)
+
+    fun formatAirtimeLastCheckedLabel(context: Context): String {
+        val ts = getAirtimeLastCheckedMs(context)
+        if (ts <= 0L) return "Not checked yet"
+        val fmt = SimpleDateFormat("dd MMM · HH:mm:ss", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Africa/Nairobi")
+        }
+        return "${fmt.format(Date(ts))} EAT"
+    }
+
+    fun setSmsReceiverActive(context: Context, active: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SMS_RECEIVER_ACTIVE, active).apply()
+    }
+
+    fun isSmsReceiverActive(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SMS_RECEIVER_ACTIVE, false)
+
     fun recordAirtimeBalance(context: Context, balanceText: String) {
         val clean = balanceText.trim().take(240)
-        prefs(context).edit().putString(KEY_AIRTIME_BALANCE, clean).apply()
+        prefs(context).edit()
+            .putString(KEY_AIRTIME_BALANCE, clean)
+            .putLong(KEY_AIRTIME_CHECKED_MS, System.currentTimeMillis())
+            .apply()
         val intent = Intent(ACTION_BALANCE_UPDATED).apply {
             setPackage(context.packageName)
             putExtra(EXTRA_BALANCE, clean)

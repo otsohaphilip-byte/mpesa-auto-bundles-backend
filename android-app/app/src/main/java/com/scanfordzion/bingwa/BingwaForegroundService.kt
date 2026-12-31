@@ -157,7 +157,10 @@ class BingwaForegroundService : Service() {
                 ContextCompat.RECEIVER_EXPORTED
             )
             smsReceiverRegistered = true
+            AutomationState.setSmsReceiverActive(applicationContext, true)
         } catch (ex: Exception) {
+            smsReceiverRegistered = false
+            AutomationState.setSmsReceiverActive(applicationContext, false)
             Log.w("BingwaFgService", "Failed to register backup SMS receiver: ${ex.message}")
             AutomationState.setRecoveryReason(applicationContext, "SMS listener registration failed — tap Reset SMS or Grant Permissions.")
         }
@@ -246,12 +249,13 @@ class BingwaForegroundService : Service() {
                     }
                 }
 
-                // Auto-recovery check when Path A sees a payment while Path B looks stale/unpermitted
-                if (sawNewC2bOrder) {
+                // Auto-recovery check when Path A sees ANY C2B payment while Path B looks stale/unpermitted
+                if (sawNewC2bOrder || orders.length() > 0) {
                     val smsPermitted = hasSmsPermissions()
                     val lastSms = AutomationState.getLastSmsHeartbeatMs(applicationContext)
                     val stale = lastSms == 0L || (System.currentTimeMillis() - lastSms) > SMS_STALE_THRESHOLD_MS
                     if (!smsPermitted) {
+                        AutomationState.setSmsReceiverActive(applicationContext, false)
                         AutomationState.setRecoveryReason(
                             applicationContext,
                             "Path A received C2B payment while SMS permission is denied. Tap Grant Permissions."
@@ -261,7 +265,7 @@ class BingwaForegroundService : Service() {
                         updateNotification()
                         AutomationState.setRecoveryReason(
                             applicationContext,
-                            "Path A (C2B) caught payment while SMS listener looked stale — auto-restarted receiver."
+                            "Path A (C2B) saw payment while SMS listener looked stale — auto-restarted receiver."
                         )
                     }
                 }
@@ -631,6 +635,7 @@ class BingwaForegroundService : Service() {
                 // ignore
             }
         }
+        AutomationState.setSmsReceiverActive(applicationContext, false)
         super.onDestroy()
     }
 

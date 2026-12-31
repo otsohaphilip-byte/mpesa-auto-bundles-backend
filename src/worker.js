@@ -268,6 +268,48 @@ function expandUssd(template, msisdn) {
     .replace(/254([17]\d{8})/g, "0$1");
 }
 
+function parseMpesaSmsText(rawBody) {
+  const body = String(rawBody || "").trim();
+  if (!body) return null;
+  const transMatch = body.match(/\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)/i);
+  if (!transMatch) return null;
+  const amountMatch = body.match(/(?:PM|AM|[\s.,:])?KSH\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  if (!amountMatch) return null;
+  const phoneMatch = body.match(/((?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8})/);
+  if (!phoneMatch) return null;
+
+  const trans_id = transMatch[1].toUpperCase();
+  const amount = Number(amountMatch[1].replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const raw_msisdn = phoneMatch[1].replace(/\D/g, "");
+  const ussd_phone = normalizeKenyanPhone(raw_msisdn);
+  let customer_phone = raw_msisdn;
+  try {
+    customer_phone = normalizePhone(raw_msisdn);
+  } catch {
+    // retain raw digits if unexpected format
+  }
+
+  let customer_name = null;
+  // Format A (compact Till receipt): "received from 254768196361 JOHN DOE on 31/12/26..."
+  const nameAfterPhone = body.match(/from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)/i);
+  // Format B (classic M-Pesa): "received from JOHN DOE 0712345678..."
+  const nameBeforePhone = body.match(/from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}/i);
+  const picked = (nameAfterPhone && nameAfterPhone[1]) || (nameBeforePhone && nameBeforePhone[1]);
+  if (picked) {
+    customer_name = picked.replace(/\s+/g, " ").trim().slice(0, 120) || null;
+  }
+
+  return {
+    trans_id,
+    amount,
+    raw_msisdn,
+    customer_phone,
+    ussd_phone,
+    customer_name
+  };
+}
+
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
@@ -340,6 +382,68 @@ async function authenticateRequest(request, env) {
 
 function hasD1(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
+}
+
+async function checkD1Status(env) {
+  if (!hasD1(env)) {
+    return { bound: false, connected: false, binding: "DB", database_name: "scanfordzion_db", error: "env.DB binding missing" };
+  }
+  try {
+    await env.DB.prepare("SELECT 1 AS ok").first();
+    return { bound: true, connected: true, binding: "DB", database_name: "scanfordzion_db", error: null };
+  } catch (err) {
+    return {
+      bound: true,
+      connected: false,
+      binding: "DB",
+      database_name: "scanfordzion_db",
+      error: String(err?.message || "D1 query probe failed").slice(0, 180)
+    };
+  }
+}
+
+let dedupTableReady = false;
+async function ensureDedupTable(env) {
+  if (dedupTableReady || !hasD1(env)) return;
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS dedup_keys (
+         trans_id TEXT PRIMARY KEY,
+         source TEXT NOT NULL DEFAULT 'unknown',
+         amount REAL,
+         customer_phone TEXT,
+         first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+         last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+         hit_count INTEGER NOT NULL DEFAULT 1
+       )`
+    ).run();
+    dedupTableReady = true;
+  } catch {
+    // Non-fatal if D1 schema is read-only or pending migration
+  }
+}
+
+async function claimDedupKey(env, { transId, source, amount = null, customerPhone = null }) {
+  if (!hasD1(env) || !transId) return true;
+  await ensureDedupTable(env);
+  try {
+    const cleanId = String(transId).trim().toUpperCase();
+    const res = await env.DB.prepare(
+      "INSERT OR IGNORE INTO dedup_keys (trans_id, source, amount, customer_phone) VALUES (?, ?, ?, ?)"
+    )
+      .bind(cleanId, String(source || "unknown"), amount, customerPhone)
+      .run();
+    if (res.meta?.changes) return true;
+    await env.DB.prepare(
+      "UPDATE dedup_keys SET last_seen_at = datetime('now'), hit_count = hit_count + 1 WHERE trans_id = ?"
+    )
+      .bind(cleanId)
+      .run();
+    return false;
+  } catch {
+    // Fall back to orders/c2b_confirmations UNIQUE(trans_id) constraints
+    return true;
+  }
 }
 
 async function getSetting(env, key) {
@@ -457,12 +561,14 @@ async function handleApi(request, env, url) {
 
   // Health
   if (path === "/health" && method === "GET") {
-    const dbReady = hasD1(env);
+    const d1 = await checkD1Status(env);
     let masterEnabled = true;
-    if (dbReady) {
+    let schemaReady = false;
+    if (d1.connected) {
       try {
         const val = await getSetting(env, "master_enabled");
         if (val !== null) masterEnabled = val === "true";
+        schemaReady = true;
       } catch {
         // schema may not be migrated yet
       }
@@ -472,7 +578,13 @@ async function handleApi(request, env, url) {
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env),
-      d1_bound: dbReady,
+      d1_bound: d1.bound,
+      d1_connected: d1.connected,
+      d1_binding: d1.binding,
+      d1_database: d1.database_name,
+      d1_schema_ready: schemaReady,
+      d1_error: d1.error,
+      storage_layer: d1.connected ? "d1_connected" : d1.bound ? "d1_bound_error" : "no_d1",
       master_enabled: masterEnabled,
       active_window: getCurrentEatWindow(),
       daraja_configured: isDarajaConfigured(env),
@@ -629,6 +741,9 @@ async function handleApi(request, env, url) {
         // Keep raw masked MSISDN if Safaricom sends hashed MSISDN
       }
 
+      // Persistent Path A/B TransID deduplication in D1
+      const isNewDedup = await claimDedupKey(env, { transId, source: "daraja_c2b", amount, customerPhone: msisdn });
+
       // Idempotent insert by unique trans_id
       const insertC2b = await env.DB.prepare(
         `INSERT OR IGNORE INTO c2b_confirmations
@@ -650,7 +765,7 @@ async function handleApi(request, env, url) {
         )
         .run();
 
-      if (!insertC2b.meta?.changes) {
+      if (!isNewDedup || !insertC2b.meta?.changes) {
         await logSyncEvent(env, {
           transId,
           deviceId: "safaricom-daraja",
@@ -826,6 +941,11 @@ async function handleApi(request, env, url) {
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
 
+        const isNewDedup = await claimDedupKey(env, { transId, source: `device_${deviceId}`, amount, customerPhone: msisdn });
+        const ussdDial = item.ussd_code
+          ? expandUssd(item.ussd_code, msisdn)
+          : (matched ? expandUssd(matched.ussd_code, msisdn) : null);
+
         const res = await env.DB.prepare(
           `INSERT OR IGNORE INTO orders
            (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
@@ -842,7 +962,7 @@ async function handleApi(request, env, url) {
             amount,
             matched ? matched.agent_kes : Number(item.agent_kes || 0),
             itemSim,
-            item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
+            ussdDial,
             validStatus,
             validChannel,
             item.last_error ? String(item.last_error).slice(0, 300) : null,
@@ -851,7 +971,7 @@ async function handleApi(request, env, url) {
           )
           .run();
 
-        if (res.meta?.changes) {
+        if (isNewDedup && res.meta?.changes) {
           synced += 1;
           await logSyncEvent(env, {
             transId,
@@ -862,6 +982,29 @@ async function handleApi(request, env, url) {
             message: `Synced offline SMS order ${transId} via ${execLine}`
           });
         } else {
+          // If Path A (C2B) queued the order first, reconcile device fulfillment status without creating a duplicate row.
+          if (["fulfilled", "failed", "dialing", "manual_review"].includes(validStatus)) {
+            await env.DB.prepare(
+              `UPDATE orders
+               SET status = CASE WHEN status = 'fulfilled' THEN status ELSE ? END,
+                   channel = CASE WHEN status = 'fulfilled' THEN channel ELSE ? END,
+                   last_error = CASE WHEN status = 'fulfilled' THEN last_error ELSE ? END,
+                   ussd_code = COALESCE(?, ussd_code),
+                   execution_line = COALESCE(?, execution_line),
+                   sync_state = 'synced',
+                   updated_at = datetime('now')
+               WHERE trans_id = ?`
+            )
+              .bind(
+                validStatus,
+                validChannel,
+                item.last_error ? String(item.last_error).slice(0, 300) : null,
+                ussdDial,
+                execLine,
+                transId
+              )
+              .run();
+          }
           duplicates += 1;
           await logSyncEvent(env, {
             transId,
@@ -869,7 +1012,7 @@ async function handleApi(request, env, url) {
             direction: "device_to_d1",
             syncState: "duplicate_ignored",
             executionLine: execLine,
-            message: `Duplicate TransID ${transId} skipped`
+            message: `Duplicate TransID ${transId} deduped (status reconciled: ${validStatus})`
           });
         }
       } catch {
@@ -878,6 +1021,51 @@ async function handleApi(request, env, url) {
     }
 
     return jsonResponse(request, env, { status: "OK", synced, duplicates, failed, device_id: deviceId });
+  }
+
+  // Raw M-Pesa SMS intake endpoint (compact Till receipt parser + D1 TransID dedup)
+  if (path === "/api/device/sms-intake" && method === "POST") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const parsed = parseMpesaSmsText(body.sms_body || body.text || "");
+    if (!parsed) return sendError(request, env, 400, "Could not parse valid M-Pesa receipt SMS.");
+    const isNew = await claimDedupKey(env, {
+      transId: parsed.trans_id,
+      source: "sms_intake",
+      amount: parsed.amount,
+      customerPhone: parsed.customer_phone
+    });
+    if (!isNew) {
+      return jsonResponse(request, env, { status: "OK", duplicate: true, parsed });
+    }
+    const matched = await matchOfferByAmount(env, parsed.amount);
+    const settingsMap = await loadSettingsMap(env);
+    const execSim = Number(body.sim_slot || (matched ? matched.sim_slot : settingsMap.preferred_sim_slot)) === 2 ? 2 : 1;
+    const execLine = formatExecutionLine(settingsMap, execSim);
+    const ussdExpanded = matched ? expandUssd(matched.ussd_code, parsed.ussd_phone) : null;
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO orders
+       (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ussd_single_shot', 'synced', 'sms_intake', ?)`
+    )
+      .bind(
+        `SMS-${parsed.trans_id}`,
+        parsed.trans_id,
+        matched ? matched.id : null,
+        matched ? matched.name : `Unmatched KSh ${parsed.amount}`,
+        matched ? matched.category : "data",
+        parsed.customer_phone,
+        parsed.customer_name,
+        parsed.amount,
+        matched ? matched.agent_kes : 0,
+        execSim,
+        ussdExpanded,
+        matched ? "queued" : "manual_review",
+        execLine
+      )
+      .run();
+    return jsonResponse(request, env, { status: "OK", duplicate: false, parsed, matched_offer: matched ? matched.name : null, ussd: ussdExpanded }, 201);
   }
 
   // Reseller profile
@@ -992,11 +1180,12 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/admin/overview" && method === "GET") {
+    const d1 = await checkD1Status(env);
     const settings = await loadSettingsMap(env);
     let summary = { total_orders: 0, fulfilled: 0, queued: 0, failed: 0, manual_review: 0, revenue_kes: 0, agent_cost_kes: 0, profit_kes: 0, synced_count: 0, local_pending: 0 };
     let recentOrders = [];
     let offerCount = BINGWA_OFFERS.length;
-    if (hasD1(env)) {
+    if (d1.connected) {
       const agg = await env.DB.prepare(
         `SELECT
            COUNT(*) AS total_orders,
@@ -1037,7 +1226,12 @@ async function handleApi(request, env, url) {
       till: settings.mpesa_till,
       shortcode: settings.mpesa_shortcode,
       active_window: getCurrentEatWindow(),
-      d1_bound: hasD1(env),
+      d1_bound: d1.bound,
+      d1_connected: d1.connected,
+      d1_binding: d1.binding,
+      d1_database: d1.database_name,
+      d1_error: d1.error,
+      storage_layer: d1.connected ? "d1_connected" : d1.bound ? "d1_bound_error" : "no_d1",
       daraja_configured: isDarajaConfigured(env),
       passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,

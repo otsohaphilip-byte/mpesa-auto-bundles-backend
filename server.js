@@ -130,6 +130,29 @@ function expandUssd(template, msisdn) {
     .replace(/254([17]\d{8})/g, "0$1");
 }
 
+function parseMpesaSmsText(rawBody) {
+  const body = String(rawBody || "").trim();
+  if (!body) return null;
+  const transMatch = body.match(/\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)/i);
+  if (!transMatch) return null;
+  const amountMatch = body.match(/(?:PM|AM|[\s.,:])?KSH\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  if (!amountMatch) return null;
+  const phoneMatch = body.match(/((?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8})/);
+  if (!phoneMatch) return null;
+  const trans_id = transMatch[1].toUpperCase();
+  const amount = Number(amountMatch[1].replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const raw_msisdn = phoneMatch[1].replace(/\D/g, "");
+  const ussd_phone = normalizeKenyanPhone(raw_msisdn);
+  let customer_phone = raw_msisdn;
+  try { customer_phone = normalizePhone(raw_msisdn); } catch { /* retain digits */ }
+  const nameAfterPhone = body.match(/from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)/i);
+  const nameBeforePhone = body.match(/from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}/i);
+  const picked = (nameAfterPhone && nameAfterPhone[1]) || (nameBeforePhone && nameBeforePhone[1]);
+  const customer_name = picked ? picked.replace(/\s+/g, " ").trim().slice(0, 120) || null : null;
+  return { trans_id, amount, raw_msisdn, customer_phone, ussd_phone, customer_name };
+}
+
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
@@ -272,6 +295,10 @@ app.get("/health", (_req, res) => {
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode,
     d1_bound: false,
+    d1_connected: false,
+    d1_binding: "DB",
+    d1_database: "scanfordzion_db",
+    storage_layer: "no_d1",
     mode: "local_preview",
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
@@ -598,6 +625,10 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     shortcode: store.settings.mpesa_shortcode,
     active_window: getCurrentEatWindow(),
     d1_bound: false,
+    d1_connected: false,
+    d1_binding: "DB",
+    d1_database: "scanfordzion_db",
+    storage_layer: "no_d1",
     daraja_configured: isDarajaConfigured(),
     passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,

@@ -279,6 +279,23 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun openAccessibilitySettings() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        return try {
+            val enabled = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            enabled.contains("$packageName/${BingwaAccessibilityService::class.java.name}") ||
+                enabled.contains("$packageName/.BingwaAccessibilityService")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun resetSmsListener() {
         startServiceSafely(Intent(this, BingwaForegroundService::class.java).apply {
             action = BingwaForegroundService.ACTION_RESET_SMS_LISTENER
@@ -598,6 +615,57 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun requestPermissions() {
+            runOnUiThread {
+                if (!isTrustedAssetPage()) return@runOnUiThread
+                val missing = missingPermissions()
+                if (missing.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "All SMS & call permissions granted", Toast.LENGTH_SHORT).show()
+                } else {
+                    permissionLauncher.launch(missing.toTypedArray())
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAccessibilitySettings() {
+            runOnUiThread {
+                if (!isTrustedAssetPage()) return@runOnUiThread
+                this@MainActivity.openAccessibilitySettings()
+            }
+        }
+
+        @JavascriptInterface
+        fun isAccessibilityEnabled(): Boolean = isAccessibilityServiceEnabled()
+
+        @JavascriptInterface
+        fun getPermissionsStatusJson(): String {
+            val callOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+            val phoneOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+            val readSmsOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+            val recvSmsOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+            val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            } else true
+            val missing = missingPermissions()
+            return JSONObject().apply {
+                put("call_phone", callOk)
+                put("read_phone_state", phoneOk)
+                put("read_sms", readSmsOk)
+                put("receive_sms", recvSmsOk)
+                put("post_notifications", notifOk)
+                put("all_granted", missing.isEmpty())
+                put("missing_count", missing.size)
+                put("accessibility_enabled", isAccessibilityServiceEnabled())
+                put("sms_listener_active", AutomationState.isSmsReceiverActive(applicationContext))
+                put("recovery_reason", AutomationState.getRecoveryReason(applicationContext))
+                put("last_sms_ms", AutomationState.getLastSmsHeartbeatMs(applicationContext))
+                put("last_c2b_ms", AutomationState.getLastC2bPollTimeMs(applicationContext))
+                put("last_balance_checked", AutomationState.formatAirtimeLastCheckedLabel(applicationContext))
+            }.toString()
+        }
+
+        @JavascriptInterface
         fun isAutomationRunning(): Boolean = AutomationState.isRunning(applicationContext)
 
         @JavascriptInterface
@@ -605,6 +673,9 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getAirtimeBalance(): String = AutomationState.getAirtimeBalance(applicationContext)
+
+        @JavascriptInterface
+        fun getAirtimeLastCheckedLabel(): String = AutomationState.formatAirtimeLastCheckedLabel(applicationContext)
 
         @JavascriptInterface
         fun getDailyAirtimeUsed(): Double = db.getDailyAirtimeUsedKes()
@@ -624,6 +695,7 @@ class MainActivity : AppCompatActivity() {
                 put("success_rate_pct", s.successRatePct)
                 put("daily_airtime_used_kes", s.dailyAirtimeUsedKes)
                 put("airtime_balance", AutomationState.getAirtimeBalance(applicationContext))
+                put("airtime_last_checked", AutomationState.formatAirtimeLastCheckedLabel(applicationContext))
                 put("last_sync", AutomationState.formatLastSyncLabel(applicationContext))
                 put("dialing_msisdn", AutomationState.getDialingMsisdn(applicationContext))
                 put("preferred_sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
