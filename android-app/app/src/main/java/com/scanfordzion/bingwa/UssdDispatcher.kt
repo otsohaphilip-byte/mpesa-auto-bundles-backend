@@ -1,22 +1,17 @@
 package com.scanfordzion.bingwa
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
-import androidx.core.content.ContextCompat
 
 /**
  * Primary single-shot Bingwa Flash dispatcher using TelephonyManager.sendUssdRequest() (API 26+)
- * with explicit SIM slot selection, plus ACTION_CALL dialer fallback when sendUssdRequest fails
- * or is unsupported by the carrier. Falls back to AccessibilityService ONLY on carrier menus.
+ * with explicit SIM slot selection. Falls back to AccessibilityService ONLY on failure or when
+ * the carrier responds with a multi-step interactive menu.
  */
 class UssdDispatcher(private val context: Context) {
 
@@ -28,19 +23,23 @@ class UssdDispatcher(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun resolveExecutionLineLabel(simSlot: Int): String {
         val safeSlot = simSlot.coerceIn(1, 2)
-        val dialingMsisdn = AutomationState.getDialingMsisdn(context)
+        val lineHint = if (safeSlot == 1) " · $DEFAULT_AGENT_LINE_SIM1" else ""
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
             val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(safeSlot - 1)
             if (info != null) {
                 val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Safaricom KE"
-                "SIM $safeSlot · $dialingMsisdn · sub-${info.subscriptionId} · $carrier"
+                "SIM $safeSlot · sub-${info.subscriptionId}$lineHint · $carrier"
             } else {
-                "SIM $safeSlot · $dialingMsisdn · sub-$safeSlot · Safaricom KE"
+                "SIM $safeSlot · sub-$safeSlot$lineHint · Safaricom KE"
             }
         } catch (_: Exception) {
-            "SIM $safeSlot · $dialingMsisdn · sub-$safeSlot · Safaricom KE"
+            "SIM $safeSlot · sub-$safeSlot$lineHint · Safaricom KE"
         }
+    }
+
+    companion object {
+        const val DEFAULT_AGENT_LINE_SIM1 = "0181678731"
     }
 
     @SuppressLint("MissingPermission")
@@ -49,7 +48,6 @@ class UssdDispatcher(private val context: Context) {
         ussdCode: String,
         simSlot: Int,
         allowAccessibilityFallback: Boolean,
-        allowCallFallback: Boolean = false,
         callback: Callback
     ) {
         val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
@@ -78,10 +76,6 @@ class UssdDispatcher(private val context: Context) {
                     ) {
                         val msg = "sendUssdRequest failed (code=$failureCode)"
                         Log.w("UssdDispatcher", "[$transId] [$executionLine] $msg")
-                        if (allowCallFallback && launchActionCall(ussdCode, simSlot)) {
-                            callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
-                            return
-                        }
                         if (allowAccessibilityFallback) {
                             BingwaAccessibilityService.enqueueFallbackDialog(transId, ussdCode)
                         }
@@ -93,42 +87,7 @@ class UssdDispatcher(private val context: Context) {
         } catch (ex: Exception) {
             val msg = ex.message ?: "USSD dispatch exception"
             Log.e("UssdDispatcher", "[$transId] [$executionLine] $msg", ex)
-            if (allowCallFallback && launchActionCall(ussdCode, simSlot)) {
-                callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
-            } else {
-                callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
-            }
-        }
-    }
-
-    /** Fallback dialer execution pinned to SIM slot (default SIM 1) for carriers rejecting sendUssdRequest(). */
-    @SuppressLint("MissingPermission")
-    fun launchActionCall(ussdCode: String, simSlot: Int = AutomationState.getPreferredSimSlot(context)): Boolean {
-        val cleanCode = ussdCode.trim()
-        if (cleanCode.length !in 3..40 || !USSD_ONLY_REGEX.matches(cleanCode)) {
-            Log.w("UssdDispatcher", "Blocked non-USSD ACTION_CALL URI")
-            return false
-        }
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) return false
-        return try {
-            val safeSlot = simSlot.coerceIn(1, 2)
-            val encoded = cleanCode.replace("#", Uri.encode("#"))
-            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$encoded")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
-                val accounts = telecom?.callCapablePhoneAccounts
-                val handle = accounts?.getOrNull(safeSlot - 1)
-                if (handle != null) {
-                    putExtra(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
-                }
-            }
-            context.startActivity(callIntent)
-            true
-        } catch (ex: Exception) {
-            Log.w("UssdDispatcher", "ACTION_CALL fallback failed: ${ex.message}")
-            false
+            callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
         }
     }
 
@@ -142,9 +101,5 @@ class UssdDispatcher(private val context: Context) {
         } catch (_: Exception) {
             base
         }
-    }
-
-    companion object {
-        private val USSD_ONLY_REGEX = Regex("""^[*0-9#]+$""")
     }
 }

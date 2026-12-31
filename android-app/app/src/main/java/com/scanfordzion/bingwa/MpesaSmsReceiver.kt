@@ -146,5 +146,10 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             if (!Regex("""^[17]\d{8}$""").matches(digits)) return null
             return "254$digits"
         }
+
+        fun toLocalKenyanPhone(raw: String): String? {
+            val intl = normalizeKenyanPhone(raw) ?: return null
+            return "0${intl.substring(3)}"
+        }
     }
 }

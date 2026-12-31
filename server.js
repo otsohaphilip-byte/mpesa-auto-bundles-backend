@@ -49,9 +49,6 @@ app.use((req, res, next) => {
   if (origin && allowedOrigin && origin === allowedOrigin) {
     res.header("Access-Control-Allow-Origin", allowedOrigin);
     res.header("Vary", "Origin");
-  } else if (origin === "null" || (origin && origin.startsWith("file://"))) {
-    res.header("Access-Control-Allow-Origin", "*");
-    res.header("Vary", "Origin");
   }
   res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id");
@@ -109,55 +106,52 @@ function normalizePhone(phone) {
   return "254" + digits;
 }
 
-function normalizeKenyanPhone(msisdn) {
-  let digits = String(msisdn || "").replace(/\D/g, "");
-  if (digits.startsWith("2547") && digits.length === 12) return "07" + digits.slice(4);
-  if (digits.startsWith("2541") && digits.length === 12) return "01" + digits.slice(4);
-  if (digits.startsWith("254") && digits.length === 12) return "0" + digits.slice(3);
-  if ((digits.startsWith("7") || digits.startsWith("1")) && digits.length === 9) return "0" + digits;
-  return digits;
-}
-
 function normalizeUssdTemplate(template) {
   return String(template || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
 }
 
 function expandUssd(template, msisdn) {
-  const local = normalizeKenyanPhone(msisdn);
+  const digits = String(msisdn || "").replace(/\D/g, "");
+  let local = digits;
+  if (digits.startsWith("254") && digits.length === 12) {
+    const rest = digits.slice(3);
+    if (/^[17]\d{8}$/.test(rest)) local = "0" + rest;
+  } else if (/^[17]\d{8}$/.test(digits)) {
+    local = "0" + digits;
+  }
   return String(template || "*180*1*1*BF#")
     .replaceAll("{PHONE}", local)
-    .replace(/\bBF\b/g, local)
-    .replace(/254([17]\d{8})/g, "0$1");
+    .replace(/\bBF\b/g, local);
 }
 
-function parseMpesaSmsText(rawBody) {
-  const body = String(rawBody || "").trim();
-  if (!body) return null;
-  const transMatch = body.match(/\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)/i);
-  if (!transMatch) return null;
-  const amountMatch = body.match(/(?:PM|AM|[\s.,:])?KSH\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-  if (!amountMatch) return null;
-  const phoneMatch = body.match(/((?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8})/);
-  if (!phoneMatch) return null;
-  const trans_id = transMatch[1].toUpperCase();
-  const amount = Number(amountMatch[1].replace(/,/g, ""));
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const raw_msisdn = phoneMatch[1].replace(/\D/g, "");
-  const ussd_phone = normalizeKenyanPhone(raw_msisdn);
-  let customer_phone = raw_msisdn;
-  try { customer_phone = normalizePhone(raw_msisdn); } catch { /* retain digits */ }
-  const nameAfterPhone = body.match(/from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)/i);
-  const nameBeforePhone = body.match(/from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}/i);
-  const picked = (nameAfterPhone && nameAfterPhone[1]) || (nameBeforePhone && nameBeforePhone[1]);
-  const customer_name = picked ? picked.replace(/\s+/g, " ").trim().slice(0, 120) || null : null;
-  return { trans_id, amount, raw_msisdn, customer_phone, ussd_phone, customer_name };
+function getEatDateKey(rawInput = null) {
+  const d = rawInput ? new Date(rawInput) : new Date();
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + 3 * 3600000).toISOString().slice(0, 10);
+}
+
+function getEatWeekMonSun() {
+  const nowEat = new Date(Date.now() + 3 * 3600000);
+  const dow = nowEat.getUTCDay();
+  const offsetFromMon = (dow + 6) % 7;
+  const monUtcMs = Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() - offsetFromMon);
+  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  return labels.map((label, idx) => ({
+    day: new Date(monUtcMs + idx * 86400000).toISOString().slice(0, 10),
+    label,
+    orders: 0,
+    fulfilled: 0,
+    revenue_kes: 0,
+    agent_kes: 0,
+    profit_kes: 0
+  }));
 }
 
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const price = Number(raw?.bingwa_price_kes ?? raw?.price);
-  const agentKes = Number(raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
+  const price = Number(raw?.price);
+  const agentKes = Number(raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
@@ -211,11 +205,11 @@ function sendError(res, status, message) {
 }
 
 function formatExecutionLine(overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.preferred_sim_slot || store.settings.ussd_execution_line_sim || 1);
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
   const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const dialingMsisdn = String(store.settings.dialing_msisdn || "0181678731").trim();
-  const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
-  return `SIM ${sim} · ${dialingMsisdn} · ${subId} · ${label}`.slice(0, 140);
+  const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : `Agent Line ${sim}`;
+  const label = String(store.settings.ussd_execution_line_label || defaultLabel).trim();
+  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
 }
 
 function logSync(transId, deviceId, direction, syncState, message, executionLine = null) {
@@ -295,10 +289,6 @@ app.get("/health", (_req, res) => {
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode,
     d1_bound: false,
-    d1_connected: false,
-    d1_binding: "DB",
-    d1_database: "scanfordzion_db",
-    storage_layer: "no_d1",
     mode: "local_preview",
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
@@ -573,10 +563,10 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
+  ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
-  ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
+  ["ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
     if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
   });
   logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`, formatExecutionLine());
@@ -586,9 +576,7 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
 app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
   const key = getDarajaConsumerKey();
   const secret = getDarajaConsumerSecret();
-  if (!key || !secret) {
-    return sendError(res, 400, "Daraja credentials (CONSUMER_KEY / CONSUMER_SECRET) are not configured in environment secrets.");
-  }
+  if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
   try {
     const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
@@ -596,28 +584,25 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token) {
-      const detail = data.errorMessage || data.error_description || data.error || "Unable to obtain Daraja access token.";
-      throw new Error(`Daraja HTTP ${response.status}: ${detail}`);
-    }
-    const environment = baseUrl.includes("sandbox") ? "sandbox" : "production";
-    const expiresIn = data.expires_in || "3599";
-    res.json({
-      status: "OK",
-      token_status: "active",
-      environment,
-      expires_in: expiresIn,
-      message: `Daraja OAuth token active (${environment}, expires in ${expiresIn}s).`
-    });
+    if (!response.ok || !data.access_token) throw new Error("Unable to obtain Daraja access token.");
+    res.json({ status: "OK", message: "Daraja credentials are working." });
   } catch (err) {
     sendError(res, 400, err.message);
   }
 });
 
 app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
+  const todayEat = getEatDateKey();
   const fulfilled = store.orders.filter((o) => o.status === "fulfilled");
   const revenue = fulfilled.reduce((acc, o) => acc + Number(o.amount || 0), 0);
   const cost = fulfilled.reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
+  const airtimeUsedToday = fulfilled
+    .filter((o) => getEatDateKey(o.created_at) === todayEat)
+    .reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
+  const queuedCount = store.orders.filter((o) => o.status === "queued").length;
+  const dialingCount = store.orders.filter((o) => o.status === "dialing").length;
+  const failedCount = store.orders.filter((o) => o.status === "failed").length;
+  const manualReviewCount = store.orders.filter((o) => o.status === "manual_review").length;
   res.json({
     status: "OK",
     enterprise: store.settings.enterprise_name,
@@ -625,10 +610,6 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     shortcode: store.settings.mpesa_shortcode,
     active_window: getCurrentEatWindow(),
     d1_bound: false,
-    d1_connected: false,
-    d1_binding: "DB",
-    d1_database: "scanfordzion_db",
-    storage_layer: "no_d1",
     daraja_configured: isDarajaConfigured(),
     passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,
@@ -636,12 +617,17 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     summary: {
       total_orders: store.orders.length,
       fulfilled: fulfilled.length,
-      queued: store.orders.filter((o) => o.status === "queued").length,
-      failed: store.orders.filter((o) => o.status === "failed").length,
-      manual_review: store.orders.filter((o) => o.status === "manual_review").length,
+      done_count: fulfilled.length,
+      queued: queuedCount,
+      dialing: dialingCount,
+      failed: failedCount,
+      failed_count: failedCount,
+      manual_review: manualReviewCount,
+      pending_count: queuedCount + dialingCount + manualReviewCount,
       revenue_kes: revenue,
       agent_cost_kes: cost,
       profit_kes: Math.max(0, revenue - cost),
+      airtime_used_today_kes: airtimeUsedToday,
       synced_count: store.orders.filter((o) => o.sync_state === "synced").length,
       local_pending: store.orders.filter((o) => ["local_only", "pending_sync"].includes(o.sync_state)).length
     },
@@ -678,6 +664,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   const expanded = expandUssd(offer.ussd_code, msisdn);
   const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
   const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
+  const initialStatus = ["queued", "dialing"].includes(req.body?.initial_status) ? req.body.initial_status : "queued";
   const order = {
     id: store.nextOrderId++,
     order_reference: `SZE-${transId}`,
@@ -691,7 +678,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     agent_kes: offer.agent_kes,
     sim_slot: execSim,
     ussd_code: expanded,
-    status: "queued",
+    status: initialStatus,
     channel: "ussd_single_shot",
     sync_state: "synced",
     execution_line: execLine,
@@ -704,6 +691,28 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   store.orders.unshift(order);
   logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`, execLine);
   res.status(201).json({ status: "OK", order, ussd: expanded, execution_line: execLine });
+});
+
+app.patch("/api/orders/:id/status", authenticate, requireDeviceOrAdmin, (req, res) => {
+  const order = store.orders.find((o) => o.id === Number(req.params.id));
+  if (!order) return sendError(res, 404, "Order not found.");
+  const nextStatus = String(req.body?.status || "").trim();
+  if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
+    return sendError(res, 400, "Invalid order status.");
+  }
+  order.status = nextStatus;
+  if (["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(req.body?.channel)) {
+    order.channel = req.body.channel;
+  }
+  if (typeof req.body?.execution_line === "string" && req.body.execution_line.trim()) {
+    order.execution_line = req.body.execution_line.trim().slice(0, 120);
+  }
+  order.last_error = nextStatus === "fulfilled"
+    ? null
+    : (req.body?.last_error !== undefined ? (req.body.last_error ? String(req.body.last_error).slice(0, 300) : null) : order.last_error);
+  order.updated_at = new Date().toISOString();
+  logSync(order.trans_id, String(req.body?.device_id || "admin-console").slice(0, 80), "admin_action", "synced", `Quick BF ${order.trans_id} -> ${nextStatus} (${order.channel})`, order.execution_line);
+  res.json({ status: "OK", order });
 });
 
 app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
@@ -837,9 +846,10 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
   const byDay = new Map();
   const hourly = [];
   for (let h = 0; h < 24; h += 2) {
-    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
   }
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayEat = getEatDateKey();
+  let airtimeUsedToday = 0;
 
   for (const o of store.orders) {
     const c = byCat.get(o.category) || { category: o.category, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0 };
@@ -851,47 +861,60 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     }
     byCat.set(o.category, c);
 
-    const day = String(o.created_at).slice(0, 10);
-    const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 };
+    const day = getEatDateKey(o.created_at) || String(o.created_at).slice(0, 10);
+    const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
     d.orders += 1;
     if (o.status === "fulfilled") {
       d.fulfilled += 1;
       d.revenue_kes += Number(o.amount || 0);
+      d.agent_kes += Number(o.agent_kes || 0);
       d.profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
     }
     byDay.set(day, d);
 
-    if (day === todayUtc) {
+    if (day === todayEat) {
       const eatHour = (new Date(o.created_at).getUTCHours() + 3) % 24;
       const idx = Math.floor(eatHour / 2);
-      if (hourly[idx]) {
+      if (emptyHourlySlot(hourly[idx])) {
         hourly[idx].orders += 1;
         if (o.status === "fulfilled") {
           hourly[idx].fulfilled += 1;
           hourly[idx].revenue_kes += Number(o.amount || 0);
+          hourly[idx].agent_kes += Number(o.agent_kes || 0);
           hourly[idx].profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
+          airtimeUsedToday += Number(o.agent_kes || 0);
         }
       }
     }
   }
 
+  function emptyHourlySlot(s) { return Boolean(s); }
+
+  const weeklyEat = getEatWeekMonSun().map((slot) => {
+    const hit = byDay.get(slot.day);
+    return hit ? { ...hit, label: slot.label } : slot;
+  });
+
   const daily7 = [];
   for (let i = 6; i >= 0; i -= 1) {
-    const dt = new Date(Date.now() - i * 86400000);
+    const dt = new Date(Date.now() + 3 * 3600000 - i * 86400000);
     const dayKey = dt.toISOString().slice(0, 10);
     const hit = byDay.get(dayKey);
     daily7.push(
       hit
         ? { ...hit, label: dayKey.slice(5) }
-        : { day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 }
+        : { day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 }
     );
   }
 
   res.json({
     status: "OK",
+    today_eat: todayEat,
+    airtime_used_today_kes: airtimeUsedToday,
     by_category: Array.from(byCat.values()),
     daily: Array.from(byDay.values()).slice(-14),
     daily_7: daily7,
+    weekly_eat: weeklyEat,
     hourly
   });
 });
