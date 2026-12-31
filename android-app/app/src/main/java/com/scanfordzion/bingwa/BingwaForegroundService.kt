@@ -21,6 +21,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -36,8 +41,14 @@ import java.util.concurrent.TimeUnit
  */
 class BingwaForegroundService : Service() {
 
-    private val executor = Executors.newSingleThreadExecutor()
-    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    // High-priority sequential USSD queue so orders dispatch immediately without blocking C2B/SMS intake.
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SzeUssdDispatch").apply { priority = Thread.MAX_PRIORITY }
+    }
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "SzeC2bPoller").apply { priority = Thread.NORM_PRIORITY + 1 }
+    }
+    private val inFlightTransIds = ConcurrentHashMap.newKeySet<String>()
     private lateinit var db: OrderDatabaseHelper
     private lateinit var dispatcher: UssdDispatcher
     private var backupSmsReceiver: MpesaSmsReceiver? = null
@@ -50,13 +61,14 @@ class BingwaForegroundService : Service() {
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification(currentStatusText()))
         registerBackupSmsReceiver()
-        // Periodic Path A C2B queue poll + Path B sync loop every 45s while running
+        // Fast Path A C2B queue poll (every 10s) + Path B sync loop while running
         scheduler.scheduleWithFixedDelay({
             if (AutomationState.isRunning(applicationContext) && isNetworkAvailable()) {
                 pollCloudQueueAndRecoverPathB()
+                drainQueuedOrdersIfRunning()
                 syncPendingQueueToCloudflareD1()
             }
-        }, 15L, 45L, TimeUnit.SECONDS)
+        }, 3L, 10L, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -197,9 +209,12 @@ class BingwaForegroundService : Service() {
                     val phone = o.optString("customer_phone").trim()
                     val amount = o.optDouble("amount", 0.0)
                     val matched = BingwaOffersCatalog.matchByAmount(amount)
-                    val expanded = o.optString("ussd_code").trim().ifBlank {
+                    val rawExpanded = o.optString("ussd_code").trim().ifBlank {
                         matched?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) } ?: ""
                     }
+                    val expanded = if (rawExpanded.isNotBlank()) {
+                        BingwaOffersCatalog.normalizeUssdForDial(rawExpanded, phone)
+                    } else ""
                     val orderSim = o.optInt("sim_slot", preferredSim).coerceIn(1, 2)
                     val execLine = o.optString("execution_line").ifBlank {
                         AutomationState.formatExecutionLine(applicationContext, orderSim)
@@ -243,9 +258,10 @@ class BingwaForegroundService : Service() {
                         )
                     } else if (stale || !smsReceiverRegistered) {
                         reregisterBackupSmsReceiver()
+                        updateNotification()
                         AutomationState.setRecoveryReason(
                             applicationContext,
-                            "Path A received C2B payment while SMS listener looked stale — auto-reset triggered."
+                            "Path A (C2B) caught payment while SMS listener looked stale — auto-restarted receiver."
                         )
                     }
                 }
@@ -308,6 +324,22 @@ class BingwaForegroundService : Service() {
         }
     }
 
+    private fun parseBalanceResponse(rawResponse: String, ussdCode: String): String {
+        val eatFmt = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Africa/Nairobi")
+        }
+        val stamp = eatFmt.format(Date())
+        val cleaned = rawResponse.replace(Regex("""\s+"""), " ").trim()
+        if (cleaned.isBlank()) return "Sent $ussdCode · $stamp (awaiting carrier MMI)"
+        val match = BALANCE_KES_REGEX.find(cleaned)
+        return if (match != null) {
+            val amount = match.groupValues[1]
+            "KSh $amount · $stamp · ${cleaned.take(110)}"
+        } else {
+            "${cleaned.take(130)} · $stamp"
+        }
+    }
+
     private fun runBalanceCheck(ussdCode: String, simSlot: Int) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::BalanceWakeLock")
@@ -322,7 +354,7 @@ class BingwaForegroundService : Service() {
                 allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        val summary = responseText.ifBlank { "Balance request sent ($ussdCode)" }
+                        val summary = parseBalanceResponse(responseText, ussdCode)
                         AutomationState.recordAirtimeBalance(applicationContext, summary)
                     }
 
@@ -332,7 +364,10 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
-                        AutomationState.recordAirtimeBalance(applicationContext, "Balance check failed: $error")
+                        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("Africa/Nairobi")
+                        }.format(Date())
+                        AutomationState.recordAirtimeBalance(applicationContext, "Balance check failed ($stamp): $error")
                     }
                 }
             )
@@ -392,12 +427,23 @@ class BingwaForegroundService : Service() {
         ussdOverride: String
     ) {
         if (!AutomationState.isRunning(applicationContext)) return
+        val cleanTransId = transId.trim().uppercase()
+        if (cleanTransId.isBlank()) return
+        // Atomic in-memory guard paired with SQLite UNIQUE(trans_id) prevents Path A/B double-dial
+        if (!inFlightTransIds.add(cleanTransId)) {
+            Log.i("BingwaFgService", "Order already in-flight; skipping duplicate dial: $cleanTransId")
+            return
+        }
         val matched = BingwaOffersCatalog.matchByAmount(amount)
+        val normalizedOverride = if (ussdOverride.isNotBlank()) {
+            BingwaOffersCatalog.normalizeUssdForDial(ussdOverride, phone)
+        } else ""
         val ussd = when {
-            ussdOverride.isNotBlank() && isValidUssdCode(ussdOverride) -> ussdOverride
+            normalizedOverride.isNotBlank() && isValidUssdCode(normalizedOverride) -> normalizedOverride
             matched != null -> BingwaOffersCatalog.expandUssd(matched.ussdTemplate, phone)
             else -> {
-                db.updateStatus(transId, "manual_review", "ussd_single_shot", "No matching offer for KSh $amount")
+                inFlightTransIds.remove(cleanTransId)
+                db.updateStatus(cleanTransId, "manual_review", "ussd_single_shot", "No matching offer for KSh $amount")
                 AutomationState.notifyUi(applicationContext)
                 return
             }
@@ -406,12 +452,13 @@ class BingwaForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
         wakeLock.setReferenceCounted(false)
+        var dispatchedAsync = false
         try {
             wakeLock.acquire(SHORT_WAKELOCK_MS)
             val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
-                    transId = transId,
+                    transId = cleanTransId,
                     customerPhone = phone,
                     customerName = null,
                     amount = amount,
@@ -427,20 +474,22 @@ class BingwaForegroundService : Service() {
                 )
             )
             if (routeB.ok) {
-                db.updateStatus(transId, "fulfilled", "aggregator_route_b", null, executionLine, routeB.reference)
+                db.updateStatus(cleanTransId, "fulfilled", "aggregator_route_b", null, executionLine, routeB.reference)
                 AutomationState.notifyUi(applicationContext)
                 syncPendingQueueToCloudflareD1()
                 return
             }
 
+            dispatchedAsync = true
             dispatcher.sendSingleShot(
-                transId = transId,
+                transId = cleanTransId,
                 ussdCode = ussd,
                 simSlot = effectiveSim,
                 allowAccessibilityFallback = true,
                 allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
+                        inFlightTransIds.remove(cleanTransId)
                         db.updateStatus(transId, "fulfilled", channel, null, executionLine, responseText)
                         AutomationState.notifyUi(applicationContext)
                         executor.execute { syncPendingQueueToCloudflareD1() }
@@ -452,6 +501,7 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
+                        inFlightTransIds.remove(cleanTransId)
                         val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
                         db.updateStatus(transId, "failed", channel, error, executionLine, error)
                         AutomationState.notifyUi(applicationContext)
@@ -460,6 +510,7 @@ class BingwaForegroundService : Service() {
                 }
             )
         } finally {
+            if (!dispatchedAsync) inFlightTransIds.remove(cleanTransId)
             if (wakeLock.isHeld) wakeLock.release()
         }
     }
@@ -589,6 +640,7 @@ class BingwaForegroundService : Service() {
         const val NOTIFICATION_ID = 1731432
         const val SHORT_WAKELOCK_MS = 25_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
+        private val BALANCE_KES_REGEX = Regex("""(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
 
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"

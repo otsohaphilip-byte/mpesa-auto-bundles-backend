@@ -570,6 +570,10 @@ class MainActivity : AppCompatActivity() {
             refreshAirtimeBalance(ussdCode, AutomationState.getPreferredSimSlot(applicationContext))
 
         @JavascriptInterface
+        fun refreshAirtimeBalance() =
+            refreshAirtimeBalance("*144#", AutomationState.getPreferredSimSlot(applicationContext))
+
+        @JavascriptInterface
         fun runTestUssd(offerId: Int, customerPhone: String, simSlot: Int) {
             val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
             val msisdn = AutomationState.getDialingMsisdn(applicationContext)

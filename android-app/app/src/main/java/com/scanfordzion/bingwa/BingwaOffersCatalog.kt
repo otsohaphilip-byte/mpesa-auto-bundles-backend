@@ -80,12 +80,34 @@ object BingwaOffersCatalog {
 
     fun findById(id: Int): CatalogOffer? = ALL.firstOrNull { it.id == id }
 
+    /**
+     * Normalizes Kenyan mobile numbers to local USSD format (07XXXXXXXX / 01XXXXXXXX):
+     * - Strips spaces, dashes, leading "+", and all non-digits.
+     * - Converts 2547XXXXXXXX -> 07XXXXXXXX and 2541XXXXXXXX -> 01XXXXXXXX.
+     * - Prepends "0" to bare 9-digit numbers starting with 7 or 1.
+     */
+    fun normalizeKenyanPhone(msisdn: String): String {
+        val digits = msisdn.replace(Regex("""\D"""), "")
+        return when {
+            digits.startsWith("2547") && digits.length == 12 -> "07${digits.substring(4)}"
+            digits.startsWith("2541") && digits.length == 12 -> "01${digits.substring(4)}"
+            digits.startsWith("254") && digits.length == 12 -> "0${digits.substring(3)}"
+            (digits.startsWith("7") || digits.startsWith("1")) && digits.length == 9 -> "0$digits"
+            else -> digits
+        }
+    }
+
     /** Expands `{PHONE}` or `BF` placeholders into local `07.../01...` format without altering template. */
     fun expandUssd(template: String, msisdn: String): String {
-        val digits = msisdn.replace(Regex("""\D"""), "")
-        val local = if (digits.startsWith("254") && digits.length == 12) "0${digits.substring(3)}" else digits
+        val local = normalizeKenyanPhone(msisdn)
         return template
             .replace("{PHONE}", local)
             .replace(Regex("""\bBF\b"""), local)
+            .replace(Regex("""254([17]\d{8})"""), "0$1")
+    }
+
+    /** Normalizes any USSD code (even pre-expanded C2B strings) to dial local `07.../01...` numbers. */
+    fun normalizeUssdForDial(ussd: String, msisdn: String): String {
+        return expandUssd(ussd.trim(), msisdn)
     }
 }

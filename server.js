@@ -109,16 +109,25 @@ function normalizePhone(phone) {
   return "254" + digits;
 }
 
+function normalizeKenyanPhone(msisdn) {
+  let digits = String(msisdn || "").replace(/\D/g, "");
+  if (digits.startsWith("2547") && digits.length === 12) return "07" + digits.slice(4);
+  if (digits.startsWith("2541") && digits.length === 12) return "01" + digits.slice(4);
+  if (digits.startsWith("254") && digits.length === 12) return "0" + digits.slice(3);
+  if ((digits.startsWith("7") || digits.startsWith("1")) && digits.length === 9) return "0" + digits;
+  return digits;
+}
+
 function normalizeUssdTemplate(template) {
   return String(template || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
 }
 
 function expandUssd(template, msisdn) {
-  const digits = String(msisdn || "").replace(/\D/g, "");
-  const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : digits;
+  const local = normalizeKenyanPhone(msisdn);
   return String(template || "*180*1*1*BF#")
     .replaceAll("{PHONE}", local)
-    .replace(/\bBF\b/g, local);
+    .replace(/\bBF\b/g, local)
+    .replace(/254([17]\d{8})/g, "0$1");
 }
 
 function validateOfferInput(raw, fallbackIndex = 1) {

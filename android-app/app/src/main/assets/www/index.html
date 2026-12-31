@@ -1336,7 +1336,27 @@
   let currentScreen = "home";
   const THEME_KEY = "sz_ui_theme";
   const OFFERS_STORAGE_KEY = "sz_offers_catalog_v1";
+  const DARAJA_OAUTH_KEY = "sz_daraja_oauth_live";
   const DEFAULT_WORKER_BASE_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+
+  function isDarajaOAuthLiveLocal() {
+    try {
+      const raw = localStorage.getItem(DARAJA_OAUTH_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.live === true);
+    } catch { return false; }
+  }
+
+  function setDarajaOAuthLiveLocal(live) {
+    try {
+      if (live) {
+        localStorage.setItem(DARAJA_OAUTH_KEY, JSON.stringify({ live: true, checked_at: new Date().toISOString() }));
+      } else {
+        localStorage.removeItem(DARAJA_OAUTH_KEY);
+      }
+    } catch { /* ignore storage errors */ }
+  }
 
   function normalizeUssdLocal(tpl) {
     return String(tpl || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
@@ -1456,12 +1476,21 @@
     return String(val).replace("T", " ").slice(0, 16);
   }
 
+  function normalizeKenyanPhone(phoneRaw) {
+    const digits = String(phoneRaw || "").replace(/\D/g, "");
+    if (digits.startsWith("2547") && digits.length === 12) return "07" + digits.slice(4);
+    if (digits.startsWith("2541") && digits.length === 12) return "01" + digits.slice(4);
+    if (digits.startsWith("254") && digits.length === 12) return "0" + digits.slice(3);
+    if ((digits.startsWith("7") || digits.startsWith("1")) && digits.length === 9) return "0" + digits;
+    return digits;
+  }
+
   function expandUssdLocal(template, phoneRaw) {
-    const digits = String(phoneRaw || "0712345678").replace(/\D/g, "");
-    const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : (digits || "0712345678");
+    const local = normalizeKenyanPhone(phoneRaw || "0712345678") || "0712345678";
     return String(template || "*180*1*1*BF#")
       .replaceAll("{PHONE}", local)
-      .replace(/\bBF\b/g, local);
+      .replace(/\bBF\b/g, local)
+      .replace(/254([17]\d{8})/g, "0$1");
   }
 
   function statusClass(status) {
@@ -1848,9 +1877,22 @@
     }
     updateOnlineIndicators();
 
+    const darajaLive = Boolean(ov.daraja_oauth_live || isDarajaOAuthLiveLocal());
     const darajaEl = document.getElementById("healthDaraja");
-    darajaEl.textContent = ov.daraja_configured ? "Configured" : "Not configured";
-    darajaEl.className = "health-item-val " + (ov.daraja_configured ? "ok" : "warn");
+    if (darajaLive) {
+      darajaEl.textContent = "OAuth Live";
+      darajaEl.className = "health-item-val ok";
+    } else if (ov.daraja_configured) {
+      darajaEl.textContent = "Configured";
+      darajaEl.className = "health-item-val warn";
+    } else {
+      darajaEl.textContent = "Not configured";
+      darajaEl.className = "health-item-val warn";
+    }
+    const netLine = document.getElementById("liveNetD1Status");
+    if (netLine && navigator.onLine && ov.d1_bound && darajaLive) {
+      netLine.textContent = "D1 Connected · Daraja C2B: OAuth Live";
+    }
 
     syncExecutionLineUi();
     const rbEl = document.getElementById("healthRouteB");
@@ -2325,6 +2367,8 @@
   if (_balBtn) {
     _balBtn.addEventListener("click", () => {
       if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        const balEl = document.getElementById("homeAirtimeBalance");
+        if (balEl) balEl.textContent = "Checking *144# on SIM 1…";
         window.AndroidBridge.refreshAirtimeBalance("*144#");
       } else {
         toast("Airtime balance check requires the Android app.", "ok");
@@ -2366,8 +2410,11 @@
   });
 
   document.getElementById("refreshBtn").addEventListener("click", async () => {
+    if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+      try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
+    }
     await refreshAll();
-    toast("Dashboard synced.");
+    toast("Dashboard synced & *144# balance requested.");
   });
 
   document.querySelectorAll("[data-screen]").forEach((btn) => {
@@ -2892,10 +2939,18 @@
     const targetUrl = (resolveApiBaseUrl() || window.location.origin) + "/api/admin/daraja-check";
     try {
       const data = await api("/api/admin/daraja-check");
-      const msg = "✓ " + (data.message || `Daraja OAuth token active (${data.environment || "live"}).`) + " · Endpoint: " + targetUrl;
+      setDarajaOAuthLiveLocal(true);
+      if (state.overview) state.overview.daraja_oauth_live = true;
+      renderOverview();
+      const msg = "✓ Daraja C2B: OAuth Live — " + (data.message || `Token active (${data.environment || "live"}).`) + " · Endpoint: " + targetUrl;
       setDarajaBanner(msg, "ok");
-      toast(data.message || "Daraja OAuth token active.", "ok");
+      toast("Daraja C2B: OAuth Live", "ok");
     } catch (err) {
+      if (String(err.message || "").includes("HTTP 400")) {
+        setDarajaOAuthLiveLocal(false);
+        if (state.overview) state.overview.daraja_oauth_live = false;
+        renderOverview();
+      }
       const msg = "✕ Daraja OAuth failed — " + err.message + " · Endpoint: " + targetUrl;
       setDarajaBanner(msg, "error");
       toast("Daraja OAuth failed: " + err.message, "error");

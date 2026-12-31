@@ -105,6 +105,8 @@ const bridgeScript = `  function refreshAndroidCards() {
   if (_balBtn) {
     _balBtn.addEventListener("click", () => {
       if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        const balEl = document.getElementById("homeAirtimeBalance");
+        if (balEl) balEl.textContent = "Checking *144# on SIM 1…";
         window.AndroidBridge.refreshAirtimeBalance("*144#");
       } else {
         toast("Airtime balance check requires the Android app.", "ok");

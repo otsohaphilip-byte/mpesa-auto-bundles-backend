@@ -78,11 +78,12 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             val transId = transMatch.groupValues[1].uppercase()
             val amount = amountMatch.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
             val phone = normalizeKenyanPhone(phoneMatch.groupValues[1]) ?: return null
+            val localUssdPhone = BingwaOffersCatalog.normalizeKenyanPhone(phoneMatch.groupValues[1])
             val name = NAME_REGEX.find(body)?.groupValues?.get(1)?.trim()
 
             // Dual-price matching: bingwa_price_kes (customer payment) vs safaricom_price_kes (deduction)
             val matchedOffer = BingwaOffersCatalog.matchByAmount(amount)
-            val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) }
+            val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, localUssdPhone) }
             val lockedSim = preferredSimSlot.coerceIn(1, 2)
 
             return LocalOrder(
