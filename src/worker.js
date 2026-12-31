@@ -900,7 +900,12 @@ async function handleApi(request, env, url) {
         (o) => (!category || category === "all" || o.category === category) && (!windowFilter || windowFilter === "all" || o.time_window === windowFilter)
       );
     }
-    return jsonResponse(request, env, { status: "OK", offers });
+    return jsonResponse(request, env, {
+      status: "OK",
+      d1_bound: hasD1(env),
+      source: hasD1(env) ? "d1" : "fallback",
+      offers
+    });
   }
 
   // Admin-only routes
@@ -1196,6 +1201,15 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/admin/offers/reset-seed" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const existingCount = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+    if (existingCount && Number(existingCount.cnt) > 0) {
+      return sendError(
+        request,
+        env,
+        409,
+        "Refusing to overwrite existing D1 offers. Use Export JSON / Import JSON for manual updates."
+      );
+    }
     const statements = BINGWA_OFFERS.map((item) =>
       env.DB.prepare(
         `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
