@@ -306,17 +306,35 @@
     background: linear-gradient(135deg, rgba(16, 185, 129, 0.10) 0%, rgba(255, 255, 255, 0.94) 65%);
   }
   .bf-airtime-top {
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
   }
+  .bf-balance-tap {
+    display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit;
+  }
+  .bf-balance-tap:active { opacity: 0.78; }
   .bf-balance-row {
-    display: flex; align-items: center; gap: 10px; margin-top: 4px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 10px; margin-top: 2px;
   }
   .bf-balance-amount {
-    font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums;
-    line-height: 1.15;
+    font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums;
+    line-height: 1.1;
   }
-  .bf-balance-raw { font-size: 12px; color: var(--text-soft); margin-top: 4px; word-break: break-word; }
-  .bf-airtime-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bf-eye-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--glass-subtle); border: 1px solid var(--border);
+    color: var(--text-soft); cursor: pointer; flex-shrink: 0;
+  }
+  .bf-eye-btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .bf-eye-btn svg { width: 17px; height: 17px; display: block; }
+  .bf-bar-rect { cursor: pointer; transition: opacity 0.15s ease; }
+  .bf-bar-rect:hover, .bf-bar-rect.active { opacity: 0.85; }
+  .bf-bar-tooltip {
+    margin-top: 8px; padding: 8px 11px; border-radius: 8px;
+    background: var(--glass-subtle); border: 1px solid var(--border-strong);
+    font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 8px;
+  }
   .bf-counters {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
     margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
@@ -769,23 +787,17 @@
           </div>
         </div>
 
-        <!-- Bingwa Flash-style Airtime Balance Card & One-Tap Controls -->
+        <!-- Clean Bingwa Flash-Style Airtime Balance Widget -->
         <div class="glass panel bf-airtime-card" id="androidAirtimeCards">
           <div class="bf-airtime-top">
-            <div style="min-width:0; flex:1;">
-              <div class="kpi-label">Airtime Balance · <span class="mono" id="homeDialingLineMeta">SIM 1 · 0181678731</span></div>
-              <div class="bf-balance-row">
-                <div class="bf-balance-amount mono" id="homeAirtimeBalance">KSh ••••</div>
-                <button type="button" class="btn btn-secondary btn-sm" id="airtimeMaskBtn" aria-label="Show or hide airtime balance">Show</button>
-              </div>
-              <div class="bf-balance-raw mono" id="homeAirtimeRaw">Tap Check *144# to fetch live Safaricom balance</div>
-              <div class="kpi-foot mono" style="margin-top:4px;">
-                <span id="homeAirtimeChecked">Not checked yet</span> · Till 1731432 · SC 1260696
-              </div>
-            </div>
-            <div class="bf-airtime-actions">
-              <button type="button" class="btn btn-primary btn-sm" id="checkAirtimeBalBtn">Check *144#</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="airtimeRefreshBtn">Refresh</button>
+            <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+              <button type="button" class="bf-balance-tap" id="airtimeBalanceTapArea" aria-label="Refresh Airtime Balance">
+                <span class="kpi-label">Airtime Balance</span>
+                <span class="bf-balance-amount mono" id="homeAirtimeBalance">KSh 0.00</span>
+              </button>
+              <button type="button" class="bf-eye-btn" id="airtimeMaskBtn" aria-label="Toggle balance visibility">
+                <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
           </div>
 
@@ -827,27 +839,10 @@
         <div class="glass panel chart-panel">
           <div class="panel-head" style="margin-bottom:8px;">
             <div>
-              <h3 class="panel-title">Sales & Fulfillment</h3>
-              <div class="panel-meta" id="homeChartSubtitle">Fulfilled orders & KSh revenue/margin from live ledger</div>
+              <h3 class="panel-title">Weekly Sales (KSh)</h3>
+              <div class="panel-meta" id="homeChartSubtitle">Mon–Sun (Africa/Nairobi EAT) · Fulfilled orders only</div>
             </div>
-            <div class="chart-controls">
-              <div class="segmented" id="chartRangeTabs">
-                <button type="button" class="seg-btn active" data-chart-range="daily">24H</button>
-                <button type="button" class="seg-btn" data-chart-range="7d">7D</button>
-                <button type="button" class="seg-btn" data-chart-range="30d">30D</button>
-              </div>
-              <div class="segmented" id="chartMetricTabs">
-                <button type="button" class="seg-btn active" data-chart-metric="orders">Orders</button>
-                <button type="button" class="seg-btn" data-chart-metric="kes">KSh Rev / Margin</button>
-              </div>
-            </div>
-          </div>
-          <div class="chart-legend">
-            <div class="legend-items" id="homeChartLegend">
-              <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
-              <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
-            </div>
-            <div class="chart-readout" id="homeChartReadout">Hover a bar to inspect</div>
+            <div class="chart-readout" id="homeChartReadout">Tap a bar to inspect</div>
           </div>
           <div class="chart-wrap" id="homeChartWrap"></div>
         </div>
@@ -1424,7 +1419,7 @@
   const DARAJA_OAUTH_KEY = "sz_daraja_oauth_live";
   const AIRTIME_MASK_KEY = "sz_airtime_masked";
   const DEFAULT_WORKER_BASE_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
-  let lastAirtimeRawText = "Tap *144# to check";
+  let lastAirtimeRawText = "";
   let lastHealthSnapshot = null;
   let airtimeMasked = (() => {
     try {
@@ -1669,8 +1664,10 @@
   if (dismissBtn) dismissBtn.addEventListener("click", () => setApiBanner(""));
 
   function isD1Live() {
-    if (state.overview && (state.overview.d1_connected === true || state.overview.d1_bound === true)) return true;
-    if (lastHealthSnapshot && (lastHealthSnapshot.d1_connected === true || lastHealthSnapshot.d1_bound === true)) return true;
+    if (state.overview && state.overview.d1_connected === true) return true;
+    if (lastHealthSnapshot && lastHealthSnapshot.d1_connected === true) return true;
+    if (state.overview && state.overview.d1_bound === true && !state.overview.d1_error) return true;
+    if (lastHealthSnapshot && lastHealthSnapshot.d1_bound === true && !lastHealthSnapshot.d1_error) return true;
     return false;
   }
 
@@ -1678,7 +1675,7 @@
     const isOnline = navigator.onLine;
     const d1Info = state.overview || lastHealthSnapshot;
     const d1Bound = Boolean(d1Info && d1Info.d1_bound);
-    const d1Connected = Boolean(d1Info && (d1Info.d1_connected === true || d1Info.d1_bound === true));
+    const d1Connected = Boolean(d1Info && (d1Info.d1_connected === true || (d1Info.d1_bound === true && !d1Info.d1_error)));
     const d1Error = d1Info && d1Info.d1_error ? String(d1Info.d1_error) : "";
     const hasProbe = Boolean(d1Info);
     const apiBase = resolveApiBaseUrl() || window.location.origin;
@@ -1687,7 +1684,7 @@
     const dbEl = document.getElementById("healthDb");
     if (dbEl) {
       if (d1Connected && !d1Error) {
-        dbEl.textContent = "D1 Connected";
+        dbEl.textContent = "D1 Connected (scanfordzion_db)";
         dbEl.className = "health-item-val ok";
       } else if (d1Bound && d1Error) {
         dbEl.textContent = "D1 Error";
@@ -1702,9 +1699,9 @@
       badge.className = "sync-readout danger";
       line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
     } else if (d1Connected && !d1Error) {
-      badge.textContent = "Online · D1 Synced";
+      badge.textContent = "D1 Connected (scanfordzion_db)";
       badge.className = "sync-readout";
-      line.textContent = "Live Worker connected · Cloudflare D1 bound (DB · scanfordzion_db)";
+      line.textContent = "D1 Connected (scanfordzion_db) · Worker live";
     } else if (d1Bound && d1Error) {
       badge.textContent = "Online · D1 Error";
       badge.className = "sync-readout danger";
@@ -1760,6 +1757,9 @@
     document.querySelectorAll("[data-screen]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-screen") === name);
     });
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+      try { window.AndroidBridge.setAuthenticated(Boolean(authToken), name); } catch {}
+    }
     if (name === "orders") loadOrders();
     if (name === "offers") loadOffers();
     if (name === "stats") loadStatsAndClients();
@@ -1827,146 +1827,114 @@
     if (healthSims) healthSims.textContent = `SIM ${defaultSim} · ${subId}`;
   }
 
+  let selectedBarIndex = -1;
+  function getWeeklyEatBars() {
+    const fallbackDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const apiWeekly = state.stats && Array.isArray(state.stats.weekly_eat) ? state.stats.weekly_eat : null;
+    let bridgeWeekly = null;
+    if (window.AndroidBridge && typeof window.AndroidBridge.getWeeklyEatSeriesJson === "function") {
+      try {
+        const parsed = JSON.parse(window.AndroidBridge.getWeeklyEatSeriesJson() || "[]");
+        if (Array.isArray(parsed) && parsed.length === 7) bridgeWeekly = parsed;
+      } catch {}
+    }
+    const base = (apiWeekly && apiWeekly.length === 7)
+      ? apiWeekly
+      : (bridgeWeekly || fallbackDays.map((lbl) => ({ label: lbl, sales_kes: 0, fulfilled: 0 })));
+    return base.map((item, idx) => {
+      const apiSales = Number(item.sales_kes ?? item.revenue_kes ?? 0);
+      const apiCount = Number(item.fulfilled ?? item.orders ?? 0);
+      const localItem = bridgeWeekly && bridgeWeekly[idx] ? bridgeWeekly[idx] : null;
+      const localSales = Number(localItem?.sales_kes ?? 0);
+      const localCount = Number(localItem?.fulfilled ?? 0);
+      return {
+        label: String(item.label || fallbackDays[idx]),
+        sales_kes: Math.max(apiSales, localSales),
+        fulfilled: Math.max(apiCount, localCount)
+      };
+    });
+  }
+
   function renderHomeChart() {
     const wrap = document.getElementById("homeChartWrap");
-    const legend = document.getElementById("homeChartLegend");
     const readout = document.getElementById("homeChartReadout");
     const subtitle = document.getElementById("homeChartSubtitle");
     if (!wrap) return;
 
-    const isDaily = state.chartRange === "daily";
-    const is30d = state.chartRange === "30d";
-    const isKes = state.chartMetric === "kes";
-    const series = isDaily
-      ? (state.stats.hourly || [])
-      : is30d
-        ? (state.stats.daily || state.stats.daily_7 || []).map((p) => ({ ...p, label: p.label || String(p.day || "").slice(5) }))
-        : (state.stats.daily_7 || []);
-
-    const totalOrders = series.reduce((a, p) => a + Number(p.orders || 0), 0);
-    const totalFulfilled = series.reduce((a, p) => a + Number(p.fulfilled || 0), 0);
-    const ratePct = totalOrders > 0 ? Math.round((totalFulfilled / totalOrders) * 100) : 0;
-    const syncHint = window.AndroidBridge && typeof window.AndroidBridge.getLastSyncLabel === "function"
-      ? ` · Sync: ${window.AndroidBridge.getLastSyncLabel()}`
-      : "";
-
-    subtitle.textContent = (isDaily
-      ? "24H · 2-hour EAT buckets"
-      : is30d
-        ? "30D · Ledger daily trend"
-        : "7D · Fulfilled activity") + ` · ${fmtNum(totalFulfilled)}/${fmtNum(totalOrders)} (${ratePct}%)${syncHint}`;
-
-    if (isKes) {
-      legend.innerHTML = `
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#22d3ee,#0ea5e9);"></span>Revenue (KSh)</span>
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#34d399);"></span>Margin (KSh)</span>
-      `;
-    } else {
-      legend.innerHTML = `
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#34d399);"></span>Fulfilled Bundles</span>
-        <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
-      `;
+    const bars = getWeeklyEatBars();
+    const weekTotalKes = bars.reduce((a, b) => a + b.sales_kes, 0);
+    const weekTotalOrders = bars.reduce((a, b) => a + b.fulfilled, 0);
+    if (subtitle) {
+      subtitle.textContent = `Mon–Sun (EAT) · KSh ${fmtNum(Math.round(weekTotalKes))} · ${fmtNum(weekTotalOrders)} fulfilled`;
     }
 
-    const totalVal = series.reduce((acc, p) => {
-      return acc + (isKes ? Number(p.revenue_kes || 0) + Number(p.profit_kes || 0) : Number(p.orders || 0) + Number(p.fulfilled || 0));
-    }, 0);
+    const rawMax = Math.max(0, ...bars.map((b) => b.sales_kes));
+    const maxVal = rawMax <= 0 ? 100 : Math.ceil(rawMax / 50) * 50;
 
-    if (!series.length || totalVal === 0) {
-      readout.textContent = isDaily ? "0 orders (24H)" : is30d ? "0 orders (30D)" : "0 orders (7D)";
-      wrap.innerHTML = `
-        <div class="empty-state" style="padding:26px 14px; border:1px dashed var(--border-strong); border-radius:10px;">
-          <strong>No fulfillment activity yet</strong>
-          Chart populates automatically as Till 1731432 orders or Quick BF dispatches are recorded.
-        </div>`;
-      return;
-    }
-
-    const vals = series.map((p) =>
-      isKes
-        ? Math.max(Number(p.revenue_kes || 0), Number(p.profit_kes || 0))
-        : Math.max(Number(p.orders || 0), Number(p.fulfilled || 0))
-    );
-    const maxVal = Math.max(1, ...vals);
     const W = 720;
-    const H = 210;
-    const padL = 44;
-    const padR = 16;
-    const padT = 18;
-    const padB = 34;
+    const H = 228;
+    const padL = 58;
+    const padR = 18;
+    const padT = 22;
+    const padB = 38;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const baselineY = padT + plotH;
 
-    const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-      const y = baselineY - t * plotH;
-      const lbl = Math.round(t * maxVal);
+    const tickSteps = 4;
+    const gridLines = Array.from({ length: tickSteps + 1 }, (_, i) => {
+      const frac = i / tickSteps;
+      const y = baselineY - frac * plotH;
+      const val = Math.round(frac * maxVal);
       return `
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" class="chart-grid-line" />
-        <text x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="chart-axis-text">${lbl}</text>
+        <text x="${padL - 9}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="chart-axis-text">${fmtNum(val)}</text>
       `;
     }).join("");
 
-    const count = series.length;
-    const stepX = count > 1 ? plotW / (count - 1) : 0;
-    const ptsPrimary = series.map((p, i) => {
-      const v = isKes ? Number(p.profit_kes || 0) : Number(p.fulfilled || 0);
-      return { x: count > 1 ? padL + i * stepX : padL + plotW / 2, y: baselineY - (v / maxVal) * plotH, p };
-    });
-    const ptsSecondary = series.map((p, i) => {
-      const v = isKes ? Number(p.revenue_kes || 0) : Number(p.orders || 0);
-      return { x: count > 1 ? padL + i * stepX : padL + plotW / 2, y: baselineY - (v / maxVal) * plotH, p };
-    });
-
-    function smoothPath(pts) {
-      if (!pts.length) return "";
-      let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        const cx = (pts[i].x + pts[i + 1].x) / 2;
-        d += ` C ${cx.toFixed(1)} ${pts[i].y.toFixed(1)}, ${cx.toFixed(1)} ${pts[i + 1].y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
-      }
-      return d;
-    }
-
-    const linePrimary = smoothPath(ptsPrimary);
-    const lineSecondary = smoothPath(ptsSecondary);
-    const areaPrimary = ptsPrimary.length
-      ? `${linePrimary} L ${ptsPrimary[ptsPrimary.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${ptsPrimary[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`
-      : "";
-
-    const stride = count <= 7 ? 1 : count <= 14 ? 2 : 4;
-    const dots = ptsPrimary.map((pt, i) => {
-      const tip = isKes
-        ? `${pt.p.label} · Rev KSh ${fmtNum(pt.p.revenue_kes)} · Margin +${fmtNum(pt.p.profit_kes)}`
-        : `${pt.p.label} · ${fmtNum(pt.p.fulfilled)} fulfilled / ${fmtNum(pt.p.orders)} total`;
-      const showLabel = i % stride === 0 || i === count - 1;
+    const slotW = plotW / 7;
+    const barW = Math.min(48, slotW * 0.54);
+    const rects = bars.map((b, i) => {
+      const cx = padL + i * slotW + slotW / 2;
+      const x = cx - barW / 2;
+      const barH = b.sales_kes > 0 ? Math.max(3, (b.sales_kes / maxVal) * plotH) : 0;
+      const y = baselineY - barH;
+      const tip = `${b.label} · KSh ${fmtNum(Math.round(b.sales_kes))} · ${b.fulfilled} ${b.fulfilled === 1 ? "order" : "orders"}`;
+      const isSelected = i === selectedBarIndex;
       return `
-        <g data-chart-tip="${esc(tip)}">
-          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="10" fill="transparent" />
-          <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.2" fill="#0b1320" stroke="#10b981" stroke-width="2" />
-          ${showLabel ? `<text x="${pt.x.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text">${esc(pt.p.label)}</text>` : ""}
+        <g data-bar-idx="${i}" data-chart-tip="${esc(tip)}" style="cursor:pointer;">
+          <rect x="${(padL + i * slotW).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + 26}" fill="transparent" />
+          ${barH > 0
+            ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="${isSelected ? "#34d399" : "url(#bfBarGrad)"}" class="bf-bar-rect" />`
+            : `<line x1="${x.toFixed(1)}" y1="${baselineY.toFixed(1)}" x2="${(x + barW).toFixed(1)}" y2="${baselineY.toFixed(1)}" stroke="rgba(148,163,184,0.35)" stroke-width="2" />`
+          }
+          <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text" style="font-weight:${isSelected ? "700" : "600"};">${esc(b.label)}</text>
         </g>
       `;
     }).join("");
 
     wrap.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Sales and fulfillment chart">
+      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Weekly Sales in KSh bar chart">
         <defs>
-          <linearGradient id="emeraldArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#10b981" stop-opacity="0.42" />
-            <stop offset="100%" stop-color="#10b981" stop-opacity="0.02" />
+          <linearGradient id="bfBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10b981" />
+            <stop offset="100%" stop-color="#059669" />
           </linearGradient>
         </defs>
+        <text x="12" y="${(padT + plotH / 2).toFixed(1)}" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})" text-anchor="middle" class="chart-axis-text">KSh</text>
         ${gridLines}
-        <path d="${lineSecondary}" fill="none" stroke="${isKes ? "#22d3ee" : "rgba(148,163,184,0.45)"}" stroke-width="1.6" stroke-dasharray="${isKes ? "" : "4 3"}" />
-        <path d="${areaPrimary}" fill="url(#emeraldArea)" />
-        <path d="${linePrimary}" fill="none" stroke="#10b981" stroke-width="2.6" stroke-linecap="round" />
-        ${dots}
+        <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1.2" />
+        ${rects}
       </svg>
     `;
-    readout.textContent = isKes
-      ? `Peak KSh ${fmtNum(maxVal)}`
-      : `${ratePct}% success · Peak ${fmtNum(maxVal)}`;
+    if (readout) {
+      if (selectedBarIndex >= 0 && bars[selectedBarIndex]) {
+        const b = bars[selectedBarIndex];
+        readout.textContent = `${b.label} · KSh ${fmtNum(Math.round(b.sales_kes))} · ${b.fulfilled} ${b.fulfilled === 1 ? "order" : "orders"}`;
+      } else {
+        readout.textContent = "Tap a bar to inspect";
+      }
+    }
   }
 
   function renderOverview() {
@@ -1989,7 +1957,7 @@
 
     const dbEl = document.getElementById("healthDb");
     if (ov.d1_connected === true || (ov.d1_bound && !ov.d1_error)) {
-      dbEl.textContent = "D1 Connected";
+      dbEl.textContent = "D1 Connected (scanfordzion_db)";
       dbEl.className = "health-item-val ok";
     } else if (ov.d1_bound && ov.d1_error) {
       dbEl.textContent = "D1 Error";
@@ -2014,7 +1982,7 @@
     }
     const netLine = document.getElementById("liveNetD1Status");
     if (netLine && navigator.onLine && isD1Live() && darajaLive) {
-      netLine.textContent = "D1 Connected · Daraja C2B: OAuth Live";
+      netLine.textContent = "D1 Connected (scanfordzion_db) · Daraja C2B: OAuth Live";
     }
 
     syncExecutionLineUi();
@@ -2403,6 +2371,9 @@
     document.getElementById("authView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     switchScreen("home");
+    if (window.AndroidBridge && typeof window.AndroidBridge.syncPendingSms === "function") {
+      try { window.AndroidBridge.syncPendingSms(); } catch {}
+    }
     await refreshAll();
   }
 
@@ -2453,6 +2424,9 @@
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
     authToken = "";
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+      try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
+    }
     document.getElementById("appView").classList.add("hidden");
     document.getElementById("authView").classList.remove("hidden");
     document.getElementById("loginPassword").value = "";
@@ -2525,25 +2499,20 @@
     }
   });
 
-  // Home chart toggles & hover readout
-  document.getElementById("chartRangeTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chart-range]");
-    if (!btn) return;
-    state.chartRange = btn.getAttribute("data-chart-range");
-    document.querySelectorAll("#chartRangeTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderHomeChart();
-  });
-  document.getElementById("chartMetricTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chart-metric]");
-    if (!btn) return;
-    state.chartMetric = btn.getAttribute("data-chart-metric");
-    document.querySelectorAll("#chartMetricTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderHomeChart();
-  });
-  document.getElementById("homeChartWrap").addEventListener("pointermove", (e) => {
-    const grp = e.target.closest("[data-chart-tip]");
-    if (grp) document.getElementById("homeChartReadout").textContent = grp.getAttribute("data-chart-tip");
-  });
+  // Home bar graph tap & hover tooltip
+  const _homeChartWrap = document.getElementById("homeChartWrap");
+  if (_homeChartWrap) {
+    _homeChartWrap.addEventListener("click", (e) => {
+      const grp = e.target.closest("[data-bar-idx]");
+      if (!grp) return;
+      selectedBarIndex = Number(grp.getAttribute("data-bar-idx"));
+      renderHomeChart();
+    });
+    _homeChartWrap.addEventListener("pointermove", (e) => {
+      const grp = e.target.closest("[data-chart-tip]");
+      if (grp) document.getElementById("homeChartReadout").textContent = grp.getAttribute("data-chart-tip");
+    });
+  }
 
   document.getElementById("quickDialForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3017,18 +2986,24 @@
     renderSettings();
   });
 
-  function extractKesAmount(text) {
-    const m = String(text || "").match(/(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-    return m ? `KSh ${m[1]}` : "";
+  const EYE_OPEN_SVG = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>';
+  const EYE_OFF_SVG = '<path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>';
+
+  function parseCleanAirtimeFigure(raw) {
+    const text = String(raw || "");
+    const strict = text.match(/Airtime\s*Bal[:\s]*([0-9]+(?:\.[0-9]+)?)\s*KSH/i);
+    if (strict) return `KSh ${strict[1]}`;
+    const kshPrefix = text.match(/(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    if (kshPrefix) return `KSh ${kshPrefix[1]}`;
+    const kshSuffix = text.match(/([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Ksh\.?)/i);
+    if (kshSuffix) return `KSh ${kshSuffix[1]}`;
+    return "";
   }
 
   function renderAirtimeCard() {
     const balEl = document.getElementById("homeAirtimeBalance");
-    const rawEl = document.getElementById("homeAirtimeRaw");
-    const checkedEl = document.getElementById("homeAirtimeChecked");
-    const maskBtn = document.getElementById("airtimeMaskBtn");
+    const eyeIcon = document.getElementById("airtimeEyeIcon");
     const usedEl = document.getElementById("homeAirtimeUsedToday");
-    const metaEl = document.getElementById("homeDialingLineMeta");
     const doneEl = document.getElementById("bfDoneCount");
     const failEl = document.getElementById("bfFailedCount");
     const pendEl = document.getElementById("bfPendingCount");
@@ -3037,47 +3012,40 @@
     if (window.AndroidBridge) {
       try {
         if (typeof window.AndroidBridge.getAirtimeBalance === "function") {
-          lastAirtimeRawText = window.AndroidBridge.getAirtimeBalance() || lastAirtimeRawText;
+          const liveRaw = window.AndroidBridge.getAirtimeBalance();
+          if (liveRaw) lastAirtimeRawText = liveRaw;
         }
         if (typeof window.AndroidBridge.getQueueSummaryJson === "function") {
           localSummary = JSON.parse(window.AndroidBridge.getQueueSummaryJson() || "null");
-        }
-        if (metaEl) {
-          const m = typeof window.AndroidBridge.getDialingMsisdn === "function" ? window.AndroidBridge.getDialingMsisdn() : "0181678731";
-          const sim = typeof window.AndroidBridge.getPreferredSimSlot === "function" ? window.AndroidBridge.getPreferredSimSlot() : 1;
-          metaEl.textContent = `Safaricom SIM ${sim} · ${m}`;
-        }
-        if (checkedEl && typeof window.AndroidBridge.getAirtimeLastCheckedLabel === "function") {
-          checkedEl.textContent = window.AndroidBridge.getAirtimeLastCheckedLabel() || "Not checked yet";
         }
       } catch {}
     }
 
     if (balEl) {
-      const kes = extractKesAmount(lastAirtimeRawText);
       if (airtimeMasked) {
         balEl.textContent = "KSh ••••";
       } else {
-        balEl.textContent = kes || (String(lastAirtimeRawText || "").includes("Checking") ? "Checking…" : "Tap *144#");
+        const cleanFig = parseCleanAirtimeFigure(lastAirtimeRawText);
+        balEl.textContent = cleanFig || "KSh 0.00";
       }
     }
-    if (rawEl) {
-      rawEl.textContent = airtimeMasked ? "Balance hidden · tap Show to reveal" : (lastAirtimeRawText || "Tap Check *144# to fetch live Safaricom balance");
-    }
-    if (maskBtn) {
-      maskBtn.textContent = airtimeMasked ? "Show" : "Hide";
+    if (eyeIcon) {
+      eyeIcon.innerHTML = airtimeMasked ? EYE_OFF_SVG : EYE_OPEN_SVG;
     }
 
     const sum = (state.overview && state.overview.summary) || {};
     const doneCount = Math.max(Number(sum.fulfilled || 0), Number(localSummary?.fulfilled || 0));
     const failCount = Math.max(Number(sum.failed || 0), Number(localSummary?.failed || 0));
     const pendCount = Math.max(Number(sum.queued || 0) + Number(sum.manual_review || 0), Number(localSummary?.queued || 0));
-    const usedKes = Math.max(Number(sum.agent_cost_kes || 0), Number(localSummary?.daily_airtime_used_kes || 0));
+    // Strict app-only Airtime Used Today (EAT fulfilled safaricom_price_kes only; 0 when none)
+    const serverToday = Number(sum.airtime_used_today_kes || 0);
+    const localToday = Number(localSummary?.daily_airtime_used_kes || 0);
+    const usedTodayKes = Math.max(serverToday, localToday);
 
     if (doneEl) doneEl.textContent = fmtNum(doneCount);
     if (failEl) failEl.textContent = fmtNum(failCount);
     if (pendEl) pendEl.textContent = fmtNum(pendCount);
-    if (usedEl) usedEl.textContent = "KSh " + fmtNum(Math.round(usedKes));
+    if (usedEl) usedEl.textContent = "KSh " + fmtNum(Math.round(usedTodayKes));
 
     // One-tap permission & Accessibility status indicators
     const permBtn = document.getElementById("permStatusBtn");
@@ -3116,7 +3084,8 @@
   }
 
   window.onAirtimeBalanceUpdated = (text) => {
-    lastAirtimeRawText = text || "Updated";
+    const cleanFig = parseCleanAirtimeFigure(text);
+    if (cleanFig) lastAirtimeRawText = cleanFig;
     renderAirtimeCard();
   };
   window.onTestUssdResult = (msg) => {
@@ -3139,36 +3108,20 @@
     } catch { /* offline or unreachable */ }
   }
 
+  const _balTap = document.getElementById("airtimeBalanceTapArea");
+  if (_balTap) {
+    _balTap.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        window.AndroidBridge.refreshAirtimeBalance();
+      }
+    });
+  }
   const _maskBtn = document.getElementById("airtimeMaskBtn");
   if (_maskBtn) {
     _maskBtn.addEventListener("click", () => {
       airtimeMasked = !airtimeMasked;
       try { localStorage.setItem(AIRTIME_MASK_KEY, String(airtimeMasked)); } catch {}
       renderAirtimeCard();
-    });
-  }
-  const _balBtn = document.getElementById("checkAirtimeBalBtn");
-  if (_balBtn) {
-    _balBtn.addEventListener("click", () => {
-      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
-        lastAirtimeRawText = "Checking *144# on SIM 1…";
-        renderAirtimeCard();
-        window.AndroidBridge.refreshAirtimeBalance("*144#");
-      } else {
-        toast("Airtime balance check (*144#) runs inside the Android APK.", "ok");
-      }
-    });
-  }
-  const _airtimeRefBtn = document.getElementById("airtimeRefreshBtn");
-  if (_airtimeRefBtn) {
-    _airtimeRefBtn.addEventListener("click", async () => {
-      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
-        lastAirtimeRawText = "Checking *144# on SIM 1…";
-        renderAirtimeCard();
-        try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
-      }
-      await Promise.all([probeWorkerHealth(), refreshAll()]);
-      toast("Refreshed status & requested *144# balance.");
     });
   }
   const _permBtn = document.getElementById("permStatusBtn");
@@ -3206,10 +3159,16 @@
     });
   }
 
+  // Keep native RUNNING/Stop bar hidden on initial login screen
+  if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+    try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
+  }
+
   // Render cached offers immediately while D1 loads as master source of truth on sign-in / refresh
   renderOffers();
   renderQuickOfferSelect();
   renderAirtimeCard();
+  renderHomeChart();
   updateOnlineIndicators();
   probeWorkerHealth();
   if (window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function") {

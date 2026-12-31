@@ -4,13 +4,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import android.os.PowerManager
 import android.util.Log
 
 /**
  * Path B: Local Safaricom M-Pesa SMS BroadcastReceiver.
+ * Runs continuously over WhatsApp, TikTok, or any foreground app using only SMS + Phone/SIM 1
+ * permissions (never launches or switches to unrelated apps).
  * Records SMS heartbeat, parses dual-price offers (bingwa_price_kes vs safaricom_price_kes),
  * deduplicates strictly by TransID in SQLite (shared with Path A C2B queue), queues locally when
- * PAUSED/offline, and dispatches through BingwaForegroundService when RUNNING.
+ * PAUSED/offline, and hands off to BingwaForegroundService under a brief timed WakeLock when locked.
  */
 class MpesaSmsReceiver : BroadcastReceiver() {
 
@@ -24,43 +27,55 @@ class MpesaSmsReceiver : BroadcastReceiver() {
         if (!isMpesaSender && !hasReceiptPattern) return
 
         val appCtx = context.applicationContext
-        AutomationState.recordSmsHeartbeat(appCtx)
-
-        val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
-        val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
-        val parsed = parseMpesaSms(body, preferredSim, executionLine) ?: return
-
-        val db = OrderDatabaseHelper(appCtx)
-        val rowId = db.insertIfNew(parsed)
-        if (rowId == -1L) {
-            Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
-            return
-        }
-
-        val isRunning = AutomationState.isRunning(appCtx)
-        AutomationState.notifyUi(appCtx, isRunning)
-
-        val svcIntent = Intent(appCtx, BingwaForegroundService::class.java).apply {
-            if (isRunning) {
-                action = BingwaForegroundService.ACTION_PROCESS_ORDER
-                putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
-                putExtra(BingwaForegroundService.EXTRA_PHONE, parsed.customerPhone)
-                putExtra(BingwaForegroundService.EXTRA_AMOUNT, parsed.amount)
-                putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, parsed.simSlot)
-                putExtra(BingwaForegroundService.EXTRA_USSD_CODE, parsed.ussdCode ?: "")
-            } else {
-                action = BingwaForegroundService.ACTION_REFRESH_STATE
-                Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally (${parsed.executionLine})")
-            }
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
+            setReferenceCounted(false)
         }
         try {
-            appCtx.startForegroundService(svcIntent)
-        } catch (ex: Exception) {
-            Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
+            handoffWakeLock?.acquire(SMS_HANDOFF_WAKELOCK_MS)
+            AutomationState.recordSmsHeartbeat(appCtx)
+
+            val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
+            val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
+            val parsed = parseMpesaSms(body, preferredSim, executionLine) ?: return
+
+            val db = OrderDatabaseHelper(appCtx)
+            val rowId = db.insertIfNew(parsed)
+            if (rowId == -1L) {
+                Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
+                return
+            }
+
+            val isRunning = AutomationState.isRunning(appCtx)
+            AutomationState.notifyUi(appCtx, isRunning)
+
+            val svcIntent = Intent(appCtx, BingwaForegroundService::class.java).apply {
+                if (isRunning) {
+                    action = BingwaForegroundService.ACTION_PROCESS_ORDER
+                    putExtra(BingwaForegroundService.EXTRA_TRANS_ID, parsed.transId)
+                    putExtra(BingwaForegroundService.EXTRA_PHONE, parsed.customerPhone)
+                    putExtra(BingwaForegroundService.EXTRA_AMOUNT, parsed.amount)
+                    putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, parsed.simSlot)
+                    putExtra(BingwaForegroundService.EXTRA_USSD_CODE, parsed.ussdCode ?: "")
+                } else {
+                    action = BingwaForegroundService.ACTION_REFRESH_STATE
+                    Log.i("MpesaSmsReceiver", "Automation PAUSED — queued ${parsed.transId} locally (${parsed.executionLine})")
+                }
+            }
+            try {
+                appCtx.startForegroundService(svcIntent)
+            } catch (ex: Exception) {
+                Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
+            }
+        } finally {
+            if (handoffWakeLock?.isHeld == true) {
+                handoffWakeLock.release()
+            }
         }
     }
 
     companion object {
+        private const val SMS_HANDOFF_WAKELOCK_MS = 5_000L
         // Matches both classic "ABCD123456 Confirmed." and compact "ULV9K80JCT Confirmed.on 31/12/26..."
         private val TRANS_ID_REGEX = Regex("""\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)""", RegexOption.IGNORE_CASE)
         // Matches both "Ksh19.00" and jammed compact "PMKSH19.00" / "AMKSH100.00"

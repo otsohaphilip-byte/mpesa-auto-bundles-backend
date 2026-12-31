@@ -1,6 +1,7 @@
 package com.scanfordzion.bingwa
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -123,6 +124,9 @@ class BingwaForegroundService : Service() {
             }
             ACTION_REFRESH_STATE -> {
                 if (!smsReceiverRegistered) registerBackupSmsReceiver()
+                if (!AutomationState.isRunning(applicationContext)) {
+                    BingwaAccessibilityService.clearFallbackQueue()
+                }
                 updateNotification()
                 if (AutomationState.isRunning(applicationContext)) {
                     executor.execute {
@@ -328,20 +332,22 @@ class BingwaForegroundService : Service() {
         }
     }
 
-    private fun parseBalanceResponse(rawResponse: String, ussdCode: String): String {
-        val eatFmt = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("Africa/Nairobi")
-        }
-        val stamp = eatFmt.format(Date())
+    private fun parseBalanceResponse(rawResponse: String): String? {
         val cleaned = rawResponse.replace(Regex("""\s+"""), " ").trim()
-        if (cleaned.isBlank()) return "Sent $ussdCode · $stamp (awaiting carrier MMI)"
-        val match = BALANCE_KES_REGEX.find(cleaned)
-        return if (match != null) {
-            val amount = match.groupValues[1]
-            "KSh $amount · $stamp · ${cleaned.take(110)}"
-        } else {
-            "${cleaned.take(130)} · $stamp"
+        if (cleaned.isBlank()) return null
+        val strictMatch = AIRTIME_BAL_REGEX.find(cleaned)
+        if (strictMatch != null) {
+            return "KSh ${strictMatch.groupValues[1]}"
         }
+        val altMatch = BALANCE_KES_REGEX.find(cleaned)
+        if (altMatch != null) {
+            return "KSh ${altMatch.groupValues[1]}"
+        }
+        val suffixMatch = BALANCE_SUFFIX_REGEX.find(cleaned)
+        if (suffixMatch != null) {
+            return "KSh ${suffixMatch.groupValues[1]}"
+        }
+        return null
     }
 
     private fun runBalanceCheck(ussdCode: String, simSlot: Int) {
@@ -358,8 +364,13 @@ class BingwaForegroundService : Service() {
                 allowCallFallback = true,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        val summary = parseBalanceResponse(responseText, ussdCode)
-                        AutomationState.recordAirtimeBalance(applicationContext, summary)
+                        val figure = parseBalanceResponse(responseText)
+                        if (figure != null) {
+                            AutomationState.recordAirtimeBalance(applicationContext, figure)
+                        } else {
+                            // Keep previous clean numeric balance rather than displaying promo/expiry text
+                            Log.w("BingwaFgService", "Unmatched *144# response ignored for clean display")
+                        }
                     }
 
                     override fun onFailure(
@@ -368,10 +379,7 @@ class BingwaForegroundService : Service() {
                         triggerAccessibilityFallback: Boolean,
                         executionLine: String
                     ) {
-                        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
-                            timeZone = TimeZone.getTimeZone("Africa/Nairobi")
-                        }.format(Date())
-                        AutomationState.recordAirtimeBalance(applicationContext, "Balance check failed ($stamp): $error")
+                        Log.w("BingwaFgService", "Balance check failed: $error")
                     }
                 }
             )
@@ -454,11 +462,9 @@ class BingwaForegroundService : Service() {
         }
         val effectiveSim = simSlot.coerceIn(1, 2)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::OrderWakeLock")
-        wakeLock.setReferenceCounted(false)
+        val wakeLock = acquireTimedUssdWakeLock(pm, "ScanfordZion::OrderWakeLock")
         var dispatchedAsync = false
         try {
-            wakeLock.acquire(SHORT_WAKELOCK_MS)
             val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
             val routeB = AggregatorAdapter.fulfillWithAggregator(
                 LocalOrder(
@@ -515,7 +521,41 @@ class BingwaForegroundService : Service() {
             )
         } finally {
             if (!dispatchedAsync) inFlightTransIds.remove(cleanTransId)
-            if (wakeLock.isHeld) wakeLock.release()
+            releaseWakeLockSafely(wakeLock)
+        }
+    }
+
+    /**
+     * When an incoming matched payment arrives while the screen is off/locked (Redmi 14C / HyperOS),
+     * acquire a brief timed screen WakeLock (capped at LOCKED_SCREEN_WAKELOCK_MS) to wake the display
+     * for SIM 1 USSD execution, then release immediately once dispatched.
+     * When the screen is already interactive (e.g., user on WhatsApp/TikTok), acquire only a short
+     * PARTIAL_WAKE_LOCK so the foreground app is never interrupted.
+     */
+    private fun acquireTimedUssdWakeLock(pm: PowerManager, tag: String): PowerManager.WakeLock {
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isLockedOrAsleep = !pm.isInteractive || keyguard?.isKeyguardLocked == true
+        val flags = if (isLockedOrAsleep) {
+            @Suppress("DEPRECATION")
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP
+        } else {
+            PowerManager.PARTIAL_WAKE_LOCK
+        }
+        val timeoutMs = if (isLockedOrAsleep) LOCKED_SCREEN_WAKELOCK_MS else SHORT_WAKELOCK_MS
+        val wakeTag = if (isLockedOrAsleep) "${tag}Locked" else tag
+        return pm.newWakeLock(flags, wakeTag).apply {
+            setReferenceCounted(false)
+            acquire(timeoutMs)
+        }
+    }
+
+    private fun releaseWakeLockSafely(wakeLock: PowerManager.WakeLock?) {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock.release()
+            }
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "WakeLock release warning: ${ex.message}")
         }
     }
 
@@ -625,6 +665,17 @@ class BingwaForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep SMS listener & foreground service running over WhatsApp, TikTok, or any app on HyperOS
+        // without ever launching or switching to any Activity.
+        if (AutomationState.isRunning(applicationContext)) {
+            if (!smsReceiverRegistered) registerBackupSmsReceiver()
+            updateNotification()
+            Log.i("BingwaFgService", "App task removed while RUNNING — keeping background SMS/USSD listener active")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         scheduler.shutdownNow()
         executor.shutdown()
@@ -643,9 +694,12 @@ class BingwaForegroundService : Service() {
         const val DEFAULT_WORKER_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev"
         const val CHANNEL_ID = "sze_bingwa_dispatch"
         const val NOTIFICATION_ID = 1731432
-        const val SHORT_WAKELOCK_MS = 25_000L
+        const val SHORT_WAKELOCK_MS = 20_000L
+        const val LOCKED_SCREEN_WAKELOCK_MS = 10_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
+        private val AIRTIME_BAL_REGEX = Regex("""Airtime\s*Bal[:\s]*([0-9]+(?:\.[0-9]+)?)\s*KSH""", RegexOption.IGNORE_CASE)
         private val BALANCE_KES_REGEX = Regex("""(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
+        private val BALANCE_SUFFIX_REGEX = Regex("""([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Ksh\.?)""", RegexOption.IGNORE_CASE)
 
         const val ACTION_PROCESS_ORDER = "com.scanfordzion.bingwa.PROCESS_ORDER"
         const val ACTION_SYNC_NOW = "com.scanfordzion.bingwa.SYNC_NOW"

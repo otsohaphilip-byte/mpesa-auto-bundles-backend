@@ -78,7 +78,7 @@ class UssdDispatcher(private val context: Context) {
                     ) {
                         val msg = "sendUssdRequest failed (code=$failureCode)"
                         Log.w("UssdDispatcher", "[$transId] [$executionLine] $msg")
-                        if (allowCallFallback && launchActionCall(ussdCode)) {
+                        if (allowCallFallback && launchActionCall(ussdCode, simSlot)) {
                             callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
                             return
                         }
@@ -93,7 +93,7 @@ class UssdDispatcher(private val context: Context) {
         } catch (ex: Exception) {
             val msg = ex.message ?: "USSD dispatch exception"
             Log.e("UssdDispatcher", "[$transId] [$executionLine] $msg", ex)
-            if (allowCallFallback && launchActionCall(ussdCode)) {
+            if (allowCallFallback && launchActionCall(ussdCode, simSlot)) {
                 callback.onSuccess(transId, "Dispatched via ACTION_CALL fallback ($ussdCode)", "action_call_fallback", executionLine)
             } else {
                 callback.onFailure(transId, msg, allowAccessibilityFallback, executionLine)
@@ -101,15 +101,28 @@ class UssdDispatcher(private val context: Context) {
         }
     }
 
-    /** Fallback dialer execution for devices/carriers that reject sendUssdRequest(). */
-    fun launchActionCall(ussdCode: String): Boolean {
+    /** Fallback dialer execution pinned to SIM slot (default SIM 1) for carriers rejecting sendUssdRequest(). */
+    @SuppressLint("MissingPermission")
+    fun launchActionCall(ussdCode: String, simSlot: Int = AutomationState.getPreferredSimSlot(context)): Boolean {
+        val cleanCode = ussdCode.trim()
+        if (cleanCode.length !in 3..40 || !USSD_ONLY_REGEX.matches(cleanCode)) {
+            Log.w("UssdDispatcher", "Blocked non-USSD ACTION_CALL URI")
+            return false
+        }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted) return false
         return try {
-            val encoded = ussdCode.replace("#", Uri.encode("#"))
+            val safeSlot = simSlot.coerceIn(1, 2)
+            val encoded = cleanCode.replace("#", Uri.encode("#"))
             val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$encoded")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                val accounts = telecom?.callCapablePhoneAccounts
+                val handle = accounts?.getOrNull(safeSlot - 1)
+                if (handle != null) {
+                    putExtra(android.telecom.TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                }
             }
             context.startActivity(callIntent)
             true
@@ -129,5 +142,9 @@ class UssdDispatcher(private val context: Context) {
         } catch (_: Exception) {
             base
         }
+    }
+
+    companion object {
+        private val USSD_ONLY_REGEX = Regex("""^[*0-9#]+$""")
     }
 }

@@ -48,14 +48,12 @@ if (!html.includes('id="androidAirtimeCards"')) {
   if (!html.includes(kpiAnchor)) {
     throw new Error("Could not find chart-panel anchor in admin.html.");
   }
-  const fallbackCards = `<div class="split-2" style="margin-bottom:18px;" id="androidAirtimeCards">
-          <div class="glass panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-            <div>
-              <div class="kpi-label">Airtime balance</div>
-              <div class="kpi-value" style="font-size:16px;margin-top:4px;" id="homeAirtimeBalance">Tap *144# to check</div>
-              <div class="kpi-foot mono" id="homeDialingLineMeta">Safaricom SIM 1 · 0181678731 · Path A/B deduped</div>
+  const fallbackCards = `<div class="glass panel" style="margin-bottom:18px;" id="androidAirtimeCards">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div id="airtimeBalanceTapArea" role="button" tabindex="0">
+              <div class="kpi-label">Airtime Balance</div>
+              <div class="kpi-value" style="font-size:20px;margin-top:4px;" id="homeAirtimeBalance">KSh 0.00</div>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="checkAirtimeBalBtn">Check *144#</button>
           </div>
         </div>
 

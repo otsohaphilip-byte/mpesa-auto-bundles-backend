@@ -384,12 +384,116 @@ function hasD1(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
 }
 
+let coreTablesReady = false;
+async function ensureCoreTables(env) {
+  if (coreTablesReady || !hasD1(env)) return;
+  const ddlStatements = [
+    `CREATE TABLE IF NOT EXISTS admin_settings (
+       key TEXT PRIMARY KEY,
+       value TEXT NOT NULL,
+       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS resellers (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL,
+       phone TEXT NOT NULL UNIQUE,
+       status TEXT NOT NULL DEFAULT 'pending',
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS reseller_credentials (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       reseller_id INTEGER NOT NULL UNIQUE,
+       password_hash TEXT NOT NULL,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS offers (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       code TEXT NOT NULL UNIQUE,
+       name TEXT NOT NULL,
+       category TEXT NOT NULL,
+       price REAL NOT NULL,
+       agent_kes REAL NOT NULL DEFAULT 0,
+       ussd_code TEXT NOT NULL,
+       time_window TEXT NOT NULL DEFAULT 'all_day',
+       sim_slot INTEGER NOT NULL DEFAULT 1,
+       validity TEXT NOT NULL DEFAULT '24 Hours',
+       active INTEGER NOT NULL DEFAULT 1,
+       approval_status TEXT NOT NULL DEFAULT 'approved',
+       retry_limit INTEGER NOT NULL DEFAULT 2,
+       reseller_id INTEGER,
+       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS c2b_confirmations (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       trans_id TEXT NOT NULL UNIQUE,
+       transaction_type TEXT,
+       trans_time TEXT,
+       amount REAL NOT NULL,
+       business_short_code TEXT,
+       bill_ref_number TEXT,
+       msisdn TEXT NOT NULL,
+       first_name TEXT,
+       middle_name TEXT,
+       last_name TEXT,
+       raw_payload TEXT NOT NULL,
+       received_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS orders (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       order_reference TEXT NOT NULL UNIQUE,
+       trans_id TEXT UNIQUE,
+       offer_id INTEGER,
+       offer_name TEXT NOT NULL,
+       category TEXT NOT NULL DEFAULT 'data',
+       customer_phone TEXT NOT NULL,
+       customer_name TEXT,
+       amount REAL NOT NULL,
+       agent_kes REAL NOT NULL DEFAULT 0,
+       sim_slot INTEGER NOT NULL DEFAULT 1,
+       ussd_code TEXT,
+       status TEXT NOT NULL DEFAULT 'queued',
+       channel TEXT NOT NULL DEFAULT 'ussd_single_shot',
+       sync_state TEXT NOT NULL DEFAULT 'synced',
+       retry_count INTEGER NOT NULL DEFAULT 0,
+       last_error TEXT,
+       source_device TEXT,
+       execution_line TEXT,
+       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS sync_logs (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       trans_id TEXT,
+       device_id TEXT NOT NULL,
+       direction TEXT NOT NULL,
+       sync_state TEXT NOT NULL,
+       message TEXT,
+       execution_line TEXT,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+    `CREATE TABLE IF NOT EXISTS dedup_keys (
+       trans_id TEXT PRIMARY KEY,
+       source TEXT NOT NULL DEFAULT 'unknown',
+       amount REAL,
+       customer_phone TEXT,
+       first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+       last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+       hit_count INTEGER NOT NULL DEFAULT 1
+     )`
+  ];
+  await env.DB.batch(ddlStatements.map((sql) => env.DB.prepare(sql)));
+  coreTablesReady = true;
+  dedupTableReady = true;
+}
+
 async function checkD1Status(env) {
   if (!hasD1(env)) {
     return { bound: false, connected: false, binding: "DB", database_name: "scanfordzion_db", error: "env.DB binding missing" };
   }
   try {
     await env.DB.prepare("SELECT 1 AS ok").first();
+    await ensureCoreTables(env);
     return { bound: true, connected: true, binding: "DB", database_name: "scanfordzion_db", error: null };
   } catch (err) {
     return {
@@ -1182,7 +1286,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/admin/overview" && method === "GET") {
     const d1 = await checkD1Status(env);
     const settings = await loadSettingsMap(env);
-    let summary = { total_orders: 0, fulfilled: 0, queued: 0, failed: 0, manual_review: 0, revenue_kes: 0, agent_cost_kes: 0, profit_kes: 0, synced_count: 0, local_pending: 0 };
+    let summary = { total_orders: 0, fulfilled: 0, queued: 0, failed: 0, manual_review: 0, revenue_kes: 0, agent_cost_kes: 0, airtime_used_today_kes: 0, profit_kes: 0, synced_count: 0, local_pending: 0 };
     let recentOrders = [];
     let offerCount = BINGWA_OFFERS.length;
     if (d1.connected) {
@@ -1195,6 +1299,11 @@ async function handleApi(request, env, url) {
            SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
            SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
            SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
+           SUM(CASE WHEN status = 'fulfilled'
+                     AND COALESCE(trans_id, '') NOT LIKE 'TEST_%'
+                     AND COALESCE(source_device, '') NOT IN ('local_preview', 'seed', 'test')
+                     AND date(created_at, '+3 hours') = date('now', '+3 hours')
+                THEN COALESCE(agent_kes, 0) ELSE 0 END) AS airtime_used_today_kes,
            SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,
            SUM(CASE WHEN sync_state IN ('local_only', 'pending_sync') THEN 1 ELSE 0 END) AS local_pending
          FROM orders`
@@ -1210,6 +1319,7 @@ async function handleApi(request, env, url) {
           manual_review: Number(agg.manual_review || 0),
           revenue_kes: rev,
           agent_cost_kes: cost,
+          airtime_used_today_kes: Number(agg.airtime_used_today_kes || 0),
           profit_kes: Math.max(0, rev - cost),
           synced_count: Number(agg.synced_count || 0),
           local_pending: Number(agg.local_pending || 0)
@@ -1560,11 +1670,22 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", offer: { ...updated, active: updated.active === 1 } });
   }
 
-  // Stats & Clients (includes hourly + 7-day buckets for Home graph)
+  // Stats & Clients (includes strict EAT Mon-Sun weekly_eat bar graph buckets)
   if (path === "/api/admin/stats" && method === "GET") {
+    const eatNow = new Date(Date.now() + 3 * 3600 * 1000);
+    const eatDay = eatNow.getUTCDay(); // 0=Sun..6=Sat
+    const mondayOffset = eatDay === 0 ? -6 : 1 - eatDay;
+    const eatMonday = new Date(Date.UTC(eatNow.getUTCFullYear(), eatNow.getUTCMonth(), eatNow.getUTCDate() + mondayOffset));
+    const dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const emptyWeeklyEat = dayLabels.map((lbl, idx) => {
+      const dt = new Date(eatMonday.getTime() + idx * 86400000);
+      const dayKey = dt.toISOString().slice(0, 10);
+      return { day: dayKey, label: lbl, orders: 0, fulfilled: 0, sales_kes: 0, revenue_kes: 0, profit_kes: 0 };
+    });
+
     const emptyDaily7 = [];
     for (let i = 6; i >= 0; i -= 1) {
-      const dt = new Date(Date.now() - i * 86400000);
+      const dt = new Date(eatNow.getTime() - i * 86400000);
       const dayKey = dt.toISOString().slice(0, 10);
       emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
     }
@@ -1572,7 +1693,9 @@ async function handleApi(request, env, url) {
     for (let h = 0; h < 24; h += 2) {
       emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
     }
-    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", by_category: [], daily: [], daily_7: emptyDaily7, hourly: emptyHourly });
+    if (!hasD1(env)) {
+      return jsonResponse(request, env, { status: "OK", by_category: [], daily: [], daily_7: emptyDaily7, hourly: emptyHourly, weekly_eat: emptyWeeklyEat });
+    }
 
     const { results: byCategory } = await env.DB.prepare(
       `SELECT category,
@@ -1583,22 +1706,54 @@ async function handleApi(request, env, url) {
        FROM orders GROUP BY category ORDER BY revenue_kes DESC`
     ).all();
     const { results: daily } = await env.DB.prepare(
-      `SELECT substr(created_at, 1, 10) AS day,
+      `SELECT date(created_at, '+3 hours') AS day,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders GROUP BY day ORDER BY day DESC LIMIT 14`
+       FROM orders
+       WHERE COALESCE(trans_id, '') NOT LIKE 'TEST_%'
+         AND COALESCE(source_device, '') NOT IN ('local_preview', 'seed', 'test')
+       GROUP BY day ORDER BY day DESC LIMIT 14`
     ).all();
+    const { results: weeklyRows } = await env.DB.prepare(
+      `SELECT date(created_at, '+3 hours') AS day,
+              COUNT(*) AS fulfilled,
+              SUM(amount) AS sales_kes,
+              SUM(amount - agent_kes) AS profit_kes
+       FROM orders
+       WHERE status = 'fulfilled'
+         AND COALESCE(trans_id, '') NOT LIKE 'TEST_%'
+         AND COALESCE(source_device, '') NOT IN ('local_preview', 'seed', 'test')
+         AND date(created_at, '+3 hours') >= ?
+         AND date(created_at, '+3 hours') <= ?
+       GROUP BY day`
+    ).bind(emptyWeeklyEat[0].day, emptyWeeklyEat[6].day).all();
     const { results: hourlyRows } = await env.DB.prepare(
-      `SELECT (CAST(substr(created_at, 12, 2) AS INTEGER) + 3) % 24 AS eat_hour,
+      `SELECT CAST(strftime('%H', datetime(created_at, '+3 hours')) AS INTEGER) AS eat_hour,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders WHERE substr(created_at, 1, 10) = date('now')
+       FROM orders WHERE date(created_at, '+3 hours') = date('now', '+3 hours')
        GROUP BY eat_hour`
     ).all();
+
+    const weekMap = new Map((weeklyRows || []).map((r) => [r.day, r]));
+    const weeklyEat = emptyWeeklyEat.map((slot) => {
+      const hit = weekMap.get(slot.day);
+      return hit
+        ? {
+            day: slot.day,
+            label: slot.label,
+            orders: Number(hit.fulfilled || 0),
+            fulfilled: Number(hit.fulfilled || 0),
+            sales_kes: Number(hit.sales_kes || 0),
+            revenue_kes: Number(hit.sales_kes || 0),
+            profit_kes: Number(hit.profit_kes || 0)
+          }
+        : slot;
+    });
 
     const dayMap = new Map((daily || []).map((r) => [r.day, r]));
     const daily7 = emptyDaily7.map((slot) => {
@@ -1628,7 +1783,8 @@ async function handleApi(request, env, url) {
       by_category: byCategory || [],
       daily: (daily || []).reverse(),
       daily_7: daily7,
-      hourly: emptyHourly
+      hourly: emptyHourly,
+      weekly_eat: weeklyEat
     });
   }
 

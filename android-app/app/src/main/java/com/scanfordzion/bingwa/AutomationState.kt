@@ -119,7 +119,7 @@ object AutomationState {
     fun getRecoveryReason(context: Context): String = prefs(context).getString(KEY_RECOVERY_REASON, "") ?: ""
 
     fun getAirtimeBalance(context: Context): String =
-        prefs(context).getString(KEY_AIRTIME_BALANCE, "Tap *144# to check") ?: "Tap *144# to check"
+        prefs(context).getString(KEY_AIRTIME_BALANCE, "") ?: ""
 
     fun getAirtimeLastCheckedMs(context: Context): Long =
         prefs(context).getLong(KEY_AIRTIME_CHECKED_MS, 0L)

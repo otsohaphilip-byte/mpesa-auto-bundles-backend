@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Handles Safaricom USSD confirmation and result dialogs only during active Scanford Zion Bingwa fulfillment. Never reads WhatsApp, TikTok, or other apps and never hijacks navigation.</string>
+</resources>

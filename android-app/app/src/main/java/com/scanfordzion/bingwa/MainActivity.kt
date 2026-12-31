@@ -50,11 +50,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var alertBannerText: TextView
     private lateinit var alertActionBtn: Button
 
+    private lateinit var bottomBar: LinearLayout
     private lateinit var statusDotView: View
     private lateinit var statusTitleText: TextView
     private lateinit var statusMetaText: TextView
     private lateinit var startStopBtn: Button
 
+    private var isWebAuthenticated = false
+    private var activeWebScreen = "login"
     private lateinit var apiBaseUrl: String
     private lateinit var allowedHost: String
 
@@ -136,9 +139,10 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         )
 
-        // Single bottom control bar (replaces removed floating green Pause FAB)
+        // Single bottom control bar — hidden on login/unauthenticated & non-Home screens
+        bottomBar = buildSingleBottomBar().apply { visibility = View.GONE }
         root.addView(
-            buildSingleBottomBar(),
+            bottomBar,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -570,7 +574,6 @@ class MainActivity : AppCompatActivity() {
             val clean = ussdCode.trim().ifBlank { "*144#" }
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
             val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
-            val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
@@ -578,7 +581,6 @@ class MainActivity : AppCompatActivity() {
                     putExtra(BingwaForegroundService.EXTRA_USSD_CODE, clean)
                     putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, slot)
                 })
-                Toast.makeText(this@MainActivity, "Checking balance ($clean) on SIM $slot ($msisdn)…", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -589,6 +591,47 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun refreshAirtimeBalance() =
             refreshAirtimeBalance("*144#", AutomationState.getPreferredSimSlot(applicationContext))
+
+        @JavascriptInterface
+        fun setAuthenticated(authenticated: Boolean, screenName: String) {
+            runOnUiThread {
+                if (!isTrustedAssetPage()) return@runOnUiThread
+                isWebAuthenticated = authenticated
+                activeWebScreen = screenName.trim().lowercase()
+                bottomBar.visibility = if (isWebAuthenticated && activeWebScreen == "home") View.VISIBLE else View.GONE
+                if (bottomBar.visibility == View.VISIBLE) {
+                    refreshBottomBar(pushToWeb = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setAuthenticated(authenticated: Boolean) =
+            setAuthenticated(authenticated, if (authenticated) "home" else "login")
+
+        @JavascriptInterface
+        fun setBottomBarVisible(visible: Boolean) {
+            runOnUiThread {
+                if (!isTrustedAssetPage()) return@runOnUiThread
+                bottomBar.visibility = if (visible && isWebAuthenticated) View.VISIBLE else View.GONE
+            }
+        }
+
+        @JavascriptInterface
+        fun getWeeklyEatSeriesJson(): String {
+            val buckets = db.getWeeklyEatBarSeries()
+            val arr = org.json.JSONArray()
+            buckets.forEach { b ->
+                arr.put(JSONObject().apply {
+                    put("label", b.label)
+                    put("orders", b.total)
+                    put("fulfilled", b.fulfilled)
+                    put("sales_kes", b.revenueKes)
+                    put("revenue_kes", b.revenueKes)
+                })
+            }
+            return arr.toString()
+        }
 
         @JavascriptInterface
         fun runTestUssd(offerId: Int, customerPhone: String, simSlot: Int) {

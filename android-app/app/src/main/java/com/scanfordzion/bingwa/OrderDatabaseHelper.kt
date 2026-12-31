@@ -266,17 +266,64 @@ class OrderDatabaseHelper(context: Context) :
     }
 
     fun getDailyAirtimeUsedKes(): Double {
-        val cal = Calendar.getInstance().apply {
+        val eatTz = java.util.TimeZone.getTimeZone("Africa/Nairobi")
+        val cal = Calendar.getInstance(eatTz).apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         val cursor = readableDatabase.rawQuery(
-            "SELECT COALESCE(SUM(CASE WHEN safaricom_price_kes > 0 THEN safaricom_price_kes ELSE amount END), 0) FROM local_orders WHERE status = 'fulfilled' AND created_at >= ?",
+            """
+            SELECT COALESCE(SUM(CASE WHEN safaricom_price_kes > 0 THEN safaricom_price_kes ELSE 0 END), 0)
+            FROM local_orders
+            WHERE status = 'fulfilled'
+              AND UPPER(COALESCE(trans_id, '')) NOT LIKE 'TEST_%'
+              AND created_at >= ?
+            """.trimIndent(),
             arrayOf(cal.timeInMillis.toString())
         )
         return cursor.use { c -> if (c.moveToFirst()) c.getDouble(0) else 0.0 }
+    }
+
+    fun getWeeklyEatBarSeries(): List<ChartBucket> {
+        val eatTz = java.util.TimeZone.getTimeZone("Africa/Nairobi")
+        val cal = Calendar.getInstance(eatTz).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            val dow = get(Calendar.DAY_OF_WEEK)
+            val offsetToMon = if (dow == Calendar.SUNDAY) -6 else Calendar.MONDAY - dow
+            add(Calendar.DAY_OF_YEAR, offsetToMon)
+        }
+        val startMs = cal.timeInMillis
+        val dayMs = 24 * 60 * 60 * 1000L
+        val labels = arrayOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        val counts = IntArray(7)
+        val sales = DoubleArray(7)
+        val cursor = readableDatabase.rawQuery(
+            """
+            SELECT created_at, amount
+            FROM local_orders
+            WHERE status = 'fulfilled'
+              AND UPPER(COALESCE(trans_id, '')) NOT LIKE 'TEST_%'
+              AND created_at >= ? AND created_at < ?
+            """.trimIndent(),
+            arrayOf(startMs.toString(), (startMs + 7 * dayMs).toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val ts = c.getLong(0)
+                val amt = c.getDouble(1)
+                val idx = ((ts - startMs) / dayMs).toInt()
+                if (idx in 0..6) {
+                    counts[idx] += 1
+                    sales[idx] += amt
+                }
+            }
+        }
+        return (0..6).map { i -> ChartBucket(labels[i], counts[i], counts[i], sales[i]) }
     }
 
     fun getChartSeries(range: String): List<ChartBucket> {
