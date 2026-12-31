@@ -6,20 +6,50 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Smooth dark-mode Canvas area/line chart (Bingwa Auto style) with emerald (#10B981) stroke
- * and vertical gradient fill. Zero external chart dependencies so GitHub Actions builds cleanly.
+ * Strongly typed bucket model for the Mon-Sun (EAT) Sales & Fulfillment chart.
+ *
+ * @property label Axis label (e.g., "Mon", "Tue", ..., "Sun").
+ * @property total Total KSh revenue/sales recorded for this bucket.
+ * @property fulfilled Count of fulfilled bundle orders in this bucket.
+ * @property airtimeUsed Optional KSh airtime deducted (agent cost) in this bucket.
+ */
+data class ChartBucket(
+    val label: String,
+    val total: Double = 0.0,
+    val fulfilled: Int = 0,
+    val airtimeUsed: Double = 0.0
+)
+
+/**
+ * Always-visible dark-mode Canvas vertical bar chart (Mon-Sun EAT) with:
+ * - Y-axis labeled in KSh and dashed horizontal gridlines.
+ * - Zero-height baseline bars when no fulfilled orders exist (never hidden behind an empty card).
+ * - Tap-to-inspect tooltip showing KSh total, fulfilled count, and airtime used.
+ * - Zero external chart library dependencies.
  */
 class SalesChartView(context: Context) : View(context) {
 
-    private var buckets: List<ChartBucket> = emptyList()
+    private class BarHitSlot(
+        val left: Float,
+        val right: Float,
+        val centerX: Float,
+        val topY: Float,
+        val bucket: ChartBucket
+    )
+
+    private var buckets: List<ChartBucket> = DEFAULT_WEEK_BUCKETS
+    private var selectedIndex: Int = -1
+    private var hitSlots: List<BarHitSlot> = emptyList()
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#24344D")
@@ -28,49 +58,75 @@ class SalesChartView(context: Context) : View(context) {
         pathEffect = DashPathEffect(floatArrayOf(dpF(4f), dpF(4f)), 0f)
     }
 
+    private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#334155")
+        strokeWidth = dpF(1.2f)
+        style = Paint.Style.STROKE
+    }
+
     private val axisTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#94A3B8")
         textSize = spF(10f)
         typeface = Typeface.MONOSPACE
     }
 
-    private val emptyTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val yTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#64748B")
-        textSize = spF(12f)
+        textSize = spF(9.5f)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
 
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#10B981")
-        strokeWidth = dpF(2.5f)
+    private val primaryBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val secondaryBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22D3EE")
+        style = Paint.Style.FILL
+    }
+
+    private val emptyBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3394A3B8")
+        style = Paint.Style.FILL
+    }
+
+    private val highlightColumnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1A22D3EE")
+        style = Paint.Style.FILL
+    }
+
+    private val tooltipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E60F172A")
+        style = Paint.Style.FILL
+    }
+
+    private val tooltipBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#6622D3EE")
+        strokeWidth = dpF(1f)
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
     }
 
-    private val totalLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6694A3B8")
-        strokeWidth = dpF(1.3f)
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
+    private val tooltipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F8FAFC")
+        textSize = spF(10.5f)
+        typeface = Typeface.MONOSPACE
+        textAlign = Paint.Align.LEFT
     }
 
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+    private val barRect = RectF()
+    private val tooltipRect = RectF()
+
+    init {
+        isClickable = true
     }
 
-    private val dotOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0B1320")
-        style = Paint.Style.FILL
-    }
-
-    private val dotInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#34D399")
-        style = Paint.Style.FILL
-    }
-
+    /** Updates chart buckets. Falls back to zeroed Mon-Sun (EAT) buckets when empty. */
     fun setData(data: List<ChartBucket>) {
-        buckets = data
+        buckets = if (data.isEmpty()) DEFAULT_WEEK_BUCKETS else data
+        if (selectedIndex >= buckets.size) {
+            selectedIndex = -1
+        }
         invalidate()
     }
 
@@ -80,119 +136,218 @@ class SalesChartView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val padL = dpF(32f)
+        val displayBuckets: List<ChartBucket> = if (buckets.isEmpty()) DEFAULT_WEEK_BUCKETS else buckets
+
+        val padL = dpF(46f)
         val padR = dpF(12f)
-        val padT = dpF(14f)
+        val padT = dpF(26f)
         val padB = dpF(26f)
         val plotW = (w - padL - padR).coerceAtLeast(1f)
         val plotH = (h - padT - padB).coerceAtLeast(1f)
         val baselineY = padT + plotH
 
-        val maxVal = max(1, buckets.maxOfOrNull { max(it.total, it.fulfilled) } ?: 1)
+        val rawMaxKes: Double = displayBuckets.maxOfOrNull { bucket: ChartBucket ->
+            max(bucket.total.coerceAtLeast(0.0), bucket.airtimeUsed.coerceAtLeast(0.0))
+        } ?: 0.0
+        val hasAnyValues: Boolean = !displayBuckets.all { bucket: ChartBucket ->
+            bucket.total <= 0.0 && bucket.fulfilled <= 0 && bucket.airtimeUsed <= 0.0
+        }
+        val maxVal: Double = if (rawMaxKes > 0.0) rawMaxKes else 100.0
 
-        // Horizontal dashed grid lines + Y-axis labels
+        // Rotated Y-axis unit label ("KSh")
+        canvas.save()
+        canvas.rotate(-90f, dpF(11f), padT + plotH / 2f)
+        canvas.drawText("KSh", dpF(11f), padT + plotH / 2f + dpF(3f), yTitlePaint)
+        canvas.restore()
+
+        // Horizontal dashed grid lines + Y-axis KSh ticks
         axisTextPaint.textAlign = Paint.Align.RIGHT
         val steps = 3
         for (i in 0..steps) {
-            val t = i.toFloat() / steps.toFloat()
-            val y = baselineY - t * plotH
-            canvas.drawLine(padL, y, w - padR, y, gridPaint)
-            val labelVal = (maxVal * t).toInt()
+            val fraction = i.toFloat() / steps.toFloat()
+            val y = baselineY - fraction * plotH
+            if (i == 0) {
+                canvas.drawLine(padL, y, w - padR, y, baselinePaint)
+            } else {
+                canvas.drawLine(padL, y, w - padR, y, gridPaint)
+            }
+            val labelVal = (maxVal * fraction).roundToInt()
             canvas.drawText(labelVal.toString(), padL - dpF(6f), y + dpF(3.5f), axisTextPaint)
         }
 
-        if (buckets.isEmpty() || buckets.all { it.total == 0 && it.fulfilled == 0 }) {
-            // Subtle baseline emerald indicator + empty message
-            val flatLine = Path().apply {
-                moveTo(padL, baselineY - dpF(1.5f))
-                lineTo(w - padR, baselineY - dpF(1.5f))
-            }
-            canvas.drawPath(flatLine, linePaint)
-            canvas.drawText(
-                "Orders & SMS sync activity will plot here",
-                padL + plotW / 2f,
-                padT + plotH / 2f,
-                emptyTextPaint
-            )
-            drawXLabels(canvas, padL, plotW, h)
-            return
-        }
-
-        val count = buckets.size
-        val stepX = if (count > 1) plotW / (count - 1).toFloat() else plotW
-
-        val fulfilledPts = buckets.mapIndexed { idx, b ->
-            val x = if (count > 1) padL + idx * stepX else padL + plotW / 2f
-            val y = baselineY - (b.fulfilled.toFloat() / maxVal.toFloat()) * plotH
-            x to y
-        }
-        val totalPts = buckets.mapIndexed { idx, b ->
-            val x = if (count > 1) padL + idx * stepX else padL + plotW / 2f
-            val y = baselineY - (b.total.toFloat() / maxVal.toFloat()) * plotH
-            x to y
-        }
-
-        // Subtle total-orders reference curve
-        val totalPath = buildSmoothPath(totalPts)
-        canvas.drawPath(totalPath, totalLinePaint)
-
-        // Smooth emerald area fill
-        val linePath = buildSmoothPath(fulfilledPts)
-        val areaPath = Path(linePath).apply {
-            lineTo(fulfilledPts.last().first, baselineY)
-            lineTo(fulfilledPts.first().first, baselineY)
-            close()
-        }
-        fillPaint.shader = LinearGradient(
+        // Gradient for active KSh bars
+        primaryBarPaint.shader = LinearGradient(
             0f, padT, 0f, baselineY,
-            Color.parseColor("#6610B981"),
-            Color.parseColor("#0510B981"),
+            Color.parseColor("#10B981"),
+            Color.parseColor("#06B6D4"),
             Shader.TileMode.CLAMP
         )
-        canvas.drawPath(areaPath, fillPaint)
-        canvas.drawPath(linePath, linePaint)
 
-        // Data point markers (skip crowding when > 14 points unless non-zero)
-        fulfilledPts.forEachIndexed { idx, (x, y) ->
-            if (count <= 14 || buckets[idx].fulfilled > 0 || idx == count - 1) {
-                canvas.drawCircle(x, y, dpF(4.2f), dotOuterPaint)
-                canvas.drawCircle(x, y, dpF(2.7f), dotInnerPaint)
+        val count = displayBuckets.size
+        val slotW = plotW / count.toFloat()
+        val hasAirtimeSeries = displayBuckets.any { bucket: ChartBucket -> bucket.airtimeUsed > 0.0 }
+        val maxBarW = dpF(18f)
+        val minBarW = dpF(6f)
+        val singleBarW = (slotW * 0.56f).coerceIn(minBarW, maxBarW)
+        val pairedBarW = ((slotW - dpF(8f)) / 2f).coerceIn(minBarW, dpF(13f))
+        val cornerRadius = dpF(3f)
+        val zeroCapH = dpF(2f)
+
+        val newHitSlots = ArrayList<BarHitSlot>(count)
+
+        displayBuckets.forEachIndexed { idx: Int, bucket: ChartBucket ->
+            val slotLeft = padL + idx * slotW
+            val slotRight = slotLeft + slotW
+            val cx = slotLeft + slotW / 2f
+
+            if (idx == selectedIndex) {
+                barRect.set(slotLeft + dpF(1f), padT, slotRight - dpF(1f), baselineY)
+                canvas.drawRoundRect(barRect, dpF(4f), dpF(4f), highlightColumnPaint)
             }
+
+            val totalKes = bucket.total.coerceAtLeast(0.0)
+            val airtimeKes = bucket.airtimeUsed.coerceAtLeast(0.0)
+
+            val totalBarH: Float = if (hasAnyValues && totalKes > 0.0) {
+                ((totalKes / maxVal) * plotH.toDouble()).toFloat().coerceAtLeast(dpF(3f))
+            } else {
+                zeroCapH
+            }
+
+            val primaryTopY = baselineY - totalBarH
+
+            if (hasAirtimeSeries) {
+                val gap = dpF(2f)
+                // Primary revenue/total bar (left)
+                val pLeft = cx - pairedBarW - gap / 2f
+                val pRight = cx - gap / 2f
+                barRect.set(pLeft, primaryTopY, pRight, baselineY)
+                canvas.drawRoundRect(
+                    barRect,
+                    cornerRadius,
+                    cornerRadius,
+                    if (totalKes > 0.0) primaryBarPaint else emptyBarPaint
+                )
+
+                // Companion airtime-used bar (right)
+                val aH: Float = if (hasAnyValues && airtimeKes > 0.0) {
+                    ((airtimeKes / maxVal) * plotH.toDouble()).toFloat().coerceAtLeast(dpF(3f))
+                } else {
+                    zeroCapH
+                }
+                val aLeft = cx + gap / 2f
+                val aRight = cx + pairedBarW + gap / 2f
+                barRect.set(aLeft, baselineY - aH, aRight, baselineY)
+                canvas.drawRoundRect(
+                    barRect,
+                    cornerRadius,
+                    cornerRadius,
+                    if (airtimeKes > 0.0) secondaryBarPaint else emptyBarPaint
+                )
+            } else {
+                val bLeft = cx - singleBarW / 2f
+                val bRight = cx + singleBarW / 2f
+                barRect.set(bLeft, primaryTopY, bRight, baselineY)
+                canvas.drawRoundRect(
+                    barRect,
+                    cornerRadius,
+                    cornerRadius,
+                    if (totalKes > 0.0) primaryBarPaint else emptyBarPaint
+                )
+            }
+
+            newHitSlots.add(
+                BarHitSlot(
+                    left = slotLeft,
+                    right = slotRight,
+                    centerX = cx,
+                    topY = primaryTopY,
+                    bucket = bucket
+                )
+            )
         }
 
-        drawXLabels(canvas, padL, plotW, h)
+        hitSlots = newHitSlots
+
+        // X-axis day labels (Mon-Sun EAT)
+        drawXLabels(canvas, displayBuckets, padL, plotW, h)
+
+        // Tap tooltip overlay for selected bar
+        if (selectedIndex in hitSlots.indices) {
+            drawTooltip(canvas, hitSlots[selectedIndex], w, padT)
+        }
     }
 
-    private fun drawXLabels(canvas: Canvas, padL: Float, plotW: Float, totalH: Float) {
-        if (buckets.isEmpty()) return
-        val count = buckets.size
-        val stepX = if (count > 1) plotW / (count - 1).toFloat() else plotW
+    private fun drawXLabels(
+        canvas: Canvas,
+        displayBuckets: List<ChartBucket>,
+        padL: Float,
+        plotW: Float,
+        totalH: Float
+    ) {
+        if (displayBuckets.isEmpty()) return
+        val count = displayBuckets.size
+        val slotW = plotW / count.toFloat()
         val stride = when {
             count <= 7 -> 1
             count <= 14 -> 2
-            else -> 5
+            else -> 4
         }
         axisTextPaint.textAlign = Paint.Align.CENTER
-        buckets.forEachIndexed { idx, b ->
+        displayBuckets.forEachIndexed { idx: Int, bucket: ChartBucket ->
             if (idx % stride == 0 || idx == count - 1) {
-                val x = if (count > 1) padL + idx * stepX else padL + plotW / 2f
-                canvas.drawText(b.label, x, totalH - dpF(6f), axisTextPaint)
+                val cx = padL + idx * slotW + slotW / 2f
+                canvas.drawText(bucket.label, cx, totalH - dpF(7f), axisTextPaint)
             }
         }
     }
 
-    private fun buildSmoothPath(pts: List<Pair<Float, Float>>): Path {
-        val path = Path()
-        if (pts.isEmpty()) return path
-        path.moveTo(pts[0].first, pts[0].second)
-        if (pts.size == 1) return path
-        for (i in 0 until pts.size - 1) {
-            val (x0, y0) = pts[i]
-            val (x1, y1) = pts[i + 1]
-            val cx = (x0 + x1) / 2f
-            path.cubicTo(cx, y0, cx, y1, x1, y1)
+    private fun drawTooltip(canvas: Canvas, slot: BarHitSlot, viewW: Float, plotTop: Float) {
+        val b = slot.bucket
+        val totalText = b.total.roundToInt()
+        val text = if (b.airtimeUsed > 0.0) {
+            val airText = b.airtimeUsed.roundToInt()
+            "${b.label}: KSh $totalText · ${b.fulfilled} ok · Air $airText"
+        } else {
+            "${b.label}: KSh $totalText · ${b.fulfilled} fulfilled"
         }
-        return path
+
+        val textW = tooltipTextPaint.measureText(text)
+        val padH = dpF(8f)
+        val boxW = textW + padH * 2f
+        val boxH = dpF(21f)
+        val desiredLeft = slot.centerX - boxW / 2f
+        val boxLeft = desiredLeft.coerceIn(dpF(4f), (viewW - boxW - dpF(4f)).coerceAtLeast(dpF(4f)))
+        val boxTop = (plotTop - boxH - dpF(2f)).coerceAtLeast(dpF(2f))
+
+        tooltipRect.set(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+        canvas.drawRoundRect(tooltipRect, dpF(6f), dpF(6f), tooltipBgPaint)
+        canvas.drawRoundRect(tooltipRect, dpF(6f), dpF(6f), tooltipBorderPaint)
+
+        val fm = tooltipTextPaint.fontMetrics
+        val textY = boxTop + boxH / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(text, boxLeft + padH, textY, tooltipTextPaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> return true
+            MotionEvent.ACTION_UP -> {
+                val tx = event.x
+                val found = hitSlots.indexOfFirst { slot: BarHitSlot -> tx in slot.left..slot.right }
+                if (found != -1) {
+                    selectedIndex = if (selectedIndex == found) -1 else found
+                    invalidate()
+                }
+                performClick()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        return super.performClick()
     }
 
     private fun dpF(value: Float): Float =
@@ -200,4 +355,16 @@ class SalesChartView(context: Context) : View(context) {
 
     private fun spF(value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+
+    companion object {
+        val DEFAULT_WEEK_BUCKETS: List<ChartBucket> = listOf(
+            ChartBucket(label = "Mon", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Tue", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Wed", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Thu", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Fri", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Sat", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
+            ChartBucket(label = "Sun", total = 0.0, fulfilled = 0, airtimeUsed = 0.0)
+        )
+    }
 }
