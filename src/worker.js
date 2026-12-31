@@ -228,31 +228,28 @@ function normalizePhone(phone) {
 function formatLocalPhone(msisdn) {
   const digits = String(msisdn || "").replace(/\D/g, "");
   if (digits.startsWith("254") && digits.length === 12) {
-    const rest = digits.slice(3);
-    if (/^[17]\d{8}$/.test(rest)) return "0" + rest;
+    return "0" + digits.slice(3);
   }
-  if (/^[17]\d{8}$/.test(digits)) return "0" + digits;
   return digits;
 }
 
-function getEatDateKey(rawInput = null) {
-  const d = rawInput
-    ? new Date(String(rawInput).includes("T") ? rawInput : String(rawInput).replace(" ", "T") + "Z")
-    : new Date();
-  if (Number.isNaN(d.getTime())) return null;
-  const eat = new Date(d.getTime() + 3 * 3600000);
-  return eat.toISOString().slice(0, 10);
+function getEatDateKey(dateInput = new Date()) {
+  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return "";
+  const eatMs = dt.getTime() + 3 * 3600000;
+  return new Date(eatMs).toISOString().slice(0, 10);
 }
 
-function getEatWeekMonSun() {
-  const nowEat = new Date(Date.now() + 3 * 3600000);
-  const dow = nowEat.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+function getCurrentEatWeekMonSun() {
+  // Africa/Nairobi is UTC+3 (no DST). Return exact Mon..Sun of current EAT week.
+  const eatNow = new Date(Date.now() + 3 * 3600000);
+  const dow = eatNow.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
   const offsetFromMon = (dow + 6) % 7;
-  const monUtcMs = Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() - offsetFromMon);
+  const monMs = eatNow.getTime() - offsetFromMon * 86400000;
   const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return labels.map((label, idx) => {
-    const dayKey = new Date(monUtcMs + idx * 86400000).toISOString().slice(0, 10);
-    return { day: dayKey, label, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
+    const dayKey = new Date(monMs + idx * 86400000).toISOString().slice(0, 10);
+    return { day: dayKey, label, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 };
   });
 }
 
@@ -347,166 +344,159 @@ function hasD1(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
 }
 
-let schemaInitPromise = null;
+let _schemaEnsured = false;
+let _darajaCache = { checkedAt: 0, ok: false, status: "unconfigured", message: "Not checked yet" };
 
-async function ensureSchema(env) {
-  if (!hasD1(env)) return false;
-  if (!schemaInitPromise) {
-    schemaInitPromise = (async () => {
-      // Pure idempotent DDL only — NEVER inserts, updates, deletes, or overwrites rows in `offers`.
-      const ddl = [
-        `CREATE TABLE IF NOT EXISTS admin_settings (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL,
-          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE TABLE IF NOT EXISTS resellers (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL,
-          phone TEXT NOT NULL UNIQUE,
-          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended')),
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE TABLE IF NOT EXISTS reseller_credentials (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          reseller_id INTEGER NOT NULL UNIQUE REFERENCES resellers(id) ON DELETE CASCADE,
-          password_hash TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE TABLE IF NOT EXISTS offers (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          code TEXT NOT NULL UNIQUE,
-          name TEXT NOT NULL,
-          category TEXT NOT NULL CHECK (category IN ('data', 'tunukiwa', 'sms', 'minutes')),
-          price REAL NOT NULL CHECK (price > 0),
-          agent_kes REAL NOT NULL CHECK (agent_kes >= 0),
-          ussd_code TEXT NOT NULL,
-          time_window TEXT NOT NULL DEFAULT 'all_day' CHECK (time_window IN ('12am-7pm', '7pm-11pm', 'all_day')),
-          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
-          validity TEXT NOT NULL,
-          active INTEGER NOT NULL DEFAULT 1,
-          approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
-          reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
-          retry_limit INTEGER NOT NULL DEFAULT 2,
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active_price_window
-          ON offers(price, time_window)
-          WHERE active = 1 AND approval_status = 'approved'`,
-        `CREATE TABLE IF NOT EXISTS c2b_confirmations (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          trans_id TEXT NOT NULL UNIQUE,
-          transaction_type TEXT,
-          trans_time TEXT,
-          amount REAL NOT NULL,
-          business_short_code TEXT,
-          bill_ref_number TEXT,
-          msisdn TEXT NOT NULL,
-          first_name TEXT,
-          middle_name TEXT,
-          last_name TEXT,
-          raw_payload TEXT NOT NULL,
-          received_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE TABLE IF NOT EXISTS orders (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          order_reference TEXT NOT NULL UNIQUE,
-          trans_id TEXT UNIQUE,
-          offer_id INTEGER REFERENCES offers(id) ON DELETE SET NULL,
-          offer_name TEXT NOT NULL,
-          category TEXT NOT NULL DEFAULT 'data',
-          customer_phone TEXT NOT NULL,
-          customer_name TEXT,
-          amount REAL NOT NULL CHECK (amount > 0),
-          agent_kes REAL NOT NULL DEFAULT 0,
-          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
-          ussd_code TEXT,
-          status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'dialing', 'fulfilled', 'failed', 'manual_review')),
-          channel TEXT NOT NULL DEFAULT 'ussd_single_shot' CHECK (channel IN ('ussd_single_shot', 'accessibility_fallback', 'aggregator_route_b', 'manual')),
-          sync_state TEXT NOT NULL DEFAULT 'synced' CHECK (sync_state IN ('local_only', 'pending_sync', 'synced', 'conflict')),
-          retry_count INTEGER NOT NULL DEFAULT 0,
-          last_error TEXT,
-          source_device TEXT,
-          execution_line TEXT,
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`,
-        `CREATE INDEX IF NOT EXISTS idx_orders_msisdn ON orders(customer_phone)`,
-        `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
-        `CREATE TABLE IF NOT EXISTS sync_logs (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          trans_id TEXT,
-          device_id TEXT NOT NULL,
-          direction TEXT NOT NULL CHECK (direction IN ('device_to_d1', 'd1_to_device', 'daraja_c2b', 'admin_action')),
-          sync_state TEXT NOT NULL CHECK (sync_state IN ('synced', 'duplicate_ignored', 'failed', 'pending_sync')),
-          message TEXT,
-          execution_line TEXT,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )`,
-        `CREATE INDEX IF NOT EXISTS idx_sync_logs_trans_id ON sync_logs(trans_id)`,
-        `CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs(created_at DESC)`,
-        `CREATE TABLE IF NOT EXISTS dedup_keys (
-          trans_id TEXT PRIMARY KEY,
-          source TEXT NOT NULL DEFAULT 'unknown',
-          amount REAL,
-          customer_phone TEXT,
-          first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
-          last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
-          hit_count INTEGER NOT NULL DEFAULT 1
-        )`,
-        `CREATE INDEX IF NOT EXISTS idx_dedup_keys_first_seen ON dedup_keys(first_seen_at DESC)`
-      ];
-      for (const stmt of ddl) {
-        await env.DB.prepare(stmt).run();
-      }
-      const additiveAlters = [
-        "ALTER TABLE orders ADD COLUMN execution_line TEXT",
-        "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT",
-        "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2"
-      ];
-      for (const alter of additiveAlters) {
-        try {
-          await env.DB.prepare(alter).run();
-        } catch {
-          // Column already exists
-        }
-      }
-      return true;
-    })().catch((err) => {
-      schemaInitPromise = null;
-      throw err;
-    });
+async function checkD1Live(env) {
+  if (!hasD1(env)) {
+    return {
+      ok: false,
+      d1: false,
+      binding: "DB",
+      error: "D1 binding 'DB' is missing from Worker env. Check wrangler.toml [[d1_databases]] binding = \"DB\"."
+    };
   }
-  return schemaInitPromise;
-}
-
-async function checkD1Connection(env) {
-  if (!hasD1(env)) return false;
   try {
-    await ensureSchema(env);
-    const ping = await env.DB.prepare("SELECT 1 AS ok").first();
-    return Boolean(ping && Number(ping.ok) === 1);
-  } catch {
-    return false;
+    const row = await env.DB.prepare("SELECT 1 AS ok").first();
+    if (row && Number(row.ok) === 1) {
+      return { ok: true, d1: true, binding: "DB", error: null };
+    }
+    return { ok: false, d1: false, binding: "DB", error: "D1 SELECT 1 returned unexpected result." };
+  } catch (err) {
+    return {
+      ok: false,
+      d1: false,
+      binding: "DB",
+      error: String(err && err.message ? err.message : err).slice(0, 300)
+    };
   }
 }
 
-async function recordDedupKey(env, { transId, source, amount = null, customerPhone = null }) {
-  if (!hasD1(env) || !transId) return true;
-  try {
-    await env.DB.prepare(
-      `INSERT INTO dedup_keys (trans_id, source, amount, customer_phone, first_seen_at, last_seen_at, hit_count)
-       VALUES (?, ?, ?, ?, datetime('now'), datetime('now'), 1)
-       ON CONFLICT(trans_id) DO UPDATE SET last_seen_at = datetime('now'), hit_count = hit_count + 1`
-    )
-      .bind(String(transId).trim().toUpperCase(), String(source || "unknown"), amount, customerPhone)
-      .run();
-  } catch {
-    // Non-fatal; orders.trans_id UNIQUE enforces idempotency regardless.
+/**
+ * Ensures required tables exist using CREATE TABLE IF NOT EXISTS ONLY.
+ * NEVER drops, deletes, resets, or re-seeds existing offers in D1.
+ */
+async function ensureD1Schema(env) {
+  if (_schemaEnsured || !hasD1(env)) return;
+  const statements = [
+    `CREATE TABLE IF NOT EXISTS admin_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS offers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('data', 'tunukiwa', 'sms', 'minutes')),
+      price REAL NOT NULL CHECK (price > 0),
+      agent_kes REAL NOT NULL CHECK (agent_kes >= 0),
+      ussd_code TEXT NOT NULL,
+      time_window TEXT NOT NULL DEFAULT 'all_day' CHECK (time_window IN ('12am-7pm', '7pm-11pm', 'all_day')),
+      sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+      validity TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      approval_status TEXT NOT NULL DEFAULT 'approved',
+      reseller_id INTEGER,
+      retry_limit INTEGER NOT NULL DEFAULT 2,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_reference TEXT NOT NULL UNIQUE,
+      trans_id TEXT UNIQUE,
+      offer_id INTEGER,
+      offer_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'data',
+      customer_phone TEXT NOT NULL,
+      customer_name TEXT,
+      amount REAL NOT NULL CHECK (amount > 0),
+      agent_kes REAL NOT NULL DEFAULT 0,
+      sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+      ussd_code TEXT,
+      status TEXT NOT NULL DEFAULT 'queued',
+      channel TEXT NOT NULL DEFAULT 'ussd_single_shot',
+      sync_state TEXT NOT NULL DEFAULT 'synced',
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      source_device TEXT,
+      execution_line TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS dedup_transids (
+      trans_id TEXT PRIMARY KEY,
+      source TEXT NOT NULL DEFAULT 'unknown',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS c2b_confirmations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      trans_id TEXT NOT NULL UNIQUE,
+      transaction_type TEXT,
+      trans_time TEXT,
+      amount REAL NOT NULL,
+      business_short_code TEXT,
+      bill_ref_number TEXT,
+      msisdn TEXT NOT NULL,
+      first_name TEXT,
+      middle_name TEXT,
+      last_name TEXT,
+      raw_payload TEXT NOT NULL,
+      received_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS sync_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      trans_id TEXT,
+      device_id TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      sync_state TEXT NOT NULL,
+      execution_line TEXT,
+      message TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS resellers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS reseller_credentials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reseller_id INTEGER NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  ];
+  for (const sql of statements) {
+    await env.DB.prepare(sql).run();
   }
-  return true;
+  // Safe additive column checks for pre-existing tables (ignored if already present)
+  const alters = [
+    "ALTER TABLE orders ADD COLUMN execution_line TEXT",
+    "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT",
+    "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2"
+  ];
+  for (const sql of alters) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch {
+      // column already exists
+    }
+  }
+  _schemaEnsured = true;
+}
+
+async function claimTransId(env, transId, source) {
+  const tid = String(transId || "").trim().toUpperCase();
+  if (!tid) return false;
+  const res = await env.DB.prepare(
+    "INSERT OR IGNORE INTO dedup_transids (trans_id, source) VALUES (?, ?)"
+  )
+    .bind(tid, String(source || "unknown").slice(0, 40))
+    .run();
+  return Boolean(res.meta?.changes);
 }
 
 async function getSetting(env, key) {
@@ -526,8 +516,7 @@ async function setSetting(env, key, value) {
 function formatExecutionLine(settings, overrideSim = null) {
   const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.ussd_execution_line_sim || 1);
   const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : `Agent Line ${sim}`;
-  const label = String(settings?.ussd_execution_line_label || defaultLabel).trim();
+  const label = String(settings?.ussd_execution_line_label || (sim === 1 ? "SIM 1 (0181678731)" : "SIM 2")).trim();
   return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
 }
 
@@ -584,9 +573,47 @@ async function getDarajaAccessToken(env) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
-    throw new Error("Unable to obtain Daraja access token.");
+    const errMsg = data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`;
+    throw new Error(`Unable to obtain Daraja access token: ${errMsg}`);
   }
   return data.access_token;
+}
+
+async function checkDarajaLive(env, forceRefresh = false) {
+  if (!isDarajaConfigured(env)) {
+    return {
+      configured: false,
+      ok: false,
+      status: "unconfigured",
+      message: "CONSUMER_KEY / CONSUMER_SECRET not set in Worker secrets"
+    };
+  }
+  const now = Date.now();
+  if (!forceRefresh && _darajaCache.checkedAt && now - _darajaCache.checkedAt < 5 * 60 * 1000) {
+    return {
+      configured: true,
+      ok: _darajaCache.ok,
+      status: _darajaCache.status,
+      message: _darajaCache.message
+    };
+  }
+  try {
+    await getDarajaAccessToken(env);
+    _darajaCache = { checkedAt: now, ok: true, status: "connected", message: "OAuth Active" };
+  } catch (err) {
+    _darajaCache = {
+      checkedAt: now,
+      ok: false,
+      status: "error",
+      message: String(err && err.message ? err.message : "OAuth check failed").slice(0, 180)
+    };
+  }
+  return {
+    configured: true,
+    ok: _darajaCache.ok,
+    status: _darajaCache.status,
+    message: _darajaCache.message
+  };
 }
 
 async function matchOfferByAmount(env, amount) {
@@ -617,61 +644,74 @@ async function handleApi(request, env, url) {
     return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
   }
 
-  if (hasD1(env)) {
-    try {
-      await ensureSchema(env);
-    } catch {
-      // Allow /health and bootstrap-status to report d1_connected: false gracefully.
-    }
-  }
-
-  // Health
-  if (path === "/health" && method === "GET") {
-    const dbBound = hasD1(env);
-    const d1Connected = await checkD1Connection(env);
+  // Live D1 health & status (always executes SELECT 1 against env.DB)
+  if ((path === "/health" || path === "/api/status" || path === "/api/health") && method === "GET") {
+    const dbCheck = await checkD1Live(env);
+    let schemaError = null;
     let masterEnabled = true;
-    if (d1Connected) {
+    let offerCount = null;
+    if (dbCheck.d1) {
       try {
+        await ensureD1Schema(env);
         const val = await getSetting(env, "master_enabled");
         if (val !== null) masterEnabled = val === "true";
-      } catch {
-        // fallback to default
+        const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+        offerCount = Number(oc?.cnt ?? 0);
+      } catch (err) {
+        schemaError = String(err && err.message ? err.message : err).slice(0, 300);
       }
     }
+    const daraja = await checkDarajaLive(env, url.searchParams.get("refresh") === "1");
+    const ok = dbCheck.d1 && !schemaError;
     return jsonResponse(request, env, {
-      status: "OK",
+      ok,
+      status: ok ? "OK" : "ERROR",
+      d1: dbCheck.d1,
+      d1_bound: dbCheck.d1,
+      binding: "DB",
+      database: "scanfordzion_db",
+      ...(dbCheck.error || schemaError ? { error: dbCheck.error || schemaError } : {}),
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env),
-      d1_bound: dbBound,
-      d1_connected: d1Connected,
+      dialing_line: "0181678731",
+      offer_count: offerCount,
       master_enabled: masterEnabled,
       active_window: getCurrentEatWindow(),
-      daraja_configured: isDarajaConfigured(env),
+      daraja_configured: daraja.configured,
+      daraja_ok: daraja.ok,
+      daraja_status: daraja.status,
+      daraja_message: daraja.message,
       passkey_configured: Boolean(getMpesaPasskey(env)),
       jwt_configured: Boolean(getEnvString(env, "JWT_SECRET"))
     });
   }
 
+  // Ensure D1 schema exists once D1 is bound (CREATE TABLE IF NOT EXISTS only; never touches existing offers).
+  if (hasD1(env)) {
+    try {
+      await ensureD1Schema(env);
+    } catch {
+      // Specific route handlers surface the concrete SQL error.
+    }
+  }
+
   // Bootstrap status (allows preview first-run claim when ADMIN_PASSWORD secret is unset)
   if (path === "/api/admin/bootstrap-status" && method === "GET") {
     const envConfigured = Boolean(getAdminPhone(env) && getAdminPassword(env));
-    const dbBound = hasD1(env);
-    const d1Connected = await checkD1Connection(env);
     let claimed = false;
-    if (d1Connected) {
+    if (hasD1(env)) {
       try {
         claimed = Boolean(await getSetting(env, "admin_password_hash"));
       } catch {
-        // fallback to unclaimed
+        // schema may not be migrated yet
       }
     }
     return jsonResponse(request, env, {
       status: "OK",
       env_configured: envConfigured,
-      needs_bootstrap: !envConfigured && !claimed && d1Connected,
-      d1_bound: dbBound,
-      d1_connected: d1Connected,
+      needs_bootstrap: !envConfigured && !claimed && hasD1(env),
+      d1_bound: hasD1(env),
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env)
@@ -804,7 +844,8 @@ async function handleApi(request, env, url) {
         // Keep raw masked MSISDN if Safaricom sends hashed MSISDN
       }
 
-      // Idempotent insert by unique trans_id
+      // Dual C2B + SMS TransID deduplication via dedup_transids + c2b_confirmations
+      const claimed = await claimTransId(env, transId, "daraja_c2b");
       const insertC2b = await env.DB.prepare(
         `INSERT OR IGNORE INTO c2b_confirmations
          (trans_id, transaction_type, trans_time, amount, business_short_code, bill_ref_number, msisdn, first_name, middle_name, last_name, raw_payload)
@@ -825,8 +866,7 @@ async function handleApi(request, env, url) {
         )
         .run();
 
-      await recordDedupKey(env, { transId, source: "daraja_c2b", amount, customerPhone: msisdn });
-      if (!insertC2b.meta?.changes) {
+      if (!claimed || !insertC2b.meta?.changes) {
         await logSyncEvent(env, {
           transId,
           deviceId: "safaricom-daraja",
@@ -1002,6 +1042,20 @@ async function handleApi(request, env, url) {
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
 
+        const claimed = await claimTransId(env, transId, `sms:${deviceId}`);
+        if (!claimed) {
+          duplicates += 1;
+          await logSyncEvent(env, {
+            transId,
+            deviceId,
+            direction: "device_to_d1",
+            syncState: "duplicate_ignored",
+            executionLine: execLine,
+            message: `Duplicate TransID ${transId} blocked by dedup_transids (C2B/SMS)`
+          });
+          continue;
+        }
+
         const res = await env.DB.prepare(
           `INSERT OR IGNORE INTO orders
            (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
@@ -1027,7 +1081,6 @@ async function handleApi(request, env, url) {
           )
           .run();
 
-        await recordDedupKey(env, { transId, source: deviceId || "android_sms", amount, customerPhone: msisdn });
         if (res.meta?.changes) {
           synced += 1;
           await logSyncEvent(env, {
@@ -1067,31 +1120,35 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", reseller });
   }
 
-  // Offers (available to admin & reseller)
+  // Offers (available to admin & reseller — reads directly from D1, NEVER wipes/re-seeds)
   if (path === "/api/offers" && method === "GET") {
     const category = url.searchParams.get("category");
     const windowFilter = url.searchParams.get("window");
-    let offers = [];
-    if (hasD1(env)) {
-      const clauses = [];
-      const params = [];
-      if (category && category !== "all") {
-        clauses.push("category = ?");
-        params.push(category);
-      }
-      if (windowFilter && windowFilter !== "all") {
-        clauses.push("time_window = ?");
-        params.push(windowFilter);
-      }
-      const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-      const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC`).bind(...params).all();
-      offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
-    } else {
-      offers = BINGWA_OFFERS.filter(
-        (o) => (!category || category === "all" || o.category === category) && (!windowFilter || windowFilter === "all" || o.time_window === windowFilter)
-      );
+    const dbCheck = await checkD1Live(env);
+    if (!dbCheck.d1) {
+      return jsonResponse(request, env, {
+        ok: false,
+        status: "ERROR",
+        d1: false,
+        binding: "DB",
+        error: dbCheck.error,
+        offers: []
+      }, 503);
     }
-    return jsonResponse(request, env, { status: "OK", offers });
+    const clauses = [];
+    const params = [];
+    if (category && category !== "all") {
+      clauses.push("category = ?");
+      params.push(category);
+    }
+    if (windowFilter && windowFilter !== "all") {
+      clauses.push("time_window = ?");
+      params.push(windowFilter);
+    }
+    const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC`).bind(...params).all();
+    const offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
+    return jsonResponse(request, env, { ok: true, status: "OK", d1: true, binding: "DB", count: offers.length, offers });
   }
 
   // Admin-only routes
@@ -1149,26 +1206,28 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/admin/daraja-check" && method === "GET") {
-    try {
-      await getDarajaAccessToken(env);
-      return jsonResponse(request, env, { status: "OK", message: "Daraja credentials are working." });
-    } catch (err) {
-      return sendError(request, env, 400, err.message);
-    }
+    const daraja = await checkDarajaLive(env, true);
+    return jsonResponse(request, env, {
+      ok: daraja.ok,
+      status: daraja.ok ? "OK" : "ERROR",
+      configured: daraja.configured,
+      daraja_configured: daraja.configured,
+      daraja_ok: daraja.ok,
+      daraja_status: daraja.status,
+      daraja_message: daraja.message,
+      message: daraja.message
+    }, daraja.ok ? 200 : 400);
   }
 
   if (path === "/api/admin/overview" && method === "GET") {
+    const dbCheck = await checkD1Live(env);
     const settings = await loadSettingsMap(env);
     let summary = {
       total_orders: 0,
       fulfilled: 0,
-      done_count: 0,
       queued: 0,
-      dialing: 0,
       failed: 0,
-      failed_count: 0,
       manual_review: 0,
-      pending_count: 0,
       revenue_kes: 0,
       agent_cost_kes: 0,
       profit_kes: 0,
@@ -1177,67 +1236,76 @@ async function handleApi(request, env, url) {
       local_pending: 0
     };
     let recentOrders = [];
-    let offerCount = BINGWA_OFFERS.length;
-    if (hasD1(env)) {
-      const todayEat = getEatDateKey();
-      const agg = await env.DB.prepare(
-        `SELECT
-           COUNT(*) AS total_orders,
-           SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
-           SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
-           SUM(CASE WHEN status = 'dialing' THEN 1 ELSE 0 END) AS dialing,
-           SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
-           SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
-           SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
-           SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
-           SUM(CASE WHEN status = 'fulfilled' AND substr(datetime(created_at, '+3 hours'), 1, 10) = ? THEN agent_kes ELSE 0 END) AS airtime_used_today_kes,
-           SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,
-           SUM(CASE WHEN sync_state IN ('local_only', 'pending_sync') THEN 1 ELSE 0 END) AS local_pending
-         FROM orders`
-      )
-        .bind(todayEat)
-        .first();
-      if (agg) {
-        const rev = Number(agg.revenue_kes || 0);
-        const cost = Number(agg.agent_kes || 0);
-        const done = Number(agg.fulfilled || 0);
-        const failed = Number(agg.failed || 0);
-        const queued = Number(agg.queued || 0);
-        const dialing = Number(agg.dialing || 0);
-        const manualReview = Number(agg.manual_review || 0);
-        summary = {
-          total_orders: Number(agg.total_orders || 0),
-          fulfilled: done,
-          done_count: done,
-          queued,
-          dialing,
-          failed,
-          failed_count: failed,
-          manual_review: manualReview,
-          pending_count: queued + dialing + manualReview,
-          revenue_kes: rev,
-          agent_cost_kes: cost,
-          profit_kes: Math.max(0, rev - cost),
-          airtime_used_today_kes: Number(agg.airtime_used_today_kes || 0),
-          synced_count: Number(agg.synced_count || 0),
-          local_pending: Number(agg.local_pending || 0)
-        };
+    let offerCount = 0;
+    let dbError = dbCheck.error || null;
+    if (dbCheck.d1) {
+      try {
+        const agg = await env.DB.prepare(
+          `SELECT
+             COUNT(*) AS total_orders,
+             SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
+             SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
+             SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+             SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
+             SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
+             SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
+             SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,
+             SUM(CASE WHEN sync_state IN ('local_only', 'pending_sync') THEN 1 ELSE 0 END) AS local_pending
+           FROM orders`
+        ).first();
+        const todayEat = getEatDateKey();
+        const todayRow = await env.DB.prepare(
+          `SELECT COALESCE(SUM(agent_kes), 0) AS used_today
+           FROM orders
+           WHERE status = 'fulfilled'
+             AND date(datetime(created_at, '+3 hours')) = ?`
+        )
+          .bind(todayEat)
+          .first();
+        if (agg) {
+          const rev = Number(agg.revenue_kes || 0);
+          const cost = Number(agg.agent_cost_kes || 0);
+          summary = {
+            total_orders: Number(agg.total_orders || 0),
+            fulfilled: Number(agg.fulfilled || 0),
+            queued: Number(agg.queued || 0),
+            failed: Number(agg.failed || 0),
+            manual_review: Number(agg.manual_review || 0),
+            revenue_kes: rev,
+            agent_cost_kes: cost,
+            profit_kes: Math.max(0, rev - cost),
+            airtime_used_today_kes: Number(todayRow?.used_today || 0),
+            synced_count: Number(agg.synced_count || 0),
+            local_pending: Number(agg.local_pending || 0)
+          };
+        }
+        const { results } = await env.DB.prepare("SELECT * FROM orders ORDER BY created_at DESC LIMIT 8").all();
+        recentOrders = results || [];
+        const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+        if (oc) offerCount = Number(oc.cnt || 0);
+      } catch (err) {
+        dbError = String(err && err.message ? err.message : err).slice(0, 300);
       }
-      const { results } = await env.DB.prepare("SELECT * FROM orders ORDER BY created_at DESC LIMIT 8").all();
-      recentOrders = results || [];
-      const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
-      if (oc) offerCount = Number(oc.cnt || 0);
     }
-    const d1Connected = await checkD1Connection(env);
+    const daraja = await checkDarajaLive(env, url.searchParams.get("refresh") === "1");
+    const ok = dbCheck.d1 && !dbError;
     return jsonResponse(request, env, {
-      status: "OK",
+      ok,
+      status: ok ? "OK" : "ERROR",
+      d1: dbCheck.d1,
+      d1_bound: dbCheck.d1,
+      binding: "DB",
+      database: "scanfordzion_db",
+      ...(dbError ? { error: dbError } : {}),
       enterprise: settings.enterprise_name,
       till: settings.mpesa_till,
       shortcode: settings.mpesa_shortcode,
+      dialing_line: settings.dialing_line_phone || "0181678731",
       active_window: getCurrentEatWindow(),
-      d1_bound: hasD1(env),
-      d1_connected: d1Connected,
-      daraja_configured: isDarajaConfigured(env),
+      daraja_configured: daraja.configured,
+      daraja_ok: daraja.ok,
+      daraja_status: daraja.status,
+      daraja_message: daraja.message,
       passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,
       settings,
@@ -1289,11 +1357,10 @@ async function handleApi(request, env, url) {
     const settings = await loadSettingsMap(env);
     const execSim = Number(body.execution_sim || settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
     const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
-    const initialStatus = ["queued", "dialing"].includes(body.initial_status) ? body.initial_status : "queued";
     const res = await env.DB.prepare(
       `INSERT INTO orders
        (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ussd_single_shot', 'synced', 'admin_quick_bf', ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'ussd_single_shot', 'synced', 'admin_quick_bf', ?)`
     )
       .bind(
         `SZE-${transId}`,
@@ -1307,7 +1374,6 @@ async function handleApi(request, env, url) {
         offer.agent_kes,
         execSim,
         expanded,
-        initialStatus,
         execLine
       )
       .run();
@@ -1321,43 +1387,6 @@ async function handleApi(request, env, url) {
     });
     const created = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(res.meta?.last_row_id).first();
     return jsonResponse(request, env, { status: "OK", order: created, ussd: expanded, execution_line: execLine }, 201);
-  }
-
-  const statusMatch = path.match(/^\/api\/orders\/(\d+)\/status$/);
-  if (statusMatch && method === "PATCH") {
-    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const id = Number(statusMatch[1]);
-    const body = await readJson(request);
-    const nextStatus = String(body.status || "").trim();
-    if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
-      return sendError(request, env, 400, "Invalid order status.");
-    }
-    const existing = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(id).first();
-    if (!existing) return sendError(request, env, 404, "Order not found.");
-    const nextChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(body.channel)
-      ? body.channel
-      : existing.channel;
-    const nextExecLine = typeof body.execution_line === "string" && body.execution_line.trim()
-      ? body.execution_line.trim().slice(0, 120)
-      : existing.execution_line;
-    const nextErr = nextStatus === "fulfilled"
-      ? null
-      : (body.last_error !== undefined ? (body.last_error ? String(body.last_error).slice(0, 300) : null) : existing.last_error);
-    await env.DB.prepare(
-      "UPDATE orders SET status = ?, channel = ?, execution_line = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?"
-    )
-      .bind(nextStatus, nextChannel, nextExecLine, nextErr, id)
-      .run();
-    await logSyncEvent(env, {
-      transId: existing.trans_id,
-      deviceId: String(body.device_id || "admin-console").slice(0, 80),
-      direction: "admin_action",
-      syncState: "synced",
-      executionLine: nextExecLine,
-      message: `Quick BF ${existing.trans_id} -> ${nextStatus} (${nextChannel})${nextErr ? `: ${nextErr}` : ""}`
-    });
-    const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(id).first();
-    return jsonResponse(request, env, { status: "OK", order: updated });
   }
 
   const retryMatch = path.match(/^\/api\/orders\/(\d+)\/retry$/);
@@ -1595,33 +1624,34 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", offer: { ...updated, active: updated.active === 1 } });
   }
 
-  // Stats & Clients (strictly EAT Mon-Sun + today's 2h buckets from real orders)
+  // Stats & Clients (always includes Mon-Sun EAT + hourly + 7-day buckets + airtime_used_today_kes)
   if (path === "/api/admin/stats" && method === "GET") {
-    const emptyWeeklyEat = getEatWeekMonSun();
+    const emptyMonSun = getCurrentEatWeekMonSun();
     const emptyDaily7 = [];
     for (let i = 6; i >= 0; i -= 1) {
-      const dt = new Date(Date.now() + 3 * 3600000 - i * 86400000);
-      const dayKey = dt.toISOString().slice(0, 10);
-      emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
+      const dayKey = getEatDateKey(new Date(Date.now() - i * 86400000));
+      emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
     }
     const emptyHourly = [];
     for (let h = 0; h < 24; h += 2) {
-      emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
+      emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
     }
     if (!hasD1(env)) {
       return jsonResponse(request, env, {
+        ok: false,
         status: "OK",
-        today_eat: getEatDateKey(),
-        airtime_used_today_kes: 0,
+        d1: false,
+        binding: "DB",
         by_category: [],
         daily: [],
         daily_7: emptyDaily7,
-        weekly_eat: emptyWeeklyEat,
-        hourly: emptyHourly
+        weekly_mon_sun: emptyMonSun,
+        hourly: emptyHourly,
+        airtime_used_today_kes: 0
       });
     }
 
-    const todayEat = getEatDateKey();
+    const eatToday = getEatDateKey(new Date());
     const { results: byCategory } = await env.DB.prepare(
       `SELECT category,
               COUNT(*) AS orders,
@@ -1631,29 +1661,26 @@ async function handleApi(request, env, url) {
        FROM orders GROUP BY category ORDER BY revenue_kes DESC`
     ).all();
     const { results: daily } = await env.DB.prepare(
-      `SELECT substr(datetime(created_at, '+3 hours'), 1, 10) AS day,
+      `SELECT date(created_at, '+3 hours') AS day,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders GROUP BY day ORDER BY day DESC LIMIT 14`
+       FROM orders GROUP BY day ORDER BY day DESC LIMIT 21`
     ).all();
     const { results: hourlyRows } = await env.DB.prepare(
-      `SELECT CAST(substr(datetime(created_at, '+3 hours'), 12, 2) AS INTEGER) AS eat_hour,
+      `SELECT CAST(strftime('%H', datetime(created_at, '+3 hours')) AS INTEGER) AS eat_hour,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
-              SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders WHERE substr(datetime(created_at, '+3 hours'), 1, 10) = ?
+       FROM orders WHERE date(created_at, '+3 hours') = ?
        GROUP BY eat_hour`
-    )
-      .bind(todayEat)
-      .all();
+    ).bind(eatToday).all();
 
     const dayMap = new Map((daily || []).map((r) => [r.day, r]));
-    const weeklyEat = emptyWeeklyEat.map((slot) => {
+    const weeklyMonSun = emptyMonSun.map((slot) => {
       const hit = dayMap.get(slot.day);
       return hit
         ? {
@@ -1662,7 +1689,6 @@ async function handleApi(request, env, url) {
             orders: Number(hit.orders || 0),
             fulfilled: Number(hit.fulfilled || 0),
             revenue_kes: Number(hit.revenue_kes || 0),
-            agent_kes: Number(hit.agent_kes || 0),
             profit_kes: Number(hit.profit_kes || 0)
           }
         : slot;
@@ -1676,32 +1702,33 @@ async function handleApi(request, env, url) {
             orders: Number(hit.orders || 0),
             fulfilled: Number(hit.fulfilled || 0),
             revenue_kes: Number(hit.revenue_kes || 0),
-            agent_kes: Number(hit.agent_kes || 0),
             profit_kes: Number(hit.profit_kes || 0)
           }
         : slot;
     });
-    let airtimeUsedToday = 0;
     for (const r of hourlyRows || []) {
-      airtimeUsedToday += Number(r.agent_kes || 0);
       const idx = Math.floor(Number(r.eat_hour || 0) / 2);
       if (emptyHourly[idx]) {
         emptyHourly[idx].orders += Number(r.orders || 0);
         emptyHourly[idx].fulfilled += Number(r.fulfilled || 0);
         emptyHourly[idx].revenue_kes += Number(r.revenue_kes || 0);
-        emptyHourly[idx].agent_kes += Number(r.agent_kes || 0);
         emptyHourly[idx].profit_kes += Number(r.profit_kes || 0);
       }
     }
+    const todayHit = dayMap.get(eatToday);
+    const airtimeUsedToday = todayHit ? Number(todayHit.agent_kes || 0) : 0;
+
     return jsonResponse(request, env, {
+      ok: true,
       status: "OK",
-      today_eat: todayEat,
-      airtime_used_today_kes: airtimeUsedToday,
+      d1: true,
+      binding: "DB",
       by_category: byCategory || [],
       daily: (daily || []).reverse(),
       daily_7: daily7,
-      weekly_eat: weeklyEat,
-      hourly: emptyHourly
+      weekly_mon_sun: weeklyMonSun,
+      hourly: emptyHourly,
+      airtime_used_today_kes: airtimeUsedToday
     });
   }
 
@@ -1757,7 +1784,8 @@ export default {
       try {
         return await handleApi(request, env, url);
       } catch (err) {
-        return sendError(request, env, 500, "Internal worker error.");
+        const msg = String(err && err.message ? err.message : "Internal worker error.").slice(0, 240);
+        return jsonResponse(request, env, { ok: false, status: "ERROR", message: msg }, 500);
       }
     }
 

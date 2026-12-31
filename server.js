@@ -63,6 +63,7 @@ const store = {
   adminPasswordHash: null,
   offers: [],
   orders: [],
+  dedupTransIds: new Set(), // dual C2B + SMS TransID deduplication
   c2bConfirmations: new Map(), // trans_id -> payload (strict idempotency)
   syncLogs: [],
   resellers: [],
@@ -71,6 +72,80 @@ const store = {
   nextResellerId: 1,
   nextLogId: 1
 };
+
+let _darajaCache = { checkedAt: 0, ok: false, status: "unconfigured", message: "" };
+
+function getEatDateKey(input = new Date()) {
+  const ms = input instanceof Date ? input.getTime() : new Date(input).getTime();
+  return new Date(ms + 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function getCurrentEatWeekMonSun() {
+  const nowEat = new Date(Date.now() + 3 * 3600 * 1000);
+  const dow = nowEat.getUTCDay(); // 0=Sun..6=Sat
+  const offsetToMon = dow === 0 ? -6 : 1 - dow;
+  const mon = new Date(Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() + offsetToMon));
+  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  return labels.map((label, idx) => {
+    const dt = new Date(mon.getTime() + idx * 86400000);
+    return { day: dt.toISOString().slice(0, 10), label };
+  });
+}
+
+async function checkDarajaLive(forceRefresh = false) {
+  const key = getDarajaConsumerKey();
+  const secret = getDarajaConsumerSecret();
+  if (!key || !secret) {
+    return {
+      configured: false,
+      ok: false,
+      status: "unconfigured",
+      message: "CONSUMER_KEY / CONSUMER_SECRET not set in environment"
+    };
+  }
+  const now = Date.now();
+  if (!forceRefresh && _darajaCache.checkedAt && now - _darajaCache.checkedAt < 5 * 60 * 1000) {
+    return {
+      configured: true,
+      ok: _darajaCache.ok,
+      status: _darajaCache.status,
+      message: _darajaCache.message
+    };
+  }
+  try {
+    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+    const creds = Buffer.from(`${key}:${secret}`).toString("base64");
+    const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${creds}` }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) {
+      throw new Error(data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`);
+    }
+    _darajaCache = { checkedAt: now, ok: true, status: "connected", message: "OAuth Active" };
+  } catch (err) {
+    _darajaCache = {
+      checkedAt: now,
+      ok: false,
+      status: "error",
+      message: String(err && err.message ? err.message : "OAuth check failed").slice(0, 180)
+    };
+  }
+  return {
+    configured: true,
+    ok: _darajaCache.ok,
+    status: _darajaCache.status,
+    message: _darajaCache.message
+  };
+}
+
+function claimTransId(transId) {
+  const clean = String(transId || "").trim().toUpperCase();
+  if (!clean) return false;
+  if (store.dedupTransIds.has(clean)) return false;
+  store.dedupTransIds.add(clean);
+  return true;
+}
 
 function timingSafeEqualStr(a, b) {
   const bufA = Buffer.from(String(a || ""), "utf8");
@@ -112,39 +187,10 @@ function normalizeUssdTemplate(template) {
 
 function expandUssd(template, msisdn) {
   const digits = String(msisdn || "").replace(/\D/g, "");
-  let local = digits;
-  if (digits.startsWith("254") && digits.length === 12) {
-    const rest = digits.slice(3);
-    if (/^[17]\d{8}$/.test(rest)) local = "0" + rest;
-  } else if (/^[17]\d{8}$/.test(digits)) {
-    local = "0" + digits;
-  }
+  const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : digits;
   return String(template || "*180*1*1*BF#")
     .replaceAll("{PHONE}", local)
     .replace(/\bBF\b/g, local);
-}
-
-function getEatDateKey(rawInput = null) {
-  const d = rawInput ? new Date(rawInput) : new Date();
-  if (Number.isNaN(d.getTime())) return null;
-  return new Date(d.getTime() + 3 * 3600000).toISOString().slice(0, 10);
-}
-
-function getEatWeekMonSun() {
-  const nowEat = new Date(Date.now() + 3 * 3600000);
-  const dow = nowEat.getUTCDay();
-  const offsetFromMon = (dow + 6) % 7;
-  const monUtcMs = Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() - offsetFromMon);
-  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  return labels.map((label, idx) => ({
-    day: new Date(monUtcMs + idx * 86400000).toISOString().slice(0, 10),
-    label,
-    orders: 0,
-    fulfilled: 0,
-    revenue_kes: 0,
-    agent_kes: 0,
-    profit_kes: 0
-  }));
 }
 
 function validateOfferInput(raw, fallbackIndex = 1) {
@@ -207,8 +253,7 @@ function sendError(res, status, message) {
 function formatExecutionLine(overrideSim = null) {
   const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
   const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : `Agent Line ${sim}`;
-  const label = String(store.settings.ussd_execution_line_label || defaultLabel).trim();
+  const label = String(store.settings.ussd_execution_line_label || "SIM 1 (0181678731)").trim();
   return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
 }
 
@@ -282,18 +327,28 @@ app.get(["/logo.png", "/app-logo.png"], (_req, res) => {
   return res.status(404).end();
 });
 
-app.get("/health", (_req, res) => {
+app.get(["/health", "/api/status", "/api/health"], async (req, res) => {
+  const daraja = await checkDarajaLive(req.query.refresh === "1");
   res.json({
+    ok: true,
     status: "OK",
+    d1: false,
+    d1_bound: false,
+    binding: "DB",
+    database: "scanfordzion_db",
+    mode: "local_preview",
+    error: "Local preview server uses in-memory storage (production Worker binds env.DB -> scanfordzion_db).",
     enterprise: store.settings.enterprise_name,
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode,
-    d1_bound: false,
-    d1_connected: false,
-    mode: "local_preview",
+    dialing_line: store.settings.dialing_line_phone || "0181678731",
+    offer_count: store.offers.length,
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
-    daraja_configured: isDarajaConfigured(),
+    daraja_configured: daraja.configured,
+    daraja_ok: daraja.ok,
+    daraja_status: daraja.status,
+    daraja_message: daraja.message,
     passkey_configured: Boolean(getMpesaPasskey()),
     jwt_configured: Boolean(getEnvString("JWT_SECRET"))
   });
@@ -308,7 +363,6 @@ app.get("/api/admin/bootstrap-status", (_req, res) => {
     env_configured: envConfigured,
     needs_bootstrap: !envConfigured && !claimed,
     d1_bound: false,
-    d1_connected: false,
     enterprise: store.settings.enterprise_name,
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode
@@ -392,8 +446,8 @@ app.post("/api/mpesa/confirmation", (req, res) => {
   if (!transId || !Number.isFinite(amount) || amount <= 0) {
     return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid confirmation payload" });
   }
-  if (store.c2bConfirmations.has(transId)) {
-    logSync(transId, "safaricom-daraja", "daraja_c2b", "duplicate_ignored", `Duplicate C2B confirmation ignored for ${transId}`);
+  if (!claimTransId(transId) || store.c2bConfirmations.has(transId)) {
+    logSync(transId, "safaricom-daraja", "daraja_c2b", "duplicate_ignored", `Duplicate C2B/SMS TransID ignored for ${transId}`);
     return res.json({ ResultCode: 0, ResultDesc: "Duplicate already processed" });
   }
   store.c2bConfirmations.set(transId, payload);
@@ -491,9 +545,9 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
     try {
       const transId = String(item.trans_id || "").trim().toUpperCase();
       if (!transId) { failed += 1; continue; }
-      if (store.orders.some((o) => o.trans_id === transId)) {
+      if (!claimTransId(transId) || store.orders.some((o) => o.trans_id === transId)) {
         duplicates += 1;
-        logSync(transId, deviceId, "device_to_d1", "duplicate_ignored", `Duplicate TransID ${transId} skipped`);
+        logSync(transId, deviceId, "device_to_d1", "duplicate_ignored", `Duplicate TransID ${transId} blocked by dedup_transids (C2B/SMS)`);
         continue;
       }
       const msisdn = normalizePhone(item.customer_phone);
@@ -576,57 +630,54 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
 });
 
 app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
-  const key = getDarajaConsumerKey();
-  const secret = getDarajaConsumerSecret();
-  if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
-  try {
-    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
-    const creds = Buffer.from(`${key}:${secret}`).toString("base64");
-    const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
-      headers: { Authorization: `Basic ${creds}` }
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token) throw new Error("Unable to obtain Daraja access token.");
-    res.json({ status: "OK", message: "Daraja credentials are working." });
-  } catch (err) {
-    sendError(res, 400, err.message);
-  }
+  const daraja = await checkDarajaLive(true);
+  res.status(daraja.ok ? 200 : 400).json({
+    ok: daraja.ok,
+    status: daraja.ok ? "OK" : "ERROR",
+    configured: daraja.configured,
+    daraja_configured: daraja.configured,
+    daraja_ok: daraja.ok,
+    daraja_status: daraja.status,
+    daraja_message: daraja.message,
+    message: daraja.message
+  });
 });
 
-app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
-  const todayEat = getEatDateKey();
+app.get("/api/admin/overview", authenticate, requireAdmin, async (req, res) => {
   const fulfilled = store.orders.filter((o) => o.status === "fulfilled");
   const revenue = fulfilled.reduce((acc, o) => acc + Number(o.amount || 0), 0);
   const cost = fulfilled.reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
+  const todayEat = getEatDateKey();
   const airtimeUsedToday = fulfilled
     .filter((o) => getEatDateKey(o.created_at) === todayEat)
     .reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
-  const queuedCount = store.orders.filter((o) => o.status === "queued").length;
-  const dialingCount = store.orders.filter((o) => o.status === "dialing").length;
-  const failedCount = store.orders.filter((o) => o.status === "failed").length;
-  const manualReviewCount = store.orders.filter((o) => o.status === "manual_review").length;
+  const daraja = await checkDarajaLive(req.query.refresh === "1");
   res.json({
+    ok: true,
     status: "OK",
+    d1: false,
+    d1_bound: false,
+    binding: "DB",
+    database: "scanfordzion_db",
+    mode: "local_preview",
     enterprise: store.settings.enterprise_name,
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode,
+    dialing_line: store.settings.dialing_line_phone || "0181678731",
     active_window: getCurrentEatWindow(),
-    d1_bound: false,
-    d1_connected: false,
-    daraja_configured: isDarajaConfigured(),
+    daraja_configured: daraja.configured,
+    daraja_ok: daraja.ok,
+    daraja_status: daraja.status,
+    daraja_message: daraja.message,
     passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,
     settings: store.settings,
     summary: {
       total_orders: store.orders.length,
       fulfilled: fulfilled.length,
-      done_count: fulfilled.length,
-      queued: queuedCount,
-      dialing: dialingCount,
-      failed: failedCount,
-      failed_count: failedCount,
-      manual_review: manualReviewCount,
-      pending_count: queuedCount + dialingCount + manualReviewCount,
+      queued: store.orders.filter((o) => o.status === "queued").length,
+      failed: store.orders.filter((o) => o.status === "failed").length,
+      manual_review: store.orders.filter((o) => o.status === "manual_review").length,
       revenue_kes: revenue,
       agent_cost_kes: cost,
       profit_kes: Math.max(0, revenue - cost),
@@ -667,7 +718,6 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   const expanded = expandUssd(offer.ussd_code, msisdn);
   const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
   const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
-  const initialStatus = ["queued", "dialing"].includes(req.body?.initial_status) ? req.body.initial_status : "queued";
   const order = {
     id: store.nextOrderId++,
     order_reference: `SZE-${transId}`,
@@ -681,7 +731,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     agent_kes: offer.agent_kes,
     sim_slot: execSim,
     ussd_code: expanded,
-    status: initialStatus,
+    status: "queued",
     channel: "ussd_single_shot",
     sync_state: "synced",
     execution_line: execLine,
@@ -694,28 +744,6 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   store.orders.unshift(order);
   logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`, execLine);
   res.status(201).json({ status: "OK", order, ussd: expanded, execution_line: execLine });
-});
-
-app.patch("/api/orders/:id/status", authenticate, requireDeviceOrAdmin, (req, res) => {
-  const order = store.orders.find((o) => o.id === Number(req.params.id));
-  if (!order) return sendError(res, 404, "Order not found.");
-  const nextStatus = String(req.body?.status || "").trim();
-  if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
-    return sendError(res, 400, "Invalid order status.");
-  }
-  order.status = nextStatus;
-  if (["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(req.body?.channel)) {
-    order.channel = req.body.channel;
-  }
-  if (typeof req.body?.execution_line === "string" && req.body.execution_line.trim()) {
-    order.execution_line = req.body.execution_line.trim().slice(0, 120);
-  }
-  order.last_error = nextStatus === "fulfilled"
-    ? null
-    : (req.body?.last_error !== undefined ? (req.body.last_error ? String(req.body.last_error).slice(0, 300) : null) : order.last_error);
-  order.updated_at = new Date().toISOString();
-  logSync(order.trans_id, String(req.body?.device_id || "admin-console").slice(0, 80), "admin_action", "synced", `Quick BF ${order.trans_id} -> ${nextStatus} (${order.channel})`, order.execution_line);
-  res.json({ status: "OK", order });
 });
 
 app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
@@ -849,10 +877,9 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
   const byDay = new Map();
   const hourly = [];
   for (let h = 0; h < 24; h += 2) {
-    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
+    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
   }
   const todayEat = getEatDateKey();
-  let airtimeUsedToday = 0;
 
   for (const o of store.orders) {
     const c = byCat.get(o.category) || { category: o.category, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0 };
@@ -864,7 +891,7 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     }
     byCat.set(o.category, c);
 
-    const day = getEatDateKey(o.created_at) || String(o.created_at).slice(0, 10);
+    const day = getEatDateKey(o.created_at);
     const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
     d.orders += 1;
     if (o.status === "fulfilled") {
@@ -878,30 +905,27 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     if (day === todayEat) {
       const eatHour = (new Date(o.created_at).getUTCHours() + 3) % 24;
       const idx = Math.floor(eatHour / 2);
-      if (emptyHourlySlot(hourly[idx])) {
+      if (hourly[idx]) {
         hourly[idx].orders += 1;
         if (o.status === "fulfilled") {
           hourly[idx].fulfilled += 1;
           hourly[idx].revenue_kes += Number(o.amount || 0);
-          hourly[idx].agent_kes += Number(o.agent_kes || 0);
           hourly[idx].profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
-          airtimeUsedToday += Number(o.agent_kes || 0);
         }
       }
     }
   }
 
-  function emptyHourlySlot(s) { return Boolean(s); }
-
-  const weeklyEat = getEatWeekMonSun().map((slot) => {
-    const hit = byDay.get(slot.day);
-    return hit ? { ...hit, label: slot.label } : slot;
+  const weeklyMonSun = getCurrentEatWeekMonSun().map(({ day, label }) => {
+    const hit = byDay.get(day);
+    return hit
+      ? { ...hit, day, label }
+      : { day, label, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
   });
 
   const daily7 = [];
   for (let i = 6; i >= 0; i -= 1) {
-    const dt = new Date(Date.now() + 3 * 3600000 - i * 86400000);
-    const dayKey = dt.toISOString().slice(0, 10);
+    const dayKey = getEatDateKey(Date.now() - i * 86400000);
     const hit = byDay.get(dayKey);
     daily7.push(
       hit
@@ -910,15 +934,18 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     );
   }
 
+  const todayHit = byDay.get(todayEat);
   res.json({
+    ok: true,
     status: "OK",
-    today_eat: todayEat,
-    airtime_used_today_kes: airtimeUsedToday,
+    d1: false,
+    binding: "DB",
     by_category: Array.from(byCat.values()),
     daily: Array.from(byDay.values()).slice(-14),
     daily_7: daily7,
-    weekly_eat: weeklyEat,
-    hourly
+    weekly_mon_sun: weeklyMonSun,
+    hourly,
+    airtime_used_today_kes: todayHit ? Number(todayHit.agent_kes || 0) : 0
   });
 });
 

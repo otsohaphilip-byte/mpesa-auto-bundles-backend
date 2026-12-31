@@ -10,8 +10,9 @@ import android.util.Log
 
 /**
  * Primary single-shot Bingwa Flash dispatcher using TelephonyManager.sendUssdRequest() (API 26+)
- * with explicit SIM slot selection. Falls back to AccessibilityService ONLY on failure or when
- * the carrier responds with a multi-step interactive menu.
+ * with explicit SIM slot selection (default SIM 1 / 0181678731). Falls back to AccessibilityService
+ * ONLY on failure or when the carrier responds with a multi-step interactive menu.
+ * Also supports silent *144# airtime balance checks.
  */
 class UssdDispatcher(private val context: Context) {
 
@@ -23,23 +24,19 @@ class UssdDispatcher(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun resolveExecutionLineLabel(simSlot: Int): String {
         val safeSlot = simSlot.coerceIn(1, 2)
-        val lineHint = if (safeSlot == 1) " · $DEFAULT_AGENT_LINE_SIM1" else ""
+        val defaultLine = if (safeSlot == 1) "SIM 1 (0181678731)" else "SIM 2"
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
             val info = subMgr.getActiveSubscriptionInfoForSimSlotIndex(safeSlot - 1)
             if (info != null) {
                 val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Safaricom KE"
-                "SIM $safeSlot · sub-${info.subscriptionId}$lineHint · $carrier"
+                "SIM $safeSlot · sub-${info.subscriptionId} · $carrier"
             } else {
-                "SIM $safeSlot · sub-$safeSlot$lineHint · Safaricom KE"
+                defaultLine
             }
         } catch (_: Exception) {
-            "SIM $safeSlot · sub-$safeSlot$lineHint · Safaricom KE"
+            defaultLine
         }
-    }
-
-    companion object {
-        const val DEFAULT_AGENT_LINE_SIM1 = "0181678731"
     }
 
     @SuppressLint("MissingPermission")
@@ -48,11 +45,8 @@ class UssdDispatcher(private val context: Context) {
         ussdCode: String,
         simSlot: Int,
         allowAccessibilityFallback: Boolean,
-        allowCallFallback: Boolean = false,
         callback: Callback
     ) {
-        @Suppress("UNUSED_VARIABLE")
-        val unusedCallFallback = allowCallFallback
         val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
         val telephony = resolveSimTelephony(baseTelephony, simSlot)
         val executionLine = resolveExecutionLineLabel(simSlot)
@@ -94,6 +88,42 @@ class UssdDispatcher(private val context: Context) {
         }
     }
 
+    /** Silently dials *144# on SIM 1 (0181678731) and extracts the KSh airtime balance. */
+    @SuppressLint("MissingPermission")
+    fun checkAirtimeBalance(simSlot: Int = 1, callback: (balanceKes: Double?, message: String) -> Unit) {
+        val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        val telephony = resolveSimTelephony(baseTelephony, simSlot)
+        val mainHandler = Handler(Looper.getMainLooper())
+        try {
+            telephony.sendUssdRequest(
+                "*144#",
+                object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(
+                        telephonyManager: TelephonyManager?,
+                        request: String?,
+                        response: CharSequence?
+                    ) {
+                        val text = response?.toString().orEmpty()
+                        val parsed = parseAirtimeBalance(text)
+                        Log.i("UssdDispatcher", "Airtime *144# response: $text (parsed=$parsed)")
+                        callback(parsed, text.ifBlank { "Balance checked" })
+                    }
+
+                    override fun onReceiveUssdResponseFailed(
+                        telephonyManager: TelephonyManager?,
+                        request: String?,
+                        failureCode: Int
+                    ) {
+                        callback(null, "Airtime check failed (code=$failureCode)")
+                    }
+                },
+                mainHandler
+            )
+        } catch (ex: Exception) {
+            callback(null, ex.message ?: "Unable to check airtime")
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun resolveSimTelephony(base: TelephonyManager, simSlot: Int): TelephonyManager {
         return try {
@@ -103,6 +133,16 @@ class UssdDispatcher(private val context: Context) {
             if (info != null) base.createForSubscriptionId(info.subscriptionId) else base
         } catch (_: Exception) {
             base
+        }
+    }
+
+    companion object {
+        private val BALANCE_REGEX = Regex("""(?:Ksh|KSh|Shs?|KES)\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
+        private val BAL_ALT_REGEX = Regex("""balance(?:\s+is)?[:\s]+([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
+
+        fun parseAirtimeBalance(responseText: String): Double? {
+            val match = BALANCE_REGEX.find(responseText) ?: BAL_ALT_REGEX.find(responseText) ?: return null
+            return match.groupValues[1].replace(",", "").toDoubleOrNull()
         }
     }
 }
