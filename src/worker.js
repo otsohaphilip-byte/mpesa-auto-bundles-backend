@@ -1244,7 +1244,7 @@ async function handleApi(request, env, url) {
             transId,
             deviceId,
             direction: "device_to_d1",
-            syncState: "synced",
+            syncState: validStatus === "failed" ? "failed" : validStatus === "manual_review" ? "pending_sync" : "synced",
             executionLine: execLine,
             message: `Synced order ${transId} (${validStatus}) via ${execLine}`
           });
@@ -1473,10 +1473,12 @@ async function handleApi(request, env, url) {
            SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
            SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
            SUM(CASE WHEN status = 'fulfilled'
+                      AND channel != 'action_call_fallback'
                       AND COALESCE(trans_id, '') NOT LIKE 'TEST_%'
                       AND COALESCE(source_device, '') NOT IN ('local_preview', 'seed', 'test')
                       AND LOWER(COALESCE(last_error, '')) NOT LIKE '%invalid choice%'
                       AND LOWER(COALESCE(last_error, '')) NOT LIKE '%code=-1%'
+                      AND LOWER(COALESCE(last_error, '')) NOT LIKE '%silent code=-1%'
                       AND date(created_at, '+3 hours') = date('now', '+3 hours')
                  THEN COALESCE(agent_kes, 0) ELSE 0 END) AS airtime_used_today_kes,
            SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,

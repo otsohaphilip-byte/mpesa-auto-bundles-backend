@@ -336,11 +336,11 @@
     font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 8px;
   }
   .bf-counters {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
     margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
   }
   .bf-counter-box {
-    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px;
+    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px;
   }
   .bf-counter-label { font-size: 11px; color: var(--text-soft); font-weight: 600; }
   .bf-counter-val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -536,7 +536,8 @@
   .toast.error { border-color: var(--danger-border); color: var(--danger); }
   .toast.ok { border-color: rgba(16, 185, 129, 0.5); color: var(--ok); }
 
-  /* Mobile bottom tabs (compact for Redmi 14C, <= 60px) */
+  /* Mobile bottom tabs + Refresh / Pause-Resume action strip */
+  .bottom-quick-actions { display: none; }
   .mobile-nav { display: none; }
 
   @media (max-width: 1080px) {
@@ -547,7 +548,7 @@
     .bf-status-actions { grid-template-columns: 1fr; }
   }
   @media (max-width: 780px) {
-    .app-shell { grid-template-columns: 1fr; padding-bottom: 66px; }
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 118px; }
     .sidebar { display: none; }
     .topbar { padding: 0 12px; height: 52px; }
     .topbar-crumb .root, .topbar-crumb .sep { display: none; }
@@ -563,6 +564,17 @@
     .offer-summary-grid { gap: 8px; }
     .offer-sum-card { padding: 11px 12px; }
     .offer-sum-val { font-size: 20px; }
+    .bottom-quick-actions {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+      position: fixed; left: 0; right: 0;
+      bottom: calc(58px + env(safe-area-inset-bottom));
+      padding: 8px 12px;
+      background: var(--glass-strong);
+      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      border-top: 1px solid var(--border);
+      z-index: 44;
+    }
+    .bottom-quick-actions .btn { width: 100%; min-height: 36px; }
     .mobile-nav {
       display: grid; grid-template-columns: repeat(5, 1fr);
       position: fixed; left: 0; right: 0; bottom: 0;
@@ -693,106 +705,14 @@
         <span id="globalApiBannerText"></span>
         <button type="button" class="btn btn-secondary btn-sm" id="dismissApiBannerBtn">Dismiss</button>
       </div>
-      <!-- SCREEN 1: HOME / CONTROL -->
+      <!-- SCREEN 1: HOME (15:14 LAYOUT) -->
       <section id="screen-home">
-        <div class="page-head">
-          <div>
-            <h2 class="page-title">Dispatch Control</h2>
-            <p class="page-sub">SCANFORDZION ENTERPRISE · Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Window <span class="mono" id="activeWindowText">12am-7pm</span></p>
-          </div>
-        </div>
-
-        <div class="split-2">
-          <div class="glass panel master-hero">
-            <div class="master-row">
-              <div>
-                <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
-                <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
-                <div class="master-status-line" id="liveNetD1Status">Network Online · Checking sync layer...</div>
-              </div>
-              <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
-            </div>
-            <div class="health-strip">
-              <div>
-                <div class="health-item-label">Storage Layer</div>
-                <div class="health-item-val ok" id="healthDb">D1 Connected</div>
-              </div>
-              <div>
-                <div class="health-item-label">Daraja C2B</div>
-                <div class="health-item-val" id="healthDaraja">Not configured</div>
-              </div>
-              <div>
-                <div class="health-item-label">USSD Execution Line</div>
-                <div class="health-item-val mono" id="healthSims">SIM 1 · sub-1</div>
-              </div>
-              <div>
-                <div class="health-item-label">Route B Hook</div>
-                <div class="health-item-val" id="healthRouteB">Disabled</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="glass panel quick-bf-card">
-            <div class="panel-head">
-              <h3 class="panel-title">Quick BF Dial</h3>
-              <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
-            </div>
-            <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="qfPhone">Customer MSISDN</label>
-                  <input id="qfPhone" class="input mono" type="tel" placeholder="07XXXXXXXX / 01XXXXXXXX" required>
-                </div>
-                <div class="field">
-                  <label for="qfOffer">Offer (D1 catalog)</label>
-                  <select id="qfOffer" class="select" required></select>
-                </div>
-              </div>
-              <div class="field">
-                <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
-                <select id="qfExecSim" class="select mono">
-                  <option value="1">SIM 1 · Agent Execution Line</option>
-                  <option value="2">SIM 2 · Agent Execution Line</option>
-                </select>
-              </div>
-              <div class="ussd-box">
-                <span class="ussd-code" id="qfUssdPreview">Select offer &amp; enter customer MSISDN</span>
-                <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
-              </div>
-              <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Queue Quick BF Order</button>
-            </form>
-          </div>
-        </div>
-
-        <div class="kpi-grid">
-          <div class="glass kpi">
-            <div class="kpi-label">Fulfilled Orders</div>
-            <div class="kpi-value accent" id="kpiFulfilled">0</div>
-            <div class="kpi-foot"><span class="num" id="kpiTotal">0</span> total ledger rows</div>
-          </div>
-          <div class="glass kpi">
-            <div class="kpi-label">Revenue (KSh)</div>
-            <div class="kpi-value" id="kpiRevenue">0</div>
-            <div class="kpi-foot">Agent KES <span class="mono" id="kpiCost">0</span></div>
-          </div>
-          <div class="glass kpi">
-            <div class="kpi-label">Net Margin (KSh)</div>
-            <div class="kpi-value cyan" id="kpiProfit">0</div>
-            <div class="kpi-foot"><span class="num" id="kpiOfferCount">31</span> active catalog offers</div>
-          </div>
-          <div class="glass kpi">
-            <div class="kpi-label">Queue & Exceptions</div>
-            <div class="kpi-value" id="kpiQueue">0</div>
-            <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
-          </div>
-        </div>
-
-        <!-- Clean Bingwa Flash-Style Airtime Balance Widget -->
+        <!-- Top: AIRTIME BALANCE + 2x2 Grid (Done, Failed, Pending, Airtime Used Today) -->
         <div class="glass panel bf-airtime-card" id="androidAirtimeCards">
           <div class="bf-airtime-top">
-            <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; flex:1;">
               <button type="button" class="bf-balance-tap" id="airtimeBalanceTapArea" aria-label="Refresh Airtime Balance">
-                <span class="kpi-label">Airtime Balance</span>
+                <span class="kpi-label">AIRTIME BALANCE</span>
                 <span class="bf-balance-amount mono" id="homeAirtimeBalance">KSh 0.00</span>
               </button>
               <button type="button" class="bf-eye-btn" id="airtimeMaskBtn" aria-label="Toggle balance visibility">
@@ -836,10 +756,44 @@
           </div>
         </div>
 
+        <div class="glass panel quick-bf-card" style="margin-bottom:16px;">
+          <div class="panel-head">
+            <h3 class="panel-title">Quick BF Dial</h3>
+            <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
+          </div>
+          <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="qfPhone">Customer MSISDN</label>
+                <input id="qfPhone" class="input mono" type="tel" placeholder="07XXXXXXXX / 01XXXXXXXX" required>
+              </div>
+              <div class="field">
+                <label for="qfOffer">Offer (D1 catalog)</label>
+                <select id="qfOffer" class="select" required></select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="qfExecSim">USSD Execution Line</label>
+              <select id="qfExecSim" class="select mono">
+                <option value="1">SIM 1 · Agent Execution Line</option>
+                <option value="2">SIM 2 · Agent Execution Line</option>
+              </select>
+            </div>
+            <div class="ussd-box">
+              <span class="ussd-code" id="qfUssdPreview">Select offer &amp; enter customer MSISDN</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="submit" class="btn btn-primary" id="qfSubmitBtn" style="flex:1;">Dial Quick BF</button>
+              <button type="button" class="btn btn-secondary" id="qfTestUssdBtn" style="flex:1;">Test USSD on Selected SIM</button>
+            </div>
+          </form>
+        </div>
+
         <div class="glass panel chart-panel">
           <div class="panel-head" style="margin-bottom:8px;">
             <div>
-              <h3 class="panel-title">Weekly Sales (KSh)</h3>
+              <h3 class="panel-title">Sales &amp; Fulfillment</h3>
               <div class="panel-meta" id="homeChartSubtitle">Mon–Sun (Africa/Nairobi EAT) · Fulfilled orders only</div>
             </div>
             <div class="chart-readout" id="homeChartReadout">Tap a bar to inspect</div>
@@ -1216,6 +1170,12 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- ONLY Refresh and Pause/Resume directly above the 5-tab bottom bar -->
+  <div class="bottom-quick-actions" id="bottomQuickActions">
+    <button type="button" class="btn btn-secondary btn-sm" id="bottomRefreshBtn">Refresh</button>
+    <button type="button" class="btn btn-primary btn-sm" id="bottomPauseResumeBtn">Pause</button>
   </div>
 
   <!-- Compact 5-Tab Bottom Bar for Redmi 14C -->
@@ -1719,25 +1679,20 @@
       }
     }
     if (!isOnline) {
-      badge.textContent = "Offline · Local Offers Saved";
-      badge.className = "sync-readout danger";
-      line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
+      if (badge) { badge.textContent = "Offline · Local Offers Saved"; badge.className = "sync-readout danger"; }
+      if (line) line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
     } else if (d1Connected && !d1Error) {
-      badge.textContent = "D1 Connected (scanfordzion_db)";
-      badge.className = "sync-readout";
-      line.textContent = "D1 Connected (scanfordzion_db) · Worker live";
+      if (badge) { badge.textContent = "D1 Connected (scanfordzion_db)"; badge.className = "sync-readout"; }
+      if (line) line.textContent = "D1 Connected (scanfordzion_db) · Worker live";
     } else if (d1Bound && d1Error) {
-      badge.textContent = "Online · D1 Error";
-      badge.className = "sync-readout danger";
-      line.textContent = "D1 DB bound but probe failed: " + d1Error;
+      if (badge) { badge.textContent = "Online · D1 Error"; badge.className = "sync-readout danger"; }
+      if (line) line.textContent = "D1 DB bound but probe failed: " + d1Error;
     } else if (hasProbe) {
-      badge.textContent = "Online · Worker (No D1)";
-      badge.className = "sync-readout warn";
-      line.textContent = "Live Worker connected (" + apiBase + ") · Bind env.DB (scanfordzion_db) for cloud persistence";
+      if (badge) { badge.textContent = "Online · Worker (No D1)"; badge.className = "sync-readout warn"; }
+      if (line) line.textContent = "Live Worker connected (" + apiBase + ") · Bind env.DB (scanfordzion_db) for cloud persistence";
     } else {
-      badge.textContent = "Connecting Worker…";
-      badge.className = "sync-readout warn";
-      line.textContent = "Target Worker: " + apiBase;
+      if (badge) { badge.textContent = "Connecting Worker…"; badge.className = "sync-readout warn"; }
+      if (line) line.textContent = "Target Worker: " + apiBase;
     }
   }
   window.addEventListener("online", updateOnlineIndicators);
@@ -1968,42 +1923,44 @@
     const s = ov.settings || {};
     const sum = ov.summary || {};
 
-    document.getElementById("activeWindowText").textContent = ov.active_window || "12am-7pm";
+    const winEl = document.getElementById("activeWindowText");
+    if (winEl) winEl.textContent = ov.active_window || "12am-7pm";
     const hasBridgeState = Boolean(window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function");
     const masterOn = hasBridgeState
       ? Boolean(window.AndroidBridge.isAutomationRunning())
       : Boolean(s.master_enabled);
     state.settings = { ...(state.settings || {}), master_enabled: masterOn };
     if (ov.settings) ov.settings.master_enabled = masterOn;
-    document.getElementById("masterToggleBtn").setAttribute("aria-checked", String(masterOn));
-    document.getElementById("masterStateLabel").textContent = masterOn
-      ? "Auto-Fulfillment Active"
-      : "Auto-Fulfillment Paused";
+    window.onAutomationStateChanged(masterOn);
 
     const dbEl = document.getElementById("healthDb");
-    if (ov.d1_connected === true || (ov.d1_bound && !ov.d1_error)) {
-      dbEl.textContent = "D1 Connected (scanfordzion_db)";
-      dbEl.className = "health-item-val ok";
-    } else if (ov.d1_bound && ov.d1_error) {
-      dbEl.textContent = "D1 Error";
-      dbEl.className = "health-item-val danger";
-    } else {
-      dbEl.textContent = "Worker (No D1)";
-      dbEl.className = "health-item-val warn";
+    if (dbEl) {
+      if (ov.d1_connected === true || (ov.d1_bound && !ov.d1_error)) {
+        dbEl.textContent = "D1 Connected (scanfordzion_db)";
+        dbEl.className = "health-item-val ok";
+      } else if (ov.d1_bound && ov.d1_error) {
+        dbEl.textContent = "D1 Error";
+        dbEl.className = "health-item-val danger";
+      } else {
+        dbEl.textContent = "Worker (No D1)";
+        dbEl.className = "health-item-val warn";
+      }
     }
     updateOnlineIndicators();
 
     const darajaLive = Boolean(ov.daraja_oauth_live || isDarajaOAuthLiveLocal());
     const darajaEl = document.getElementById("healthDaraja");
-    if (darajaLive) {
-      darajaEl.textContent = "OAuth Live";
-      darajaEl.className = "health-item-val ok";
-    } else if (ov.daraja_configured) {
-      darajaEl.textContent = "Configured";
-      darajaEl.className = "health-item-val warn";
-    } else {
-      darajaEl.textContent = "Not configured";
-      darajaEl.className = "health-item-val warn";
+    if (darajaEl) {
+      if (darajaLive) {
+        darajaEl.textContent = "OAuth Live";
+        darajaEl.className = "health-item-val ok";
+      } else if (ov.daraja_configured) {
+        darajaEl.textContent = "Configured";
+        darajaEl.className = "health-item-val warn";
+      } else {
+        darajaEl.textContent = "Not configured";
+        darajaEl.className = "health-item-val warn";
+      }
     }
     const netLine = document.getElementById("liveNetD1Status");
     if (netLine && navigator.onLine && isD1Live() && darajaLive) {
@@ -2012,18 +1969,21 @@
 
     syncExecutionLineUi();
     const rbEl = document.getElementById("healthRouteB");
-    rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
-    rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
+    if (rbEl) {
+      rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
+      rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
+    }
 
-    document.getElementById("kpiFulfilled").textContent = fmtNum(sum.fulfilled);
-    document.getElementById("kpiTotal").textContent = fmtNum(sum.total_orders);
-    document.getElementById("kpiRevenue").textContent = fmtNum(sum.revenue_kes);
-    document.getElementById("kpiCost").textContent = fmtNum(sum.agent_cost_kes);
-    document.getElementById("kpiProfit").textContent = fmtNum(sum.profit_kes);
-    document.getElementById("kpiOfferCount").textContent = fmtNum(ov.offer_count || state.offers.length);
-    document.getElementById("kpiQueue").textContent = fmtNum((sum.queued || 0) + (sum.manual_review || 0));
-    document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
-    document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
+    const setIf = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setIf("kpiFulfilled", fmtNum(sum.fulfilled));
+    setIf("kpiTotal", fmtNum(sum.total_orders));
+    setIf("kpiRevenue", fmtNum(sum.revenue_kes));
+    setIf("kpiCost", fmtNum(sum.agent_cost_kes));
+    setIf("kpiProfit", fmtNum(sum.profit_kes));
+    setIf("kpiOfferCount", fmtNum(ov.offer_count || state.offers.length));
+    setIf("kpiQueue", fmtNum((sum.queued || 0) + (sum.manual_review || 0)));
+    setIf("kpiFailed", fmtNum(sum.failed));
+    setIf("kpiPendingSync", fmtNum(sum.local_pending));
 
     renderAirtimeCard();
     renderHomeChart();
@@ -2486,9 +2446,7 @@
     toast("Theme updated to " + (btn.getAttribute("data-theme-choice") === "light" ? "Light" : "Dark Liquid Glass") + ".");
   });
 
-  document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
-    const next = e.currentTarget.getAttribute("aria-checked") !== "true";
-    // Native bottom bar + WebView toggle stay immediately in sync as single source of truth
+  async function handleToggleAutomation(next) {
     window.onAutomationStateChanged(next);
     if (window.AndroidBridge && typeof window.AndroidBridge.setAutomationRunning === "function") {
       try { window.AndroidBridge.setAutomationRunning(next); } catch {}
@@ -2499,13 +2457,68 @@
       state.settings = syncedSettings;
       if (state.overview) state.overview.settings = syncedSettings;
       renderOverview();
-      toast(next ? "Auto-fulfillment enabled." : "Auto-fulfillment paused.", "ok");
+      toast(next ? "Automation resumed." : "Automation paused.", "ok");
     } catch (err) {
       toast("Updated locally · Worker sync failed: " + err.message, "error");
     }
-  });
+  }
 
-  // Native Android bridge callback invoked when Start/Stop bottom bar toggles state
+  const _masterToggleBtn = document.getElementById("masterToggleBtn");
+  if (_masterToggleBtn) {
+    _masterToggleBtn.addEventListener("click", (e) => {
+      const next = e.currentTarget.getAttribute("aria-checked") !== "true";
+      handleToggleAutomation(next);
+    });
+  }
+
+  const _bottomRefreshBtn = document.getElementById("bottomRefreshBtn");
+  if (_bottomRefreshBtn) {
+    _bottomRefreshBtn.addEventListener("click", async () => {
+      if (window.AndroidBridge) {
+        if (typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+          try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
+        }
+        if (typeof window.AndroidBridge.syncPendingSms === "function") {
+          try { window.AndroidBridge.syncPendingSms(); } catch {}
+        }
+      }
+      await refreshAll();
+      toast("Refreshed", "ok");
+    });
+  }
+
+  const _bottomPauseBtn = document.getElementById("bottomPauseResumeBtn");
+  if (_bottomPauseBtn) {
+    _bottomPauseBtn.addEventListener("click", () => {
+      const currentlyRunning = Boolean(state.settings?.master_enabled);
+      handleToggleAutomation(!currentlyRunning);
+    });
+  }
+
+  const _qfTestUssdBtn = document.getElementById("qfTestUssdBtn");
+  if (_qfTestUssdBtn) {
+    _qfTestUssdBtn.addEventListener("click", () => {
+      const offerId = Number(document.getElementById("qfOffer").value || -1);
+      const rawPhone = (document.getElementById("qfPhone").value || "").trim();
+      const phone = normalizeKenyanPhone(rawPhone);
+      const sim = Number(document.getElementById("qfExecSim").value || 1);
+      if (!phone) {
+        toast("Enter a valid Kenyan MSISDN (2547..., 2541..., 07..., or 01...).", "error");
+        return;
+      }
+      if (offerId <= 0) {
+        toast("Select a synced D1 offer first.", "error");
+        return;
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.runTestUssd === "function") {
+        window.AndroidBridge.runTestUssd(offerId, phone, sim);
+      } else {
+        toast("Test USSD requires the Android device bridge.", "ok");
+      }
+    });
+  }
+
+  // Native Android bridge callback invoked when automation state changes
   window.onAutomationStateChanged = (isRunning) => {
     const enabled = Boolean(isRunning);
     state.settings = { ...(state.settings || {}), master_enabled: enabled };
@@ -2516,6 +2529,11 @@
     const stateLabel = document.getElementById("masterStateLabel");
     if (toggleBtn) toggleBtn.setAttribute("aria-checked", String(enabled));
     if (stateLabel) stateLabel.textContent = enabled ? "Auto-Fulfillment Active" : "Auto-Fulfillment Paused";
+    const pauseBtn = document.getElementById("bottomPauseResumeBtn");
+    if (pauseBtn) {
+      pauseBtn.textContent = enabled ? "Pause" : "Resume";
+      pauseBtn.className = "btn btn-sm " + (enabled ? "btn-secondary" : "btn-primary");
+    }
   };
 
   document.getElementById("qfPhone").addEventListener("input", updateUssdPreview);
@@ -2741,7 +2759,7 @@
       state.offers = saveOffersLocal([localOffer, ...state.offers]);
       renderOffers();
       renderQuickOfferSelect();
-      document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+      const _kc1 = document.getElementById("kpiOfferCount"); if (_kc1) _kc1.textContent = fmtNum(state.offers.length);
       closeModal();
       try {
         const res = await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
@@ -2829,7 +2847,7 @@
     state.offers = saveOffersLocal(state.offers.filter((o) => Number(o.id) !== id));
     renderOffers();
     renderQuickOfferSelect();
-    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    const _kc2 = document.getElementById("kpiOfferCount"); if (_kc2) _kc2.textContent = fmtNum(state.offers.length);
     closeDeleteModal();
     try {
       await api(`/api/admin/offers/${id}`, { method: "DELETE" });
@@ -2901,7 +2919,7 @@
     state.offers = saveOffersLocal(list);
     renderOffers();
     renderQuickOfferSelect();
-    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    const _kc3 = document.getElementById("kpiOfferCount"); if (_kc3) _kc3.textContent = fmtNum(state.offers.length);
     closeImportModal();
     try {
       const res = await api("/api/admin/offers/import", {

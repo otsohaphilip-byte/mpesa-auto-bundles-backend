@@ -331,7 +331,7 @@ class MainActivity : AppCompatActivity() {
         refreshBottomBar(pushToWeb = true)
         Toast.makeText(
             this,
-            if (next) "RUNNING · SMS & C2B active" else "PAUSED · Queueing locally",
+            if (next) "Automation resumed" else "Automation paused",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -557,7 +557,6 @@ class MainActivity : AppCompatActivity() {
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                     action = BingwaForegroundService.ACTION_SYNC_NOW
                 })
-                Toast.makeText(this@MainActivity, "Syncing C2B & SMS queues…", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -598,10 +597,7 @@ class MainActivity : AppCompatActivity() {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 isWebAuthenticated = authenticated
                 activeWebScreen = screenName.trim().lowercase()
-                bottomBar.visibility = if (isWebAuthenticated && activeWebScreen == "home") View.VISIBLE else View.GONE
-                if (bottomBar.visibility == View.VISIBLE) {
-                    refreshBottomBar(pushToWeb = false)
-                }
+                bottomBar.visibility = View.GONE
             }
         }
 
@@ -613,7 +609,7 @@ class MainActivity : AppCompatActivity() {
         fun setBottomBarVisible(visible: Boolean) {
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
-                bottomBar.visibility = if (visible && isWebAuthenticated) View.VISIBLE else View.GONE
+                bottomBar.visibility = View.GONE
             }
         }
 

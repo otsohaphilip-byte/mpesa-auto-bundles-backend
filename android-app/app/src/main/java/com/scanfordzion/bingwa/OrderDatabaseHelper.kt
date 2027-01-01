@@ -374,6 +374,8 @@ class OrderDatabaseHelper(context: Context) :
               AND channel != 'action_call_fallback'
               AND LOWER(COALESCE(last_error, '')) NOT LIKE '%invalid choice%'
               AND LOWER(COALESCE(last_error, '')) NOT LIKE '%code=-1%'
+              AND LOWER(COALESCE(ussd_response, '')) NOT LIKE '%invalid choice%'
+              AND LOWER(COALESCE(ussd_response, '')) NOT LIKE '%code=-1%'
               AND UPPER(COALESCE(trans_id, '')) NOT LIKE 'TEST_%'
               AND created_at >= ?
             """.trimIndent(),
@@ -406,6 +408,8 @@ class OrderDatabaseHelper(context: Context) :
               AND channel != 'action_call_fallback'
               AND LOWER(COALESCE(last_error, '')) NOT LIKE '%invalid choice%'
               AND LOWER(COALESCE(last_error, '')) NOT LIKE '%code=-1%'
+              AND LOWER(COALESCE(ussd_response, '')) NOT LIKE '%invalid choice%'
+              AND LOWER(COALESCE(ussd_response, '')) NOT LIKE '%code=-1%'
               AND UPPER(COALESCE(trans_id, '')) NOT LIKE 'TEST_%'
               AND created_at >= ? AND created_at < ?
             """.trimIndent(),
