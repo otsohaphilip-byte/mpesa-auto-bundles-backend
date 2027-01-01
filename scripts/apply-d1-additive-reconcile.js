@@ -238,43 +238,63 @@ function parseCliArgs(argv) {
   return { apply, reconcileHistory, json, backupRef };
 }
 
+function formatStreamDiagnostics(stdout, stderr) {
+  const outText = redact(String(stdout || "")).trim().slice(0, 800) || "(empty)";
+  const errText = redact(String(stderr || "")).trim().slice(0, 800) || "(empty)";
+  return `stdout:\n${outText}\nstderr:\n${errText}`;
+}
+
 function runWrangler(args) {
   const res = spawnSync(
     "npx",
     ["--yes", `wrangler@${WRANGLER_VERSION}`, ...args],
-    { encoding: "utf8", env: buildQuietWranglerEnv(process.env) }
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: buildQuietWranglerEnv(process.env)
+    }
   );
+  if (res.error) {
+    throw new Error(`wrangler ${args.join(" ")} failed to spawn: ${redact(res.error.message || String(res.error))}`);
+  }
   if (res.status !== 0) {
     throw new Error(
-      `wrangler ${args.join(" ")} failed (exit ${res.status}):\n${redact(res.stderr || res.stdout)}`
+      `wrangler ${args.join(" ")} failed (exit ${res.status}):\n${formatStreamDiagnostics(res.stdout, res.stderr)}`
     );
   }
-  return res;
+  return {
+    status: res.status,
+    stdout: typeof res.stdout === "string" ? res.stdout : "",
+    stderr: typeof res.stderr === "string" ? res.stderr : ""
+  };
 }
 
 function createWranglerExecutors() {
   const queryD1 = (sql) => {
     const safeSql = assertReadOnlySql(sql);
+    const context = `wrangler d1 execute (${safeSql.slice(0, 80)})`;
     const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
-    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute (${safeSql.slice(0, 80)})`);
+    return parseWranglerJsonOutput(res.stdout, context, res.stderr);
   };
 
   const execAdditiveD1 = (sql) => {
     const safeSql = assertSafeAdditiveSql(sql);
+    const context = `wrangler d1 execute additive (${safeSql.slice(0, 80)})`;
     const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
-    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute additive (${safeSql.slice(0, 80)})`);
+    return parseWranglerJsonOutput(res.stdout, context, res.stderr);
   };
 
   const execHistoryInsertD1 = (migrationName) => {
     const safeSql = buildVerifiedHistoryInsertSql(migrationName);
+    const context = `wrangler d1 execute history (${migrationName})`;
     const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
-    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute history (${migrationName})`);
+    return parseWranglerJsonOutput(res.stdout, context, res.stderr);
   };
 
   return { queryD1, execAdditiveD1, execHistoryInsertD1 };

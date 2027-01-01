@@ -277,8 +277,10 @@ function stripAnsi(text) {
 
 function buildQuietWranglerEnv(baseEnv = process.env) {
   const env = { ...baseEnv };
-  // Suppress Wrangler 3.x stdout banners such as `🪵  Writing logs to "..."` during --json queries.
-  env.WRANGLER_LOG = "none";
+  // Wrangler 3.114.17 emits `d1 execute --json` results via logger.log().
+  // Setting WRANGLER_LOG="none" (or "warn"/"error") suppresses the JSON result itself.
+  // Use "log" to suppress debug/info noise while keeping JSON output on stdout.
+  env.WRANGLER_LOG = "log";
   delete env.WRANGLER_LOG_PATH;
   env.WRANGLER_SEND_METRICS = "false";
   env.NO_COLOR = "1";
@@ -354,14 +356,18 @@ function extractWranglerResultsEnvelope(parsed, context = "wrangler d1 execute")
  * Handles leading/trailing Wrangler log banners (e.g. `🪵  Writing logs to "..."`),
  * and fails closed on missing, malformed, ambiguous, or failed query results.
  */
-function parseWranglerJsonOutput(rawStdout, context = "wrangler d1 execute") {
+function parseWranglerJsonOutput(rawStdout, context = "wrangler d1 execute", rawStderr = "") {
+  const stderrSnippet = rawStderr ? redact(String(rawStderr)).trim().slice(0, 400) : "";
+  const stderrDiag = stderrSnippet ? ` stderr=${JSON.stringify(stderrSnippet)}` : "";
   if (typeof rawStdout !== "string") {
-    throw new Error(`ABORTED: Wrangler stdout is not a string (${context}).`);
+    throw new Error(`ABORTED: Wrangler stdout is not a string (${context}).${stderrDiag}`);
   }
   const cleaned = stripAnsi(rawStdout).replace(/^\uFEFF/, "");
   const trimmed = cleaned.trim();
   if (!trimmed) {
-    throw new Error(`ABORTED: Empty stdout received from ${context}.`);
+    throw new Error(
+      `ABORTED: Empty stdout received from ${context} (refusing to treat empty output as success).${stderrDiag}`
+    );
   }
 
   try {
@@ -408,7 +414,7 @@ function parseWranglerJsonOutput(rawStdout, context = "wrangler d1 execute") {
   if (candidates.length === 0) {
     const snippet = redact(trimmed).slice(0, 240);
     throw new Error(
-      `ABORTED: Unable to extract valid JSON result from ${context}. Output snippet: ${JSON.stringify(snippet)}`
+      `ABORTED: Unable to extract valid JSON result from ${context}. stdout=${JSON.stringify(snippet)}${stderrDiag}`
     );
   }
   if (candidates.length > 1) {
@@ -419,23 +425,41 @@ function parseWranglerJsonOutput(rawStdout, context = "wrangler d1 execute") {
   return extractWranglerResultsEnvelope(candidates[0], context);
 }
 
+function formatStreamDiagnostics(stdout, stderr) {
+  const outText = redact(String(stdout || "")).trim().slice(0, 800) || "(empty)";
+  const errText = redact(String(stderr || "")).trim().slice(0, 800) || "(empty)";
+  return `stdout:\n${outText}\nstderr:\n${errText}`;
+}
+
 function runWranglerReadOnly(args) {
   const res = spawnSync(
     "npx",
     ["--yes", `wrangler@${WRANGLER_VERSION}`, ...args],
-    { encoding: "utf8", env: buildQuietWranglerEnv(process.env) }
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: buildQuietWranglerEnv(process.env)
+    }
   );
+  if (res.error) {
+    throw new Error(`wrangler ${args.join(" ")} failed to spawn: ${redact(res.error.message || String(res.error))}`);
+  }
   if (res.status !== 0) {
     throw new Error(
-      `wrangler ${args.join(" ")} failed (exit ${res.status}):\n${redact(res.stderr || res.stdout)}`
+      `wrangler ${args.join(" ")} failed (exit ${res.status}):\n${formatStreamDiagnostics(res.stdout, res.stderr)}`
     );
   }
-  return res;
+  return {
+    status: res.status,
+    stdout: typeof res.stdout === "string" ? res.stdout : "",
+    stderr: typeof res.stderr === "string" ? res.stderr : ""
+  };
 }
 
 function createWranglerQueryExecutor() {
   return function queryD1(sql) {
     const safeSql = assertReadOnlySql(sql);
+    const context = `wrangler d1 execute (${safeSql.slice(0, 80)})`;
     const res = runWranglerReadOnly([
       "d1",
       "execute",
@@ -447,7 +471,12 @@ function createWranglerQueryExecutor() {
       "--command",
       safeSql
     ]);
-    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute (${safeSql.slice(0, 80)})`);
+    if (!res.stdout.trim()) {
+      throw new Error(
+        `ABORTED: Empty stdout received from ${context} (WRANGLER_LOG=log).\n${formatStreamDiagnostics(res.stdout, res.stderr)}`
+      );
+    }
+    return parseWranglerJsonOutput(res.stdout, context, res.stderr);
   };
 }
 

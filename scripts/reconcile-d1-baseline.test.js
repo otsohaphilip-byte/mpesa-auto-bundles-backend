@@ -457,18 +457,54 @@ function test9ArchiveAndVerifiedLiveOffersNonBlocking() {
 }
 
 function test10WranglerJsonParsingAndQuietEnv() {
-  // 1. Quiet env suppresses WRANGLER_LOG=debug and WRANGLER_LOG_PATH inheritance.
+  const { spawnSync } = require("child_process");
+
+  // 1. Quiet env overrides debug/file-logging without silencing Wrangler logger.log() JSON output.
   const quiet = buildQuietWranglerEnv({
     CLOUDFLARE_API_TOKEN: "tok",
     WRANGLER_LOG: "debug",
     WRANGLER_LOG_PATH: "/tmp/wrangler-logs",
     WRANGLER_SEND_METRICS: "true"
   });
-  assert.strictEqual(quiet.WRANGLER_LOG, "none");
+  assert.strictEqual(quiet.WRANGLER_LOG, "log");
+  assert.notStrictEqual(quiet.WRANGLER_LOG, "none");
   assert.strictEqual(quiet.WRANGLER_LOG_PATH, undefined);
   assert.strictEqual(quiet.WRANGLER_SEND_METRICS, "false");
   assert.strictEqual(quiet.NO_COLOR, "1");
   assert.strictEqual(quiet.CLOUDFLARE_API_TOKEN, "tok");
+
+  // 1b. Simulated Wrangler 3.114.17 logger emitting --json via logger.log() (suppressed at "none").
+  const simScript = [
+    "const lvl = (process.env.WRANGLER_LOG || 'log').toLowerCase();",
+    "const rank = { none: 0, error: 1, warn: 2, log: 3, info: 4, debug: 5 };",
+    "if ((rank[lvl] ?? 3) >= rank.debug) console.log('🪵  Writing logs to \"/tmp/w.log\"');",
+    "if ((rank[lvl] ?? 3) >= rank.log) console.log(JSON.stringify([{ results: [{ ok: 1 }], success: true }]));",
+    "console.error('wrangler diagnostic notice');"
+  ].join(" ");
+  const childOk = spawnSync(process.execPath, ["-e", simScript], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: quiet
+  });
+  assert.strictEqual(childOk.status, 0);
+  assert.ok(childOk.stdout.includes('"results"'), "WRANGLER_LOG=log must allow JSON result to reach stdout");
+  assert.ok(childOk.stderr.includes("wrangler diagnostic notice"), "stderr must be captured separately");
+  assert.deepStrictEqual(
+    parseWranglerJsonOutput(childOk.stdout, "sim-wrangler", childOk.stderr),
+    [{ ok: 1 }]
+  );
+
+  // Confirm that WRANGLER_LOG=none in the same model suppresses stdout and fails closed with stderr diagnostic.
+  const childSuppressed = spawnSync(process.execPath, ["-e", simScript], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...quiet, WRANGLER_LOG: "none" }
+  });
+  assert.strictEqual(childSuppressed.stdout.trim(), "");
+  assert.throws(
+    () => parseWranglerJsonOutput(childSuppressed.stdout, "sim-wrangler-none", childSuppressed.stderr),
+    /Empty stdout.*wrangler diagnostic notice/
+  );
 
   // 2. Clean JSON array & single-object envelopes.
   assert.deepStrictEqual(
