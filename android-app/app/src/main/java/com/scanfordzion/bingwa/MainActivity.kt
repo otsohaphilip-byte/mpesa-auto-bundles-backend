@@ -518,6 +518,56 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getLocalOrdersJson(): String {
+            return try {
+                db.getRecentOrdersJson(100)
+            } catch (t: Throwable) {
+                Log.w(TAG, "getLocalOrdersJson error: ${t.message}")
+                "[]"
+            }
+        }
+
+        @JavascriptInterface
+        fun queueOfflineQuickOrder(
+            transId: String?,
+            phone: String?,
+            amount: Double,
+            safaricomCost: Double,
+            offerName: String?,
+            ussdCode: String?,
+            simSlot: Int,
+            executionLine: String?
+        ): Boolean {
+            return try {
+                db.saveOfflineQuickOrder(
+                    transId = transId.orEmpty(),
+                    phone = phone.orEmpty(),
+                    amount = amount,
+                    safaricomCost = safaricomCost,
+                    offerName = offerName.orEmpty(),
+                    ussdCode = ussdCode.orEmpty(),
+                    simSlot = simSlot,
+                    executionLine = executionLine.orEmpty()
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "queueOfflineQuickOrder error: ${t.message}")
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun triggerBackgroundSync() {
+            try {
+                val svcIntent = Intent(applicationContext, BingwaForegroundService::class.java).apply {
+                    action = BingwaForegroundService.ACTION_SYNC_NOW
+                }
+                ContextCompat.startForegroundService(applicationContext, svcIntent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "triggerBackgroundSync deferred safely: ${t.message}")
+            }
+        }
+
+        @JavascriptInterface
         fun clearSession() {
             try {
                 SessionVault.clear(applicationContext)
@@ -695,6 +745,16 @@ class MainActivity : AppCompatActivity() {
                     callback = object : UssdDispatcher.Callback {
                         override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                             try {
+                                try {
+                                    db.updateStatus(
+                                        transId = transId,
+                                        status = "fulfilled",
+                                        channel = channel,
+                                        lastError = null,
+                                        executionLine = executionLine,
+                                        ussdResponse = responseText.take(600)
+                                    )
+                                } catch (_: Throwable) {}
                                 val payload = JSONObject().apply {
                                     put("trans_id", transId)
                                     put("status", "fulfilled")
@@ -717,10 +777,21 @@ class MainActivity : AppCompatActivity() {
                             executionLine: String
                         ) {
                             try {
+                                val nextChannel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
+                                try {
+                                    db.updateStatus(
+                                        transId = transId,
+                                        status = "failed",
+                                        channel = nextChannel,
+                                        lastError = error.take(400),
+                                        executionLine = executionLine,
+                                        ussdResponse = error.take(600)
+                                    )
+                                } catch (_: Throwable) {}
                                 val payload = JSONObject().apply {
                                     put("trans_id", transId)
                                     put("status", "failed")
-                                    put("channel", if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot")
+                                    put("channel", nextChannel)
                                     put("sim_slot", safeSim)
                                     put("execution_line", executionLine)
                                     put("ussd_response", error.take(600))
@@ -736,12 +807,23 @@ class MainActivity : AppCompatActivity() {
             } catch (ex: Exception) {
                 if (wl.isHeld) wl.release()
                 val msg = ex.message ?: "Dispatch error"
+                val execLine = dispatcher.resolveExecutionLineLabel(safeSim)
+                try {
+                    db.updateStatus(
+                        transId = transId,
+                        status = "failed",
+                        channel = "ussd_single_shot",
+                        lastError = msg.take(400),
+                        executionLine = execLine,
+                        ussdResponse = msg.take(600)
+                    )
+                } catch (_: Throwable) {}
                 val payload = JSONObject().apply {
                     put("trans_id", transId)
                     put("status", "failed")
                     put("channel", "ussd_single_shot")
                     put("sim_slot", safeSim)
-                    put("execution_line", dispatcher.resolveExecutionLineLabel(safeSim))
+                    put("execution_line", execLine)
                     put("ussd_response", msg.take(600))
                     put("message", msg)
                 }
