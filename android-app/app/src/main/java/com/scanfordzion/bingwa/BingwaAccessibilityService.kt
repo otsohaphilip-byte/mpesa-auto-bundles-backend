@@ -51,7 +51,7 @@ class BingwaAccessibilityService : AccessibilityService() {
 
         // Capture visible *144# airtime balance updates if displayed on screen
         if (dialogText.contains("airtime", ignoreCase = true) || dialogText.contains("balance", ignoreCase = true)) {
-            val parsedBal = UssdDispatcher.parseAirtimeBalance(dialogText)
+            val parsedBal = AirtimeBalanceParser.parseAmount(dialogText)
             if (parsedBal != null && parsedBal >= 0.0) {
                 val iso = AutomationState.recordAirtimeNumeric(applicationContext, parsedBal, dialogText)
                 val bIntent = Intent(BingwaForegroundService.ACTION_AIRTIME_RESULT).apply {

@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -371,6 +373,111 @@ class OrderDatabaseHelper(context: Context) :
         return cursor.use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
+    /** Serializes cached D1 offers to a JSON array string for the WebView bridge. */
+    fun getCachedOffersJson(): String {
+        val arr = JSONArray()
+        for (o in getCachedOffers()) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", o.id)
+                    put("code", o.code)
+                    put("name", o.name)
+                    put("category", o.category)
+                    put("agent_price", o.agentPrice)
+                    put("safaricom_price", o.safaricomPrice)
+                    put("bingwa_price_kes", o.agentPrice)
+                    put("safaricom_price_kes", o.safaricomPrice)
+                    put("price", o.agentPrice)
+                    put("agent_kes", o.safaricomPrice)
+                    put("ussd_code", o.ussdTemplate)
+                    put("time_window", o.timeWindow)
+                    put("sim", 1)
+                    put("sim_slot", 1)
+                    put("validity", o.validity)
+                    put("active", o.active)
+                    put("retry_limit", o.retryLimit)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    /** Parses verified offers JSON from the WebView/API and atomically mirrors it into cached_offers. */
+    fun saveCachedOffers(offersJson: String) {
+        val trimmed = offersJson.trim()
+        if (trimmed.isEmpty()) return
+        val arr = try {
+            JSONArray(trimmed)
+        } catch (_: Exception) {
+            return
+        }
+        if (arr.length() == 0) return
+
+        val parsed = mutableListOf<CatalogOffer>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", i + 1)
+            val code = obj.optString("code", "").trim()
+            val name = obj.optString("name", "").trim()
+            val ussd = obj.optString("ussd_code", obj.optString("ussdTemplate", "")).trim()
+            if (code.isEmpty() || name.isEmpty() || ussd.isEmpty()) continue
+            val agentPrice = when {
+                obj.has("agent_price") && !obj.isNull("agent_price") -> obj.optDouble("agent_price", 0.0)
+                obj.has("bingwa_price_kes") && !obj.isNull("bingwa_price_kes") -> obj.optDouble("bingwa_price_kes", 0.0)
+                else -> obj.optDouble("price", 0.0)
+            }
+            if (!agentPrice.isFinite() || agentPrice <= 0.0) continue
+            val safaricomPrice = when {
+                obj.has("safaricom_price") && !obj.isNull("safaricom_price") -> obj.optDouble("safaricom_price", 0.0)
+                obj.has("safaricom_price_kes") && !obj.isNull("safaricom_price_kes") -> obj.optDouble("safaricom_price_kes", 0.0)
+                else -> obj.optDouble("agent_kes", 0.0)
+            }.let { if (it.isFinite() && it >= 0.0) it else 0.0 }
+            val activeVal = if (obj.has("active")) {
+                val raw = obj.opt("active")
+                raw == true || raw == 1 || raw == "1" || raw == "true"
+            } else {
+                true
+            }
+            parsed.add(
+                CatalogOffer(
+                    id = id,
+                    code = code,
+                    name = name,
+                    category = obj.optString("category", "data").trim().lowercase(Locale.US),
+                    agentPrice = agentPrice,
+                    safaricomPrice = safaricomPrice,
+                    ussdTemplate = ussd,
+                    timeWindow = obj.optString("time_window", "all_day").trim(),
+                    sim = 1,
+                    validity = obj.optString("validity", "").trim(),
+                    active = activeVal,
+                    retryLimit = obj.optInt("retry_limit", 2).coerceIn(0, 5)
+                )
+            )
+        }
+        if (parsed.isNotEmpty()) {
+            replaceCachedOffers(parsed)
+        }
+    }
+
+    /** Resolves an active USSD template matching amount (EAT window preferred, SIM 1 locked). */
+    fun findCachedOfferTemplateByAmount(amount: Double): Pair<String, Int>? {
+        val win = BingwaOffersCatalog.currentEatWindow()
+        val activeOffers = getCachedOffers().filter { it.active && it.ussdTemplate.isNotBlank() }
+        val primaryMatches = activeOffers.filter { kotlin.math.abs(it.agentPrice - amount) < 0.01 }
+        val match = primaryMatches.firstOrNull { it.timeWindow == win }
+            ?: primaryMatches.firstOrNull { it.timeWindow == "all_day" }
+            ?: primaryMatches.firstOrNull()
+            ?: activeOffers.filter {
+                it.safaricomPrice > 0.0 && kotlin.math.abs(it.safaricomPrice - amount) < 0.01
+            }.let { sec ->
+                sec.firstOrNull { it.timeWindow == win }
+                    ?: sec.firstOrNull { it.timeWindow == "all_day" }
+                    ?: sec.firstOrNull()
+            }
+        return match?.let { Pair(it.ussdTemplate, 1) }
+    }
+
     private fun safeExec(db: SQLiteDatabase, sql: String) {
         try {
             db.execSQL(sql)
@@ -453,6 +560,50 @@ class OrderDatabaseHelper(context: Context) :
             put("created_at", System.currentTimeMillis())
         }
         writableDatabase.insert("test_ussd_logs", null, values)
+    }
+
+    /**
+     * Upserts a server-queued order (Quick BF / Daraja C2B) into local SQLite deduplicated by trans_id.
+     * Returns true if queued for dispatch on SIM 1, false if already dialing/fulfilled/failed/review.
+     */
+    fun upsertQueuedFromServer(order: LocalOrder): Boolean {
+        val cleanTid = order.transId.trim().uppercase(Locale.US)
+        if (cleanTid.isEmpty()) return false
+        val existingStatus = getOrderStatus(cleanTid)
+        if (existingStatus != null) {
+            return existingStatus == "queued"
+        }
+        val rowId = insertIfNew(
+            order.copy(
+                transId = cleanTid,
+                simSlot = 1,
+                status = "queued",
+                syncState = "synced"
+            )
+        )
+        return rowId != -1L
+    }
+
+    fun getOrderStatus(transId: String): String? {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT status FROM local_orders WHERE trans_id = ? LIMIT 1",
+            arrayOf(transId.trim().uppercase(Locale.US))
+        )
+        return cursor.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }
+
+    /** Returns the oldest locally queued order (FIFO) across SMS, C2B, and Quick Dial sources. */
+    fun getNextQueuedOrder(): LocalOrder? = getQueuedOrders(1).firstOrNull()
+
+    /** Marks a row synced only if its local status still matches the status reported to D1. */
+    fun markSyncedExact(transId: String, expectedStatus: String) {
+        val values = ContentValues().apply { put("sync_state", "synced") }
+        writableDatabase.update(
+            "local_orders",
+            values,
+            "trans_id = ? AND status = ?",
+            arrayOf(transId.trim().uppercase(Locale.US), expectedStatus)
+        )
     }
 
     fun markSynced(transIds: List<String>) {
