@@ -687,18 +687,6 @@
   </aside>
 
   <div class="main-col">
-    <header class="topbar">
-      <div class="topbar-crumb">
-        <span class="root">SCANFORDZION ENTERPRISE</span>
-        <span class="sep">/</span>
-        <span class="current" id="topbarTitle">Home</span>
-      </div>
-      <div class="topbar-actions">
-        <span class="sync-readout" id="syncBadge">Online · D1 Synced</span>
-        <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
-        <button class="btn btn-danger btn-sm" id="logoutBtn">Sign out</button>
-      </div>
-    </header>
 
     <main class="content">
       <div id="globalApiBanner" class="banner hidden" style="display:none; margin-bottom:14px; align-items:center; justify-content:space-between; gap:10px;" role="alert">
@@ -943,6 +931,7 @@
             <h2 class="page-title">Statistics & Clients</h2>
             <p class="page-sub">Category margins, daily fulfillment totals, repeat MSISDNs, and reseller approvals.</p>
           </div>
+          <span class="sync-readout" id="syncBadge">Online · D1 Synced</span>
         </div>
 
         <div class="equal-2">
@@ -1765,7 +1754,8 @@
   function switchScreen(name) {
     if (!SCREEN_TITLES[name]) return;
     currentScreen = name;
-    document.getElementById("topbarTitle").textContent = SCREEN_TITLES[name];
+    const _topbarTitle = document.getElementById("topbarTitle");
+    if (_topbarTitle) _topbarTitle.textContent = SCREEN_TITLES[name];
     Object.keys(SCREEN_TITLES).forEach((k) => {
       document.getElementById("screen-" + k).classList.toggle("hidden", k !== name);
     });
@@ -2569,7 +2559,8 @@
     }
   });
 
-  document.getElementById("logoutBtn").addEventListener("click", performExplicitSignOut);
+  const _logoutBtn = document.getElementById("logoutBtn");
+  if (_logoutBtn) _logoutBtn.addEventListener("click", performExplicitSignOut);
   const _settingsLogoutBtn = document.getElementById("settingsLogoutBtn");
   if (_settingsLogoutBtn) _settingsLogoutBtn.addEventListener("click", performExplicitSignOut);
 
@@ -2606,13 +2597,16 @@
     });
   }
 
-  document.getElementById("refreshBtn").addEventListener("click", async () => {
-    if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
-      try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
-    }
-    await refreshAll();
-    toast("Dashboard synced & *144# balance requested.");
-  });
+  const _topRefreshBtn = document.getElementById("refreshBtn");
+  if (_topRefreshBtn) {
+    _topRefreshBtn.addEventListener("click", async () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
+      }
+      await refreshAll();
+      toast("Dashboard synced & *144# balance requested.");
+    });
+  }
 
   document.querySelectorAll("[data-screen]").forEach((btn) => {
     btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-screen")));
