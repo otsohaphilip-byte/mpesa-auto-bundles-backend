@@ -297,6 +297,14 @@ class OrderDatabaseHelper(context: Context) :
         return writableDatabase.delete("sms_inbox_history", null, null)
     }
 
+    fun clearQueuedOrders(): Int {
+        return writableDatabase.delete("local_orders", "status IN ('queued', 'dialing')", null)
+    }
+
+    fun clearFailedReviewOrders(): Int {
+        return writableDatabase.delete("local_orders", "status IN ('failed', 'manual_review')", null)
+    }
+
     /** Atomically mirrors verified D1 offers into SQLite cache (never called with empty/error lists). */
     fun replaceCachedOffers(offers: List<CatalogOffer>) {
         if (offers.isEmpty()) return

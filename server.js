@@ -587,13 +587,42 @@ app.get("/api/admin/settings", authenticate, requireAdmin, (_req, res) => {
   res.json({ status: "OK", settings: store.settings });
 });
 
+function normalizeDarajaBaseUrl(rawValue) {
+  const raw = String(rawValue || "").trim();
+  if (!raw) return "https://sandbox.safaricom.co.ke";
+  const mdMatch = raw.match(/https?:\/\/[^\s"'<>\]\)]+/i);
+  const candidate = (mdMatch ? mdMatch[0] : raw.replace(/^[\[\(<"'\s]+|[\]\)>"'\s]+$/g, "")).replace(/\/+$/, "");
+  const withProto = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+  let parsed;
+  try {
+    parsed = new URL(withProto);
+  } catch {
+    throw new Error("Invalid DARAJA_BASE_URL format. Use https://api.safaricom.co.ke or https://sandbox.safaricom.co.ke.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("DARAJA_BASE_URL must use https://.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "safaricom.co.ke" && !host.endsWith(".safaricom.co.ke")) {
+    throw new Error(`Unexpected Daraja host (${host}). Use https://api.safaricom.co.ke or https://sandbox.safaricom.co.ke.`);
+  }
+  return parsed.origin;
+}
+
 app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   const body = req.body || {};
-  ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
+  ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled", "visible_ussd_dialing"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
-    if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
+  ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries", "retry_delay_seconds"].forEach((k) => {
+    if (body[k] !== undefined && Number.isFinite(Number(body[k]))) {
+      let val = Number(body[k]);
+      if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim"].includes(k)) val = 1;
+      else if (k === "wake_lock_seconds") val = Math.max(10, Math.min(60, Math.round(val)));
+      else if (k === "max_retries") val = Math.max(0, Math.min(5, Math.round(val)));
+      else if (k === "retry_delay_seconds") val = Math.max(2, Math.min(30, Math.round(val)));
+      store.settings[k] = val;
+    }
   });
   ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
     if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
@@ -609,9 +638,10 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
     return sendError(res, 400, "Daraja credentials (CONSUMER_KEY / CONSUMER_SECRET) are not configured in environment secrets.");
   }
   try {
-    const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+    const baseUrl = normalizeDarajaBaseUrl(getEnvString("DARAJA_BASE_URL"));
+    const oauthUrl = `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`;
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
-    const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+    const response = await fetch(oauthUrl, {
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));
@@ -626,11 +656,27 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
       token_status: "active",
       environment,
       expires_in: expiresIn,
+      oauth_url: oauthUrl,
       message: `Daraja OAuth token active (${environment}, expires in ${expiresIn}s).`
     });
   } catch (err) {
     sendError(res, 400, err.message);
   }
+});
+
+app.post("/api/admin/orders/clear", authenticate, requireAdmin, (req, res) => {
+  const scope = String(req.body?.scope || "").trim().toLowerCase();
+  const before = store.orders.length;
+  if (scope === "queued") {
+    store.orders = store.orders.filter((o) => !["queued", "dialing"].includes(o.status));
+  } else if (scope === "failed_review") {
+    store.orders = store.orders.filter((o) => !["failed", "manual_review"].includes(o.status));
+  } else {
+    return sendError(res, 400, "Invalid clear scope. Use 'queued' or 'failed_review'.");
+  }
+  const removed = Math.max(0, before - store.orders.length);
+  logSync(null, "admin-console", "admin_action", "synced", `Cleared ${removed} ${scope === "queued" ? "queued/pending" : "failed/needs review"} order row(s)`);
+  res.json({ status: "OK", scope, removed });
 });
 
 app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {

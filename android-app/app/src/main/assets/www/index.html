@@ -806,7 +806,11 @@
             <h2 class="page-title">Orders & Sync Ledger</h2>
             <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SQLite and Cloudflare D1.</p>
           </div>
-          <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-danger btn-sm" id="ordersClearQueuedBtn">Clear Queued / Pending</button>
+            <button type="button" class="btn btn-danger btn-sm" id="ordersClearFailedBtn">Clear Failed / Needs Review</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportCsvBtn">Export CSV</button>
+          </div>
         </div>
 
         <div class="glass panel panel-flush">
@@ -1018,7 +1022,11 @@
             <h2 class="page-title">Settings & Redmi 14C Keep-Alive</h2>
             <p class="page-sub">Appearance, USSD routing defaults, Route B hook, Daraja check, and 7-item HyperOS checklist.</p>
           </div>
-          <button type="button" class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="health-item-val ok" id="healthDb" style="font-size:12px; font-weight:600; padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:var(--surface-2);">D1 Connected (scanfordzion_db)</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="checkDarajaBtn">Test Daraja OAuth</button>
+            <button type="button" class="btn btn-danger btn-sm" id="settingsLogoutBtn">Sign out</button>
+          </div>
         </div>
 
         <div id="darajaResultBanner" class="banner hidden" style="margin-bottom:16px;" role="status" aria-live="polite"></div>
@@ -1063,6 +1071,14 @@
                 <div class="setting-desc">Disabled by default. Future fulfillWithAggregator(order) hook on Android.</div>
               </div>
               <button type="button" class="switch" id="setRouteB" role="switch" aria-checked="false"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Visible USSD dialing</div>
+                <div class="setting-desc">Keep carrier USSD popups visible (never hide dialogs) and allow visible SIM 1 dialer fallback on final retry.</div>
+              </div>
+              <button type="button" class="switch" id="setVisibleUssd" role="switch" aria-checked="true"></button>
             </div>
 
             <div class="exec-line-bar" style="margin-top:14px;">
@@ -1120,6 +1136,10 @@
                 <label for="setMaxRetries">Auto-retry limit</label>
                 <input id="setMaxRetries" class="input mono" type="number" min="0" max="5" value="2">
               </div>
+              <div class="field">
+                <label for="setRetryDelaySec">Step / retry delay (seconds)</label>
+                <input id="setRetryDelaySec" class="input mono" type="number" min="2" max="30" value="4">
+              </div>
             </div>
 
             <div style="margin-top:16px; display:flex; justify-content:flex-end;">
@@ -1144,8 +1164,9 @@
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" id="refreshSmsHistoryBtn">Refresh</button>
-              <button type="button" class="btn btn-danger btn-sm" id="clearSmsHistoryBtn">Clear History</button>
-              <button type="button" class="btn btn-danger btn-sm" id="settingsLogoutBtn">Sign out</button>
+              <button type="button" class="btn btn-danger btn-sm" id="settingsClearQueuedBtn">Clear Queued / Pending</button>
+              <button type="button" class="btn btn-danger btn-sm" id="settingsClearFailedBtn">Clear Failed / Needs Review</button>
+              <button type="button" class="btn btn-danger btn-sm" id="clearSmsHistoryBtn">Clear SMS History</button>
             </div>
           </div>
           <div class="table-wrap" style="margin-top:10px;">
@@ -1356,6 +1377,21 @@
     <div class="modal-foot">
       <button type="button" class="btn btn-secondary" id="cancelDeleteModalBtn">Cancel</button>
       <button type="button" class="btn btn-danger" id="confirmDeleteOfferBtn">Delete offer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Reusable Action Confirmation Modal (Clear Queued / Failed / SMS History) -->
+<div id="confirmActionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmActionTitle">
+  <div class="modal glass">
+    <div class="modal-head">
+      <h3 id="confirmActionTitle">Confirm Action</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="closeConfirmActionBtn">Close</button>
+    </div>
+    <p class="page-sub" id="confirmActionMessage" style="margin-bottom:14px;"></p>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" id="cancelConfirmActionBtn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="submitConfirmActionBtn">Confirm</button>
     </div>
   </div>
 </div>
@@ -2243,6 +2279,14 @@
     document.getElementById("setSmsParse").setAttribute("aria-checked", String(Boolean(s.sms_auto_parse_enabled)));
     document.getElementById("setAccessFallback").setAttribute("aria-checked", String(Boolean(s.accessibility_fallback_enabled)));
     document.getElementById("setRouteB").setAttribute("aria-checked", String(Boolean(s.aggregator_route_b_enabled)));
+    const bridgeVisible = (window.AndroidBridge && typeof window.AndroidBridge.isVisibleUssdDialing === "function")
+      ? Boolean(window.AndroidBridge.isVisibleUssdDialing())
+      : true;
+    const bridgeRetryDelay = (window.AndroidBridge && typeof window.AndroidBridge.getRetryDelaySeconds === "function")
+      ? Number(window.AndroidBridge.getRetryDelaySeconds())
+      : 0;
+    const visEl = document.getElementById("setVisibleUssd");
+    if (visEl) visEl.setAttribute("aria-checked", String(s.visible_ussd_dialing !== undefined ? Boolean(s.visible_ussd_dialing) : bridgeVisible));
     const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
       ? Number(window.AndroidBridge.getPreferredSimSlot())
       : 0;
@@ -2260,6 +2304,8 @@
     document.getElementById("setSimTunukiwa").value = "1";
     document.getElementById("setWakeLock").value = String(s.wake_lock_seconds || 25);
     document.getElementById("setMaxRetries").value = String(s.max_retries ?? 2);
+    const delayEl = document.getElementById("setRetryDelaySec");
+    if (delayEl) delayEl.value = String(s.retry_delay_seconds || bridgeRetryDelay || 4);
 
     const clEl = document.getElementById("keepAliveChecklist");
     clEl.innerHTML = REDMI_CHECKLIST.map((item) => {
@@ -2563,41 +2609,112 @@
     });
   }
 
-  const _clearSmsBtn = document.getElementById("clearSmsHistoryBtn");
-  let clearSmsConfirmUntil = 0;
-  if (_clearSmsBtn) {
-    _clearSmsBtn.addEventListener("click", () => {
-      if (!window.AndroidBridge || typeof window.AndroidBridge.clearSmsInboxHistory !== "function") {
-        toast("SMS history clearing runs inside the Android APK.", "ok");
-        return;
-      }
-      const now = Date.now();
-      if (now > clearSmsConfirmUntil) {
-        clearSmsConfirmUntil = now + 4000;
-        _clearSmsBtn.textContent = "Tap again to clear";
-        setTimeout(() => {
-          if (Date.now() >= clearSmsConfirmUntil) _clearSmsBtn.textContent = "Clear History";
-        }, 4100);
-        return;
-      }
-      clearSmsConfirmUntil = 0;
-      _clearSmsBtn.textContent = "Clear History";
-      const removed = window.AndroidBridge.clearSmsInboxHistory();
-      renderSmsInboxHistory();
-      toast(`Cleared ${removed} raw SMS record(s).`, "ok");
+  let pendingConfirmFn = null;
+  function closeConfirmModal() {
+    pendingConfirmFn = null;
+    const modal = document.getElementById("confirmActionModal");
+    if (modal) modal.classList.add("hidden");
+  }
+  function openConfirmModal({ title, message, confirmText = "Confirm", onConfirm }) {
+    const modal = document.getElementById("confirmActionModal");
+    const titleEl = document.getElementById("confirmActionTitle");
+    const msgEl = document.getElementById("confirmActionMessage");
+    const btnEl = document.getElementById("submitConfirmActionBtn");
+    if (!modal || !titleEl || !msgEl || !btnEl) return;
+    titleEl.textContent = title || "Confirm Action";
+    msgEl.textContent = message || "Are you sure?";
+    btnEl.textContent = confirmText;
+    pendingConfirmFn = typeof onConfirm === "function" ? onConfirm : null;
+    modal.classList.remove("hidden");
+  }
+  const _closeConfirmBtn = document.getElementById("closeConfirmActionBtn");
+  const _cancelConfirmBtn = document.getElementById("cancelConfirmActionBtn");
+  const _submitConfirmBtn = document.getElementById("submitConfirmActionBtn");
+  if (_closeConfirmBtn) _closeConfirmBtn.addEventListener("click", closeConfirmModal);
+  if (_cancelConfirmBtn) _cancelConfirmBtn.addEventListener("click", closeConfirmModal);
+  if (_submitConfirmBtn) {
+    _submitConfirmBtn.addEventListener("click", async () => {
+      const fn = pendingConfirmFn;
+      closeConfirmModal();
+      if (fn) await fn();
     });
   }
 
-  const _topRefreshBtn = document.getElementById("refreshBtn");
-  if (_topRefreshBtn) {
-    _topRefreshBtn.addEventListener("click", async () => {
-      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
-        try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
-      }
+  async function executeClearOrders(scope, label) {
+    let localRemoved = 0;
+    let cloudRemoved = 0;
+    if (window.AndroidBridge) {
+      try {
+        if (scope === "queued" && typeof window.AndroidBridge.clearQueuedOrders === "function") {
+          localRemoved = Number(window.AndroidBridge.clearQueuedOrders() || 0);
+        } else if (scope === "failed_review" && typeof window.AndroidBridge.clearFailedReviewOrders === "function") {
+          localRemoved = Number(window.AndroidBridge.clearFailedReviewOrders() || 0);
+        }
+      } catch { /* continue clearing cloud */ }
+    }
+    try {
+      const res = await api("/api/admin/orders/clear", {
+        method: "POST",
+        body: JSON.stringify({ scope })
+      });
+      cloudRemoved = Number(res.removed || 0);
       await refreshAll();
-      toast("Dashboard synced & *144# balance requested.");
+      toast(`Cleared ${label}: ${cloudRemoved} from D1${window.AndroidBridge ? ` · ${localRemoved} local` : ""}.`, "ok");
+    } catch (err) {
+      await refreshAll().catch(() => {});
+      if (window.AndroidBridge && localRemoved > 0) {
+        toast(`Cleared ${localRemoved} local ${label} row(s). Cloud clear pending (${err.message}).`, "warn");
+      } else {
+        toast(`Failed to clear ${label}: ${err.message}`, "error");
+      }
+    }
+  }
+
+  function promptClearQueued() {
+    openConfirmModal({
+      title: "Clear Queued / Pending",
+      message: "Remove all stuck queued and dialing orders from the queue and D1? Fulfilled orders and the 31-offer catalog stay intact.",
+      confirmText: "Clear Queued / Pending",
+      onConfirm: () => executeClearOrders("queued", "queued/pending")
     });
   }
+
+  function promptClearFailedReview() {
+    openConfirmModal({
+      title: "Clear Failed / Needs Review",
+      message: "Remove all Failed and Needs Review orders from local SQLite and D1? Fulfilled orders and the 31-offer catalog stay intact.",
+      confirmText: "Clear Failed / Needs Review",
+      onConfirm: () => executeClearOrders("failed_review", "failed/needs review")
+    });
+  }
+
+  function promptClearSmsHistory() {
+    if (!window.AndroidBridge || typeof window.AndroidBridge.clearSmsInboxHistory !== "function") {
+      toast("Raw SMS history clearing runs inside the Android APK.", "ok");
+      return;
+    }
+    openConfirmModal({
+      title: "Clear SMS History",
+      message: "Delete all locally saved raw M-Pesa SMS records from sms_inbox_history on this phone? Fulfilled orders and D1 offers are not affected.",
+      confirmText: "Clear SMS History",
+      onConfirm: () => {
+        const removed = Number(window.AndroidBridge.clearSmsInboxHistory() || 0);
+        renderSmsInboxHistory();
+        toast(`Cleared ${removed} raw SMS record(s).`, "ok");
+      }
+    });
+  }
+
+  const _ordersClearQueuedBtn = document.getElementById("ordersClearQueuedBtn");
+  const _ordersClearFailedBtn = document.getElementById("ordersClearFailedBtn");
+  const _settingsClearQueuedBtn = document.getElementById("settingsClearQueuedBtn");
+  const _settingsClearFailedBtn = document.getElementById("settingsClearFailedBtn");
+  const _clearSmsBtn = document.getElementById("clearSmsHistoryBtn");
+  if (_ordersClearQueuedBtn) _ordersClearQueuedBtn.addEventListener("click", promptClearQueued);
+  if (_settingsClearQueuedBtn) _settingsClearQueuedBtn.addEventListener("click", promptClearQueued);
+  if (_ordersClearFailedBtn) _ordersClearFailedBtn.addEventListener("click", promptClearFailedReview);
+  if (_settingsClearFailedBtn) _settingsClearFailedBtn.addEventListener("click", promptClearFailedReview);
+  if (_clearSmsBtn) _clearSmsBtn.addEventListener("click", promptClearSmsHistory);
 
   document.querySelectorAll("[data-screen]").forEach((btn) => {
     btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-screen")));
@@ -3124,8 +3241,10 @@
   });
 
   // Settings switches & save
-  ["setSmsParse", "setAccessFallback", "setRouteB"].forEach((id) => {
-    document.getElementById(id).addEventListener("click", (e) => {
+  ["setSmsParse", "setAccessFallback", "setRouteB", "setVisibleUssd"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("click", (e) => {
       const cur = e.currentTarget.getAttribute("aria-checked") === "true";
       e.currentTarget.setAttribute("aria-checked", String(!cur));
     });
@@ -3133,39 +3252,57 @@
 
   document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
     try {
-      const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
+      const execSim = 1;
       const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
+      const maxRetries = Math.max(0, Math.min(5, Number(document.getElementById("setMaxRetries").value || 2)));
+      const retryDelaySec = Math.max(2, Math.min(30, Number(document.getElementById("setRetryDelaySec")?.value || 4)));
+      const visibleUssd = document.getElementById("setVisibleUssd")?.getAttribute("aria-checked") !== "false";
       const payload = {
         sms_auto_parse_enabled: document.getElementById("setSmsParse").getAttribute("aria-checked") === "true",
         accessibility_fallback_enabled: document.getElementById("setAccessFallback").getAttribute("aria-checked") === "true",
         aggregator_route_b_enabled: document.getElementById("setRouteB").getAttribute("aria-checked") === "true",
+        visible_ussd_dialing: visibleUssd,
         dialing_msisdn: dialMsisdn,
         preferred_sim_slot: execSim,
         ussd_execution_line_sim: execSim,
-        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + execSim),
-        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · " + dialMsisdn + " (SIM " + execSim + ")"),
-        active_sim_data: Number(document.getElementById("setSimData").value),
-        active_sim_tunukiwa: Number(document.getElementById("setSimTunukiwa").value),
+        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || "sub-1",
+        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · " + dialMsisdn + " (SIM 1)"),
+        active_sim_data: 1,
+        active_sim_tunukiwa: 1,
         wake_lock_seconds: Number(document.getElementById("setWakeLock").value),
-        max_retries: Number(document.getElementById("setMaxRetries").value)
+        max_retries: maxRetries,
+        retry_delay_seconds: retryDelaySec
       };
       if (window.AndroidBridge) {
         if (typeof window.AndroidBridge.setDialingMsisdn === "function") window.AndroidBridge.setDialingMsisdn(dialMsisdn);
         if (typeof window.AndroidBridge.setPreferredSimSlot === "function") window.AndroidBridge.setPreferredSimSlot(execSim);
+        if (typeof window.AndroidBridge.setMaxRetries === "function") window.AndroidBridge.setMaxRetries(maxRetries);
+        if (typeof window.AndroidBridge.setRetryDelaySeconds === "function") window.AndroidBridge.setRetryDelaySeconds(retryDelaySec);
+        if (typeof window.AndroidBridge.setVisibleUssdDialing === "function") window.AndroidBridge.setVisibleUssdDialing(visibleUssd);
       }
       const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify(payload) });
       state.settings = data.settings;
       if (state.overview) state.overview.settings = data.settings;
       renderOverview();
       renderOffers();
-      toast(`Saved · ${dialMsisdn} (SIM ${execSim})`, "ok");
+      toast(`Saved · ${dialMsisdn} (SIM 1 · ${retryDelaySec}s retry delay)`, "ok");
     } catch (err) {
       if (window.AndroidBridge) {
-        const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
         const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
-        state.settings = { ...(state.settings || {}), dialing_msisdn: dialMsisdn, preferred_sim_slot: execSim, ussd_execution_line_sim: execSim };
+        const maxRetries = Math.max(0, Math.min(5, Number(document.getElementById("setMaxRetries").value || 2)));
+        const retryDelaySec = Math.max(2, Math.min(30, Number(document.getElementById("setRetryDelaySec")?.value || 4)));
+        const visibleUssd = document.getElementById("setVisibleUssd")?.getAttribute("aria-checked") !== "false";
+        state.settings = {
+          ...(state.settings || {}),
+          dialing_msisdn: dialMsisdn,
+          preferred_sim_slot: 1,
+          ussd_execution_line_sim: 1,
+          max_retries: maxRetries,
+          retry_delay_seconds: retryDelaySec,
+          visible_ussd_dialing: visibleUssd
+        };
         syncExecutionLineUi();
-        toast(`Saved locally on phone · ${dialMsisdn} (SIM ${execSim})`, "ok");
+        toast(`Saved locally on phone · ${dialMsisdn} (SIM 1)`, "ok");
       } else {
         toast(err.message, "error");
       }
@@ -3192,7 +3329,8 @@
       setDarajaOAuthLiveLocal(true);
       if (state.overview) state.overview.daraja_oauth_live = true;
       renderOverview();
-      const msg = "✓ Daraja C2B: OAuth Live — " + (data.message || `Token active (${data.environment || "live"}).`) + " · Endpoint: " + targetUrl;
+      const oauthInfo = data.oauth_url ? (" · OAuth: " + data.oauth_url) : "";
+      const msg = "✓ Daraja C2B: OAuth Live — " + (data.message || `Token active (${data.environment || "live"}).`) + oauthInfo;
       setDarajaBanner(msg, "ok");
       toast("Daraja C2B: OAuth Live", "ok");
     } catch (err) {

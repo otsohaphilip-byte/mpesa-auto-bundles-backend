@@ -53,8 +53,30 @@ function getMpesaShortcode(env) {
   return getEnvString(env, "MPESA_SHORTCODE") || DEFAULT_SETTINGS.mpesa_shortcode;
 }
 
+function normalizeDarajaBaseUrl(rawValue) {
+  const raw = String(rawValue || "").trim();
+  if (!raw) return "https://sandbox.safaricom.co.ke";
+  const mdMatch = raw.match(/https?:\/\/[^\s"'<>\]\)]+/i);
+  const candidate = (mdMatch ? mdMatch[0] : raw.replace(/^[\[\(<"'\s]+|[\]\)>"'\s]+$/g, "")).replace(/\/+$/, "");
+  const withProto = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+  let parsed;
+  try {
+    parsed = new URL(withProto);
+  } catch {
+    throw new Error("Invalid DARAJA_BASE_URL format. Use https://api.safaricom.co.ke or https://sandbox.safaricom.co.ke.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("DARAJA_BASE_URL must use https://.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "safaricom.co.ke" && !host.endsWith(".safaricom.co.ke")) {
+    throw new Error(`Unexpected Daraja host (${host}). Use https://api.safaricom.co.ke or https://sandbox.safaricom.co.ke.`);
+  }
+  return parsed.origin;
+}
+
 function getDarajaBaseUrl(env) {
-  return (getEnvString(env, "DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
+  return normalizeDarajaBaseUrl(getEnvString(env, "DARAJA_BASE_URL"));
 }
 
 function getDarajaConsumerKey(env) {
@@ -668,9 +690,9 @@ async function loadSettingsMap(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM admin_settings").all();
   for (const row of results || []) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
-    if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].includes(row.key)) {
+    if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled", "visible_ussd_dialing"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
+    } else if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries", "retry_delay_seconds"].includes(row.key)) {
       out[row.key] = Number(row.value);
     } else {
       out[row.key] = row.value;
@@ -704,7 +726,8 @@ async function getDarajaAccessToken(env) {
   }
   const credentials = btoa(`${key}:${secret}`);
   const baseUrl = getDarajaBaseUrl(env);
-  const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+  const oauthUrl = `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`;
+  const response = await fetch(oauthUrl, {
     method: "GET",
     headers: { Authorization: `Basic ${credentials}` }
   });
@@ -716,7 +739,8 @@ async function getDarajaAccessToken(env) {
   return {
     access_token: data.access_token,
     expires_in: data.expires_in || "3599",
-    environment: baseUrl.includes("sandbox") ? "sandbox" : "production"
+    environment: baseUrl.includes("sandbox") ? "sandbox" : "production",
+    oauth_url: oauthUrl
   };
 }
 
@@ -1421,8 +1445,8 @@ async function handleApi(request, env, url) {
   if (path === "/api/admin/settings" && method === "PATCH") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
-    const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"];
-    const allowedNum = ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
+    const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled", "visible_ussd_dialing"];
+    const allowedNum = ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries", "retry_delay_seconds"];
     const allowedStr = ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"];
 
     for (const key of allowedBool) {
@@ -1432,7 +1456,12 @@ async function handleApi(request, env, url) {
     }
     for (const key of allowedNum) {
       if (body[key] !== undefined && Number.isFinite(Number(body[key]))) {
-        await setSetting(env, key, Number(body[key]));
+        let val = Number(body[key]);
+        if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim"].includes(key)) val = 1;
+        else if (key === "wake_lock_seconds") val = Math.max(10, Math.min(60, Math.round(val)));
+        else if (key === "max_retries") val = Math.max(0, Math.min(5, Math.round(val)));
+        else if (key === "retry_delay_seconds") val = Math.max(2, Math.min(30, Math.round(val)));
+        await setSetting(env, key, val);
       }
     }
     for (const key of allowedStr) {
@@ -1459,11 +1488,38 @@ async function handleApi(request, env, url) {
         token_status: "active",
         environment: tokenInfo.environment,
         expires_in: tokenInfo.expires_in,
+        oauth_url: tokenInfo.oauth_url,
         message: `Daraja OAuth token active (${tokenInfo.environment}, expires in ${tokenInfo.expires_in}s).`
       });
     } catch (err) {
       return sendError(request, env, 400, err.message);
     }
+  }
+
+  if (path === "/api/admin/orders/clear" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const scope = String(body?.scope || "").trim().toLowerCase();
+    let sql = "";
+    let label = "";
+    if (scope === "queued") {
+      sql = "DELETE FROM orders WHERE status IN ('queued', 'dialing')";
+      label = "queued/pending";
+    } else if (scope === "failed_review") {
+      sql = "DELETE FROM orders WHERE status IN ('failed', 'manual_review')";
+      label = "failed/needs review";
+    } else {
+      return sendError(request, env, 400, "Invalid clear scope. Use 'queued' or 'failed_review'.");
+    }
+    const result = await env.DB.prepare(sql).run();
+    const removed = Number(result?.meta?.changes || 0);
+    await logSyncEvent(env, {
+      deviceId: "admin-console",
+      direction: "admin_action",
+      syncState: "synced",
+      message: `Cleared ${removed} ${label} order row(s) from D1`
+    });
+    return jsonResponse(request, env, { status: "OK", scope, removed });
   }
 
   if (path === "/api/admin/overview" && method === "GET") {

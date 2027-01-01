@@ -507,7 +507,11 @@ class BingwaForegroundService : Service() {
             }
         }
         val effectiveSim = 1
-        val maxAttempts = (matched?.retryLimit ?: 2).coerceIn(1, MAX_RETRY_ATTEMPTS)
+        val configuredRetries = AutomationState.getMaxRetries(applicationContext)
+        val offerRetries = matched?.retryLimit ?: configuredRetries
+        val maxAttempts = (maxOf(configuredRetries, offerRetries) + 1).coerceIn(1, MAX_RETRY_ATTEMPTS)
+        val retryDelayMs = AutomationState.getRetryDelaySeconds(applicationContext) * 1000L
+        val visibleDialing = AutomationState.isVisibleUssdDialing(applicationContext)
         val simLock = simLocks[effectiveSim - 1]
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = acquireTimedUssdWakeLock(pm, "ScanfordZion::OrderWakeLock")
@@ -565,7 +569,7 @@ class BingwaForegroundService : Service() {
                         ussdCode = ussd,
                         simSlot = effectiveSim,
                         allowAccessibilityFallback = true,
-                        allowCallFallback = (attempt == maxAttempts),
+                        allowCallFallback = visibleDialing && (attempt == maxAttempts),
                         callback = object : UssdDispatcher.Callback {
                             override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                                 chanRef.set(channel)
@@ -627,7 +631,7 @@ class BingwaForegroundService : Service() {
                             "Attempt $attempt/$maxAttempts: $carrierText"
                         )
                         try {
-                            Thread.sleep(RETRY_COOLDOWN_MS * attempt)
+                            Thread.sleep(retryDelayMs)
                         } catch (_: InterruptedException) {
                             break
                         }
@@ -892,9 +896,9 @@ class BingwaForegroundService : Service() {
         const val LOCKED_SCREEN_WAKELOCK_MS = 10_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
         const val USSD_ATTEMPT_TIMEOUT_MS = 18_000L
-        const val RETRY_COOLDOWN_MS = 2_500L
-        const val INTER_DIAL_GAP_MS = 1_200L
-        const val MAX_RETRY_ATTEMPTS = 3
+        const val RETRY_COOLDOWN_MS = 4_000L
+        const val INTER_DIAL_GAP_MS = 1_500L
+        const val MAX_RETRY_ATTEMPTS = 6
         private val NON_RETRYABLE_PATTERNS = listOf(
             "invalid choice",
             "invalid input",

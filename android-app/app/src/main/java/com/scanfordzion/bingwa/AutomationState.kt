@@ -27,6 +27,9 @@ object AutomationState {
     private const val KEY_RECOVERY_REASON = "sms_recovery_reason"
     private const val KEY_DIALING_MSISDN = "dialing_msisdn"
     private const val KEY_PREFERRED_SIM_SLOT = "preferred_sim_slot"
+    private const val KEY_RETRY_DELAY_SEC = "retry_delay_seconds"
+    private const val KEY_VISIBLE_USSD_DIALING = "visible_ussd_dialing"
+    private const val KEY_MAX_RETRIES = "max_retries"
     private const val KEY_LAST_RESET_EPOCH = "last_history_reset_epoch"
     private const val KEY_APP_CACHE_EPOCH = "app_cache_epoch"
     const val APP_CACHE_EPOCH = "2027-01-v9"
@@ -72,6 +75,32 @@ object AutomationState {
     fun setPreferredSimSlot(context: Context, slot: Int): Boolean {
         prefs(context).edit().putInt(KEY_PREFERRED_SIM_SLOT, 1).apply()
         notifyUi(context, isRunning(context))
+        return true
+    }
+
+    fun getRetryDelaySeconds(context: Context): Int =
+        prefs(context).getInt(KEY_RETRY_DELAY_SEC, 4).coerceIn(2, 30)
+
+    fun setRetryDelaySeconds(context: Context, seconds: Int): Boolean {
+        val clamped = seconds.coerceIn(2, 30)
+        prefs(context).edit().putInt(KEY_RETRY_DELAY_SEC, clamped).apply()
+        return true
+    }
+
+    fun getMaxRetries(context: Context): Int =
+        prefs(context).getInt(KEY_MAX_RETRIES, 2).coerceIn(0, 5)
+
+    fun setMaxRetries(context: Context, retries: Int): Boolean {
+        val clamped = retries.coerceIn(0, 5)
+        prefs(context).edit().putInt(KEY_MAX_RETRIES, clamped).apply()
+        return true
+    }
+
+    fun isVisibleUssdDialing(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VISIBLE_USSD_DIALING, true)
+
+    fun setVisibleUssdDialing(context: Context, visible: Boolean): Boolean {
+        prefs(context).edit().putBoolean(KEY_VISIBLE_USSD_DIALING, visible).apply()
         return true
     }
 

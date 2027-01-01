@@ -812,6 +812,41 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun clearSmsInboxHistory(): Int = db.clearSmsInboxHistory()
+
+        @JavascriptInterface
+        fun clearQueuedOrders(): Int {
+            val removed = db.clearQueuedOrders()
+            AutomationState.notifyUi(applicationContext)
+            return removed
+        }
+
+        @JavascriptInterface
+        fun clearFailedReviewOrders(): Int {
+            val removed = db.clearFailedReviewOrders()
+            AutomationState.notifyUi(applicationContext)
+            return removed
+        }
+
+        @JavascriptInterface
+        fun getRetryDelaySeconds(): Int = AutomationState.getRetryDelaySeconds(applicationContext)
+
+        @JavascriptInterface
+        fun setRetryDelaySeconds(seconds: Int): Boolean =
+            AutomationState.setRetryDelaySeconds(applicationContext, seconds)
+
+        @JavascriptInterface
+        fun getMaxRetries(): Int = AutomationState.getMaxRetries(applicationContext)
+
+        @JavascriptInterface
+        fun setMaxRetries(retries: Int): Boolean =
+            AutomationState.setMaxRetries(applicationContext, retries)
+
+        @JavascriptInterface
+        fun isVisibleUssdDialing(): Boolean = AutomationState.isVisibleUssdDialing(applicationContext)
+
+        @JavascriptInterface
+        fun setVisibleUssdDialing(visible: Boolean): Boolean =
+            AutomationState.setVisibleUssdDialing(applicationContext, visible)
     }
 
     companion object {

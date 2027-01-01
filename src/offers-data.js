@@ -21,5 +21,7 @@ export const DEFAULT_SETTINGS = {
   aggregator_route_b_enabled: false,
   sms_auto_parse_enabled: true,
   wake_lock_seconds: 25,
-  max_retries: 2
+  max_retries: 2,
+  retry_delay_seconds: 4,
+  visible_ussd_dialing: true
 };
