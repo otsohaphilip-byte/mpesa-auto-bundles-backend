@@ -1,84 +1,63 @@
 #!/usr/bin/env node
 /**
- * Fail-closed, non-destructive D1 baseline reconciliation runner for `scanfordzion_db`.
+ * Strict, read-only D1 reconciliation audit & report for `scanfordzion_db`.
  *
  * Usage:
- *   node scripts/reconcile-d1-baseline.js          # Read-only verification & plan (default)
- *   node scripts/reconcile-d1-baseline.js --apply  # Backup -> apply missing additive DDL -> re-verify -> record 0001-0010 (leave 0011 pending)
+ *   node scripts/reconcile-d1-baseline.js            # Read-only reconciliation report (only permitted mode)
+ *   node scripts/reconcile-d1-baseline.js --json     # Emit full JSON report to stdout
+ *   node scripts/reconcile-d1-baseline.js --dry-run  # Same read-only reconciliation report
  *
- * Safety guarantees:
- * - Never executes migrations 0002, 0008, 0009, or 0010.
- * - Never executes DELETE, DROP TABLE, TRUNCATE, UPDATE, REPLACE INTO, or sqlite_sequence resets.
- * - Never writes or alters `history_reset_epoch`.
- * - Never silently skips or mutates `offers.sim_slot` / `offers.sim` or overwrites existing `admin_settings`.
- * - Records 0001-0010 in `d1_migrations` ONLY AFTER live verification confirms EVERY required
- *   non-destructive baseline effect for 0001-0010 (including 0006 SIM 1 lock) is already satisfied.
- * - Verifies pre-run and post-run row counts match identically across all business tables,
- *   including `dedup_transids`.
+ * Production-safety guarantees:
+ * - Strictly READ-ONLY: only `SELECT` and read-only `PRAGMA` queries are permitted.
+ * - NEVER inserts into `d1_migrations`.
+ * - NEVER records, executes, or simulates completion of migrations
+ *   `0008_reset_history_and_replace_offers.sql`,
+ *   `0009_clean_slate_and_exact_offers.sql`, or
+ *   `0010_replace_exact_31_offers.sql`.
+ * - Rejects `--apply` and any other write flags immediately (fail closed).
+ * - Never modifies, deletes, replaces, resets, or renames offers, orders, sync logs,
+ *   C2B confirmations, deduplication records (`dedup_keys`, `dedup_transids`), or admin settings.
+ * - Compares all 31 expected offers field-by-field verbatim; suffixed offer codes are
+ *   NEVER treated as equivalent matches.
+ * - Verifies migration 0006 SIM 1 settings and offers assignment strictly without mutating values.
+ * - Verifies all 6 business-table row counts (including `dedup_transids`) before and after the audit.
  */
 
 const { spawnSync } = require("child_process");
-const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
 const WRANGLER_VERSION = "3.114.17";
 const DB_NAME = "scanfordzion_db";
 const EXPECTED_DB_ID = "b69f24a9-4379-46df-9499-b4cc8e02353a";
-const APPLY = process.argv.includes("--apply");
+const DEFAULT_EXPECTED_CATALOGUE_PATH = path.join(
+  __dirname,
+  "..",
+  "migrations",
+  "0010_replace_exact_31_offers.sql"
+);
 
-const FORBIDDEN_SQL = /\b(DELETE|DROP\s+TABLE|TRUNCATE|UPDATE|sqlite_sequence|history_reset_epoch|REPLACE\s+INTO)\b/i;
+const DISALLOWED_WRITE_FLAGS = new Set([
+  "--apply",
+  "--write",
+  "--execute",
+  "--record",
+  "--force",
+  "--migrate",
+  "--seed",
+  "--reset"
+]);
 
-const BUSINESS_TABLES = [
-  "offers",
-  "orders",
-  "sync_logs",
-  "c2b_confirmations",
-  "dedup_keys",
-  "dedup_transids"
-];
+// Migrations that are destructive and MUST NEVER be executed or recorded as applied.
+const NEVER_RECORD_MIGRATIONS = Object.freeze([
+  "0008_reset_history_and_replace_offers.sql",
+  "0009_clean_slate_and_exact_offers.sql",
+  "0010_replace_exact_31_offers.sql"
+]);
 
-const CORE_TABLES = [
-  "d1_migrations",
-  "admin_settings",
-  "resellers",
-  "reseller_credentials",
-  ...BUSINESS_TABLES
-];
+const NEVER_RECORD_SET = new Set(NEVER_RECORD_MIGRATIONS);
 
-// Required exact values from 0006_single_sim_lock.sql (SIM 1 / sub-1 / 0181678731).
-const SIM_0006_REQUIRED_SETTINGS = [
-  ["active_sim_data", "1"],
-  ["active_sim_tunukiwa", "1"],
-  ["ussd_execution_line_sim", "1"],
-  ["ussd_execution_line_sub_id", "sub-1"],
-  ["ussd_execution_line_label", "SIM 1 (0181678731)"],
-  ["dialing_line_phone", "0181678731"]
-];
-
-// Safe INSERT OR IGNORE defaults (never overwrites existing values).
-const SIM_SETTINGS_DEFAULTS = [
-  ...SIM_0006_REQUIRED_SETTINGS,
-  ["dialing_msisdn", "0181678731"]
-];
-
-const DEDUP_KEYS_COLUMNS = [
-  "trans_id",
-  "source",
-  "amount",
-  "customer_phone",
-  "first_seen_at",
-  "last_seen_at",
-  "hit_count"
-];
-
-const DEDUP_TRANSIDS_COLUMNS = [
-  "trans_id",
-  "source",
-  "created_at"
-];
-
-const BASELINE_MIGRATIONS_TO_RECORD = [
+const ALL_MIGRATIONS = Object.freeze([
   "0001_init.sql",
   "0002_seed_offers.sql",
   "0003_execution_lines.sql",
@@ -88,14 +67,176 @@ const BASELINE_MIGRATIONS_TO_RECORD = [
   "0007_ussd_response.sql",
   "0008_reset_history_and_replace_offers.sql",
   "0009_clean_slate_and_exact_offers.sql",
-  "0010_replace_exact_31_offers.sql"
-];
+  "0010_replace_exact_31_offers.sql",
+  "0011_d1_single_source_of_truth.sql"
+]);
+
+// This script NEVER records any migration into d1_migrations.
+const RECORDABLE_MIGRATIONS = Object.freeze([]);
+
+const FORBIDDEN_SQL = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|REPLACE|UPSERT|MERGE|ATTACH|DETACH|VACUUM|REINDEX|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ANALYZE|GRANT|REVOKE)\b/i;
+const READ_ONLY_SQL_START = /^(SELECT|PRAGMA)\b/i;
+const PRAGMA_WRITE_RE = /^PRAGMA\s+[a-zA-Z_][a-zA-Z0-9_]*\s*=/i;
+const ALLOWED_PRAGMAS = new Set(["table_info", "index_list", "index_info"]);
+
+const BUSINESS_TABLES = Object.freeze([
+  "offers",
+  "orders",
+  "sync_logs",
+  "c2b_confirmations",
+  "dedup_keys",
+  "dedup_transids"
+]);
+
+const CORE_TABLES = Object.freeze([
+  "d1_migrations",
+  "admin_settings",
+  "resellers",
+  "reseller_credentials",
+  ...BUSINESS_TABLES
+]);
+
+const INIT_0001_TABLES = Object.freeze([
+  "admin_settings",
+  "resellers",
+  "reseller_credentials",
+  "offers",
+  "c2b_confirmations",
+  "orders",
+  "sync_logs"
+]);
+
+const INIT_0001_INDEXES = Object.freeze([
+  { table: "orders", name: "idx_orders_status" },
+  { table: "orders", name: "idx_orders_msisdn" },
+  { table: "orders", name: "idx_orders_created_at" },
+  { table: "sync_logs", name: "idx_sync_logs_trans_id" },
+  { table: "sync_logs", name: "idx_sync_logs_created_at" }
+]);
+
+const INIT_0001_ADMIN_KEYS = Object.freeze([
+  "master_enabled",
+  "enterprise_name",
+  "mpesa_till",
+  "mpesa_shortcode",
+  "active_sim_data",
+  "active_sim_tunukiwa",
+  "accessibility_fallback_enabled",
+  "aggregator_route_b_enabled",
+  "sms_auto_parse_enabled",
+  "wake_lock_seconds",
+  "max_retries"
+]);
+
+const DEDUP_KEYS_COLUMNS = Object.freeze([
+  "trans_id",
+  "source",
+  "amount",
+  "customer_phone",
+  "first_seen_at",
+  "last_seen_at",
+  "hit_count"
+]);
+
+const DEDUP_TRANSIDS_COLUMNS = Object.freeze([
+  "trans_id",
+  "source",
+  "created_at"
+]);
+
+// Required exact key-value pairs from 0006_single_sim_lock.sql (SIM 1 / sub-1 / 0181678731).
+const SIM_0006_REQUIRED_SETTINGS = Object.freeze([
+  ["active_sim_data", "1"],
+  ["active_sim_tunukiwa", "1"],
+  ["ussd_execution_line_sim", "1"],
+  ["ussd_execution_line_sub_id", "sub-1"],
+  ["ussd_execution_line_label", "SIM 1 (0181678731)"],
+  ["dialing_line_phone", "0181678731"]
+]);
+
+// Exact 0005 settings from 0005_dedup_transids.sql.
+const SETTINGS_0005_REQUIRED = Object.freeze([
+  ["dialing_line_phone", "0181678731"],
+  ["ussd_execution_line_label", "SIM 1 (0181678731)"]
+]);
+
+// All 11 required fields compared verbatim for every offer.
+const OFFER_COMPARISON_FIELDS = Object.freeze([
+  "code",
+  "name",
+  "category",
+  "price",
+  "agent_kes",
+  "ussd_code",
+  "time_window",
+  "sim_slot",
+  "validity",
+  "active",
+  "approval_status"
+]);
+
+// Legacy 0002 seed offer codes (distinct from 0008-0010 verbatim catalogue).
+const LEGACY_0002_CODES = Object.freeze([
+  "BF_DATA_1GB_1H", "BF_DATA_250MB_24H", "BF_DATA_1GB_24H", "BF_DATA_1_5GB_3H",
+  "BF_DATA_1_25GB_MID", "BF_DATA_2GB_24H", "BF_DATA_2_5GB_7D", "BF_DATA_6GB_7D",
+  "BF_DATA_1GB_NIGHT", "BF_DATA_3GB_EVE", "BF_TUN_1GB_DAY", "BF_TUN_2GB_DAY",
+  "BF_TUN_500MB_SMS", "BF_TUN_1_5GB_MIN", "BF_TUN_3_5GB_WK", "BF_TUN_2GB_NIGHT",
+  "BF_TUN_5GB_WKND", "BF_TUN_10GB_MO", "BF_SMS_20_DAY", "BF_SMS_200_DAY",
+  "BF_SMS_100_WK", "BF_SMS_1000_WK", "BF_SMS_1500_MO", "BF_SMS_3500_MO",
+  "BF_MIN_45_3H", "BF_MIN_50_MID", "BF_MIN_150_DAY", "BF_MIN_300_WK",
+  "BF_MIN_800_MO", "BF_MIN_100_EVE", "BF_MIN_1500_MO"
+]);
 
 function redact(text) {
   return String(text || "")
     .replace(/(Bearer\s+)[^\s"']+/gi, "$1[REDACTED]")
     .replace(/("authorization"\s*:\s*")[^"]+"/gi, '$1[REDACTED]"')
     .replace(/(CLOUDFLARE_API_TOKEN=)[^\s]+/g, "$1[REDACTED]");
+}
+
+function assertReadOnlyCliArgs(argv) {
+  for (const arg of argv) {
+    if (DISALLOWED_WRITE_FLAGS.has(arg) || arg.startsWith("--apply=")) {
+      throw new Error(
+        `ABORTED: Flag "${arg}" is disabled. This script is strictly read-only, never executes migrations or DDL/DML, and never records 0001-0010 in d1_migrations.`
+      );
+    }
+  }
+}
+
+function assertReadOnlySql(sql) {
+  if (typeof sql !== "string") {
+    throw new Error("ABORTED: SQL must be a string.");
+  }
+  const trimmed = sql.trim();
+  if (!trimmed) {
+    throw new Error("ABORTED: Empty SQL statement.");
+  }
+  // Allow at most a single trailing semicolon; reject multi-statement chains.
+  const withoutTrailingSemi = trimmed.endsWith(";") ? trimmed.slice(0, -1).trim() : trimmed;
+  if (withoutTrailingSemi.includes(";")) {
+    throw new Error(`ABORTED: Refusing multi-statement SQL: ${sql}`);
+  }
+  if (/--|\/\*/.test(withoutTrailingSemi)) {
+    throw new Error(`ABORTED: Refusing SQL containing comments: ${sql}`);
+  }
+  if (!READ_ONLY_SQL_START.test(withoutTrailingSemi)) {
+    throw new Error(`ABORTED: Only read-only SELECT/PRAGMA statements are allowed: ${sql}`);
+  }
+  if (PRAGMA_WRITE_RE.test(withoutTrailingSemi)) {
+    throw new Error(`ABORTED: Refusing mutating PRAGMA statement: ${sql}`);
+  }
+  if (/^PRAGMA\b/i.test(withoutTrailingSemi)) {
+    const m = withoutTrailingSemi.match(/^PRAGMA\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\)$/i);
+    if (!m || !ALLOWED_PRAGMAS.has(m[1].toLowerCase())) {
+      throw new Error(`ABORTED: Refusing non-allowlisted PRAGMA statement: ${sql}`);
+    }
+    return withoutTrailingSemi + ";";
+  }
+  if (FORBIDDEN_SQL.test(withoutTrailingSemi)) {
+    throw new Error(`ABORTED: Refusing forbidden SQL keyword in read-only query: ${sql}`);
+  }
+  return withoutTrailingSemi + ";";
 }
 
 function assertConfigAndEnv() {
@@ -109,54 +250,298 @@ function assertConfigAndEnv() {
   }
 }
 
-function runWrangler(args, allowFail = false) {
+function runWranglerReadOnly(args) {
   const res = spawnSync(
     "npx",
     ["--yes", `wrangler@${WRANGLER_VERSION}`, ...args],
     { encoding: "utf8", env: process.env }
   );
-  if (res.status !== 0 && !allowFail) {
-    throw new Error(`wrangler ${args.join(" ")} failed (exit ${res.status}):\n${redact(res.stderr || res.stdout)}`);
+  if (res.status !== 0) {
+    throw new Error(
+      `wrangler ${args.join(" ")} failed (exit ${res.status}):\n${redact(res.stderr || res.stdout)}`
+    );
   }
   return res;
 }
 
-function queryD1(sql) {
-  const res = runWrangler(["d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", sql]);
-  const parsed = JSON.parse(res.stdout);
-  const first = Array.isArray(parsed) ? parsed[0] : parsed;
-  return (first && Array.isArray(first.results)) ? first.results : [];
+function createWranglerQueryExecutor() {
+  return function queryD1(sql) {
+    const safeSql = assertReadOnlySql(sql);
+    const res = runWranglerReadOnly([
+      "d1",
+      "execute",
+      DB_NAME,
+      "--remote",
+      "--config",
+      "wrangler.jsonc",
+      "--json",
+      "--command",
+      safeSql
+    ]);
+    const parsed = JSON.parse(res.stdout);
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    return first && Array.isArray(first.results) ? first.results : [];
+  };
 }
 
-function execSafeSql(sql) {
-  if (FORBIDDEN_SQL.test(sql)) {
-    throw new Error(`ABORTED: Refusing forbidden SQL statement: ${sql}`);
+/**
+ * Parse the 31 expected offer rows verbatim from migrations/0010_replace_exact_31_offers.sql
+ * without executing any SQL.
+ */
+function parseSqlTupleValues(tupleStr) {
+  const values = [];
+  let i = 0;
+  const n = tupleStr.length;
+  while (i < n) {
+    while (i < n && /\s/.test(tupleStr[i])) i++;
+    if (i >= n) break;
+    if (tupleStr[i] === "'") {
+      i++;
+      let s = "";
+      while (i < n) {
+        if (tupleStr[i] === "'" && tupleStr[i + 1] === "'") {
+          s += "'";
+          i += 2;
+        } else if (tupleStr[i] === "'") {
+          i++;
+          break;
+        } else {
+          s += tupleStr[i];
+          i++;
+        }
+      }
+      values.push(s);
+    } else {
+      let start = i;
+      let depth = 0;
+      while (i < n) {
+        const ch = tupleStr[i];
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "," && depth === 0) break;
+        i++;
+      }
+      const raw = tupleStr.slice(start, i).trim();
+      if (/^-?\d+(\.\d+)?$/.test(raw)) {
+        values.push(Number(raw));
+      } else if (/^null$/i.test(raw)) {
+        values.push(null);
+      } else {
+        values.push(raw);
+      }
+    }
+    while (i < n && /\s/.test(tupleStr[i])) i++;
+    if (tupleStr[i] === ",") i++;
   }
-  return queryD1(sql);
+  return values;
 }
 
-function inspectState() {
-  const tableRows = queryD1("SELECT name FROM sqlite_master WHERE type = 'table';");
-  const tables = new Set(tableRows.map((r) => String(r.name || "").toLowerCase()));
+function parseExpectedOffersFromSqlText(sqlText) {
+  const offers = [];
+  const insertRe = /INSERT\s+INTO\s+offers\s*\(([^)]+)\)\s*VALUES\s*([\s\S]*?);/gi;
+  let match;
+  while ((match = insertRe.exec(sqlText)) !== null) {
+    const cols = match[1].split(",").map((c) => c.trim().toLowerCase());
+    const valuesBlock = match[2];
+    let i = 0;
+    while (i < valuesBlock.length) {
+      if (valuesBlock[i] === "(") {
+        let depth = 1;
+        let inQuote = false;
+        const start = i + 1;
+        i++;
+        while (i < valuesBlock.length && depth > 0) {
+          const ch = valuesBlock[i];
+          if (inQuote) {
+            if (ch === "'" && valuesBlock[i + 1] === "'") i += 2;
+            else {
+              if (ch === "'") inQuote = false;
+              i++;
+            }
+          } else {
+            if (ch === "'") inQuote = true;
+            else if (ch === "(") depth++;
+            else if (ch === ")") depth--;
+            i++;
+          }
+        }
+        const tupleStr = valuesBlock.slice(start, i - 1);
+        const vals = parseSqlTupleValues(tupleStr);
+        const row = {};
+        for (let c = 0; c < cols.length; c++) {
+          if (cols[c] !== "updated_at") {
+            row[cols[c]] = vals[c];
+          }
+        }
+        offers.push(row);
+      } else {
+        i++;
+      }
+    }
+  }
+  return offers;
+}
 
-  const getCols = (tbl) => tables.has(tbl)
-    ? new Set(queryD1(`PRAGMA table_info(${tbl});`).map((r) => String(r.name || "").toLowerCase()))
-    : new Set();
-  const getIdxs = (tbl) => tables.has(tbl)
-    ? new Set(queryD1(`PRAGMA index_list(${tbl});`).map((r) => String(r.name || "").toLowerCase()))
-    : new Set();
+function loadExpectedOffers(cataloguePath = DEFAULT_EXPECTED_CATALOGUE_PATH) {
+  const text = fs.readFileSync(cataloguePath, "utf8");
+  const offers = parseExpectedOffersFromSqlText(text);
+  if (offers.length !== 31) {
+    throw new Error(
+      `Expected exactly 31 offers in ${cataloguePath}, parsed ${offers.length}.`
+    );
+  }
+  return offers;
+}
 
-  const offersCols = getCols("offers");
-  const ordersCols = getCols("orders");
-  const syncLogsCols = getCols("sync_logs");
-  const dedupKeysCols = getCols("dedup_keys");
-  const dedupTransCols = getCols("dedup_transids");
-  const offersIdxs = getIdxs("offers");
-  const ordersIdxs = getIdxs("orders");
-  const syncLogsIdxs = getIdxs("sync_logs");
-  const dedupKeysIdxs = getIdxs("dedup_keys");
-  const dedupTransIdxs = getIdxs("dedup_transids");
+function normalizeLiveOfferRow(row) {
+  const price = row.price !== undefined ? row.price : row.agent_price;
+  const agentKes = row.agent_kes !== undefined ? row.agent_kes : row.safaricom_price;
+  const simSlot = row.sim_slot !== undefined ? row.sim_slot : row.sim;
+  return {
+    id: row.id ?? null,
+    code: row.code === null || row.code === undefined ? null : String(row.code),
+    name: row.name === null || row.name === undefined ? null : String(row.name),
+    category: row.category === null || row.category === undefined ? null : String(row.category),
+    price: price === null || price === undefined || price === "" ? null : Number(price),
+    agent_kes: agentKes === null || agentKes === undefined || agentKes === "" ? null : Number(agentKes),
+    ussd_code: row.ussd_code === null || row.ussd_code === undefined ? null : String(row.ussd_code),
+    time_window: row.time_window === null || row.time_window === undefined ? null : String(row.time_window),
+    sim_slot: simSlot === null || simSlot === undefined || simSlot === "" ? null : Number(simSlot),
+    validity: row.validity === null || row.validity === undefined ? null : String(row.validity),
+    active: row.active === null || row.active === undefined || row.active === "" ? null : Number(row.active),
+    approval_status:
+      row.approval_status === null || row.approval_status === undefined
+        ? null
+        : String(row.approval_status)
+  };
+}
 
+function fieldValuesEqual(field, expected, actual) {
+  if (field === "price" || field === "agent_kes" || field === "sim_slot" || field === "active") {
+    return (
+      typeof expected === "number" &&
+      typeof actual === "number" &&
+      Number.isFinite(expected) &&
+      Number.isFinite(actual) &&
+      expected === actual
+    );
+  }
+  return typeof expected === "string" && typeof actual === "string" && expected === actual;
+}
+
+/**
+ * Field-by-field comparison of live production offers against the exact 31-offer catalogue.
+ * Suffixed codes (e.g., DATA_1_5GB_3HRS_1 or DATA_1_5GB_3HRS_V2) are NEVER treated as matches.
+ */
+function compareOffersCatalogue(rawLiveOffers, rawExpectedOffers) {
+  if (!Array.isArray(rawLiveOffers)) {
+    return {
+      exactMatch: false,
+      expectedCount: rawExpectedOffers.length,
+      liveCount: null,
+      exactMatches: [],
+      missingExpected: rawExpectedOffers.map((o) => ({ code: o.code, name: o.name })),
+      unexpectedLive: [],
+      suffixedCandidates: [],
+      duplicateLiveCodes: [],
+      fieldMismatches: [],
+      error: "Live offers array unavailable (table missing or query failed)."
+    };
+  }
+
+  const expectedOffers = rawExpectedOffers.map(normalizeLiveOfferRow);
+  const liveOffers = rawLiveOffers.map(normalizeLiveOfferRow);
+
+  const expectedByCode = new Map();
+  for (const exp of expectedOffers) {
+    expectedByCode.set(exp.code, exp);
+  }
+
+  const liveByCode = new Map();
+  const duplicateLiveCodes = [];
+  for (const live of liveOffers) {
+    const key = live.code;
+    if (liveByCode.has(key)) {
+      if (!duplicateLiveCodes.includes(key)) duplicateLiveCodes.push(key);
+    } else {
+      liveByCode.set(key, live);
+    }
+  }
+
+  const exactMatches = [];
+  const missingExpected = [];
+  const fieldMismatches = [];
+
+  for (const exp of expectedOffers) {
+    const live = liveByCode.get(exp.code);
+    if (!live) {
+      missingExpected.push({ code: exp.code, name: exp.name, category: exp.category, price: exp.price });
+      continue;
+    }
+    const diffs = [];
+    for (const field of OFFER_COMPARISON_FIELDS) {
+      if (!fieldValuesEqual(field, exp[field], live[field])) {
+        diffs.push({ field, expected: exp[field], actual: live[field] });
+      }
+    }
+    if (diffs.length > 0) {
+      fieldMismatches.push({ code: exp.code, diffs });
+    } else if (!duplicateLiveCodes.includes(exp.code)) {
+      exactMatches.push(exp.code);
+    }
+  }
+
+  const unexpectedLive = [];
+  const suffixedCandidates = [];
+  for (const live of liveOffers) {
+    if (!expectedByCode.has(live.code)) {
+      unexpectedLive.push({
+        code: live.code,
+        name: live.name,
+        category: live.category,
+        price: live.price,
+        ussd_code: live.ussd_code
+      });
+      if (typeof live.code === "string") {
+        for (const expCode of expectedByCode.keys()) {
+          if (live.code.startsWith(expCode) && live.code !== expCode) {
+            suffixedCandidates.push({
+              liveCode: live.code,
+              expectedCode: expCode,
+              suffix: live.code.slice(expCode.length),
+              equivalent: false
+            });
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const exactMatch =
+    liveOffers.length === expectedOffers.length &&
+    exactMatches.length === expectedOffers.length &&
+    missingExpected.length === 0 &&
+    unexpectedLive.length === 0 &&
+    suffixedCandidates.length === 0 &&
+    duplicateLiveCodes.length === 0 &&
+    fieldMismatches.length === 0;
+
+  return {
+    exactMatch,
+    expectedCount: expectedOffers.length,
+    liveCount: liveOffers.length,
+    exactMatches,
+    missingExpected,
+    unexpectedLive,
+    suffixedCandidates,
+    duplicateLiveCodes,
+    fieldMismatches,
+    error: null
+  };
+}
+
+function inspectBusinessCounts(queryD1, tables) {
   const counts = {};
   for (const tbl of BUSINESS_TABLES) {
     if (tables.has(tbl)) {
@@ -166,14 +551,69 @@ function inspectState() {
       counts[tbl] = null;
     }
   }
+  return counts;
+}
+
+function inspectState(queryD1) {
+  const tableRows = queryD1("SELECT name FROM sqlite_master WHERE type = 'table';");
+  const tables = new Set(tableRows.map((r) => String(r.name || "").toLowerCase()));
+
+  const getCols = (tbl) =>
+    tables.has(tbl)
+      ? new Set(queryD1(`PRAGMA table_info(${tbl});`).map((r) => String(r.name || "").toLowerCase()))
+      : new Set();
+  const getIdxs = (tbl) =>
+    tables.has(tbl)
+      ? new Set(queryD1(`PRAGMA index_list(${tbl});`).map((r) => String(r.name || "").toLowerCase()))
+      : new Set();
+
+  const offersCols = getCols("offers");
+  const ordersCols = getCols("orders");
+  const syncLogsCols = getCols("sync_logs");
+  const dedupKeysCols = getCols("dedup_keys");
+  const dedupTransCols = getCols("dedup_transids");
+
+  const offersIdxs = getIdxs("offers");
+  const ordersIdxs = getIdxs("orders");
+  const syncLogsIdxs = getIdxs("sync_logs");
+  const dedupKeysIdxs = getIdxs("dedup_keys");
+  const dedupTransIdxs = getIdxs("dedup_transids");
+
+  const counts = inspectBusinessCounts(queryD1, tables);
 
   const offersSimCol = offersCols.has("sim_slot")
     ? "sim_slot"
-    : (offersCols.has("sim") ? "sim" : null);
+    : offersCols.has("sim")
+      ? "sim"
+      : null;
   let offersNonSim1Count = null;
   if (tables.has("offers") && offersSimCol) {
-    const r = queryD1(`SELECT COUNT(*) AS cnt FROM offers WHERE ${offersSimCol} != 1 OR ${offersSimCol} IS NULL;`);
+    const r = queryD1(
+      `SELECT COUNT(*) AS cnt FROM offers WHERE ${offersSimCol} != 1 OR ${offersSimCol} IS NULL;`
+    );
     offersNonSim1Count = Number(r[0]?.cnt ?? 0);
+  }
+
+  let liveOffers = null;
+  if (tables.has("offers")) {
+    const selectCols = [
+      "id",
+      "code",
+      "name",
+      "category",
+      offersCols.has("price") ? "price" : (offersCols.has("agent_price") ? "agent_price AS price" : "NULL AS price"),
+      offersCols.has("agent_kes") ? "agent_kes" : (offersCols.has("safaricom_price") ? "safaricom_price AS agent_kes" : "NULL AS agent_kes"),
+      "ussd_code",
+      "time_window",
+      offersCols.has("sim_slot") ? "sim_slot" : (offersCols.has("sim") ? "sim AS sim_slot" : "NULL AS sim_slot"),
+      "validity",
+      "active",
+      "approval_status"
+    ].filter((expr) => {
+      if (expr.includes(" AS ")) return true;
+      return offersCols.has(expr);
+    });
+    liveOffers = queryD1(`SELECT ${selectCols.join(", ")} FROM offers ORDER BY id;`);
   }
 
   const settingsMap = new Map();
@@ -185,7 +625,6 @@ function inspectState() {
   const resetEpoch = settingsMap.has("history_reset_epoch")
     ? settingsMap.get("history_reset_epoch")
     : null;
-  const settingKeys = new Set(settingsMap.keys());
 
   const appliedMigrations = tables.has("d1_migrations")
     ? queryD1("SELECT name FROM d1_migrations ORDER BY id;").map((r) => String(r.name || ""))
@@ -205,280 +644,516 @@ function inspectState() {
     dedupTransIdxs,
     offersSimCol,
     offersNonSim1Count,
+    liveOffers,
     counts,
     resetEpoch,
     settingsMap,
-    settingKeys,
     appliedMigrations
   };
-}
-
-function buildPlan(s) {
-  const statements = [];
-  const missingChecks = [];
-
-  if (!s.tables.has("d1_migrations")) {
-    missingChecks.push("table:d1_migrations");
-    statements.push(
-      "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);"
-    );
-  }
-
-  if (!s.tables.has("dedup_keys")) {
-    missingChecks.push("table:dedup_keys");
-    statements.push(
-      "CREATE TABLE IF NOT EXISTS dedup_keys (trans_id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'unknown', amount REAL, customer_phone TEXT, first_seen_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT NOT NULL DEFAULT (datetime('now')), hit_count INTEGER NOT NULL DEFAULT 1);"
-    );
-  }
-  if (!s.tables.has("dedup_transids")) {
-    missingChecks.push("table:dedup_transids");
-    statements.push(
-      "CREATE TABLE IF NOT EXISTS dedup_transids (trans_id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'unknown', created_at TEXT NOT NULL DEFAULT (datetime('now')));"
-    );
-  }
-
-  if (s.tables.has("orders") && !s.ordersCols.has("execution_line")) {
-    missingChecks.push("orders.execution_line");
-    statements.push("ALTER TABLE orders ADD COLUMN execution_line TEXT;");
-  }
-  if (s.tables.has("sync_logs") && !s.syncLogsCols.has("execution_line")) {
-    missingChecks.push("sync_logs.execution_line");
-    statements.push("ALTER TABLE sync_logs ADD COLUMN execution_line TEXT;");
-  }
-  if (s.tables.has("offers") && !s.offersCols.has("retry_limit")) {
-    missingChecks.push("offers.retry_limit");
-    statements.push("ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2;");
-  }
-  if (s.tables.has("orders") && !s.ordersCols.has("ussd_response")) {
-    missingChecks.push("orders.ussd_response");
-    statements.push("ALTER TABLE orders ADD COLUMN ussd_response TEXT;");
-  }
-
-  const indexChecks = [
-    [s.tables.has("orders") && !s.ordersIdxs.has("idx_orders_status"), "idx_orders_status", "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);"],
-    [s.tables.has("orders") && !s.ordersIdxs.has("idx_orders_msisdn"), "idx_orders_msisdn", "CREATE INDEX IF NOT EXISTS idx_orders_msisdn ON orders(customer_phone);"],
-    [s.tables.has("orders") && !s.ordersIdxs.has("idx_orders_created_at"), "idx_orders_created_at", "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);"],
-    [s.tables.has("sync_logs") && !s.syncLogsIdxs.has("idx_sync_logs_trans_id"), "idx_sync_logs_trans_id", "CREATE INDEX IF NOT EXISTS idx_sync_logs_trans_id ON sync_logs(trans_id);"],
-    [s.tables.has("sync_logs") && !s.syncLogsIdxs.has("idx_sync_logs_created_at"), "idx_sync_logs_created_at", "CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs(created_at DESC);"],
-    [!s.dedupKeysIdxs.has("idx_dedup_keys_first_seen"), "idx_dedup_keys_first_seen", "CREATE INDEX IF NOT EXISTS idx_dedup_keys_first_seen ON dedup_keys(first_seen_at DESC);"],
-    [!s.dedupTransIdxs.has("idx_dedup_transids_created_at"), "idx_dedup_transids_created_at", "CREATE INDEX IF NOT EXISTS idx_dedup_transids_created_at ON dedup_transids(created_at DESC);"]
-  ];
-  for (const [needed, label, sql] of indexChecks) {
-    if (needed) {
-      missingChecks.push(`index:${label}`);
-      statements.push(sql);
-    }
-  }
-
-  if (s.offersIdxs.has("idx_offers_active_price_window")) {
-    missingChecks.push("drop:idx_offers_active_price_window");
-    statements.push("DROP INDEX IF EXISTS idx_offers_active_price_window;");
-  }
-  const priceCol = s.offersCols.has("agent_price") ? "agent_price" : (s.offersCols.has("price") ? "price" : null);
-  if (priceCol && !s.offersIdxs.has("idx_offers_price_window_lookup")) {
-    missingChecks.push(`index:idx_offers_price_window_lookup(${priceCol})`);
-    statements.push(`CREATE INDEX IF NOT EXISTS idx_offers_price_window_lookup ON offers(${priceCol}, time_window);`);
-  }
-
-  const missingSettings = SIM_SETTINGS_DEFAULTS.filter(([k]) => !s.settingKeys.has(k));
-  if (missingSettings.length > 0) {
-    missingChecks.push(`admin_settings:${missingSettings.map(([k]) => k).join(",")}`);
-    const values = missingSettings.map(([k, v]) => `('${k}', '${v}')`).join(", ");
-    statements.push(`INSERT OR IGNORE INTO admin_settings (key, value) VALUES ${values};`);
-  }
-
-  return { statements, missingChecks };
-}
-
-function findPreWrite0006Blockers(s) {
-  const blockers = [];
-  if (!s.tables.has("offers")) {
-    blockers.push("missing table offers (cannot verify 0006 SIM 1 lock)");
-  } else if (!s.offersSimCol) {
-    blockers.push("offers table has neither sim_slot nor sim column (cannot verify 0006 SIM 1 lock)");
-  } else if (s.offersNonSim1Count === null) {
-    blockers.push("unable to verify offers SIM 1 lock count");
-  } else if (s.offersNonSim1Count > 0) {
-    blockers.push(
-      `0006 SIM 1 lock NOT satisfied: ${s.offersNonSim1Count} offer row(s) have ${s.offersSimCol} != 1 or NULL (refusing to silently update offers or mark 0006 applied)`
-    );
-  }
-
-  // Never overwrite existing admin_settings values silently — fail safely if any existing value differs.
-  for (const [k, expectedVal] of SIM_0006_REQUIRED_SETTINGS) {
-    if (s.settingsMap && s.settingsMap.has(k) && s.settingsMap.get(k) !== expectedVal) {
-      blockers.push(
-        `0006 SIM 1 setting mismatch: admin_settings.${k} is "${s.settingsMap.get(k)}", expected "${expectedVal}" (refusing to overwrite existing setting or mark 0006 applied)`
-      );
-    }
-  }
-  return blockers;
-}
-
-function verifyAllRequiredEffects(s) {
-  const failures = [];
-  for (const tbl of CORE_TABLES) {
-    if (!s.tables.has(tbl)) failures.push(`missing table ${tbl}`);
-  }
-  if ((s.counts.offers ?? 0) <= 0) {
-    failures.push("offers table has 0 rows (expected existing production offers; refusing to mark 0002/0008/0009/0010 applied)");
-  }
-  if (!s.offersCols.has("retry_limit")) failures.push("missing offers.retry_limit (0003)");
-  if (!s.ordersCols.has("execution_line")) failures.push("missing orders.execution_line (0003)");
-  if (!s.syncLogsCols.has("execution_line")) failures.push("missing sync_logs.execution_line (0003)");
-  if (!s.ordersCols.has("ussd_response")) failures.push("missing orders.ussd_response (0007)");
-
-  for (const col of DEDUP_KEYS_COLUMNS) {
-    if (s.dedupKeysCols && !s.dedupKeysCols.has(col)) failures.push(`missing dedup_keys.${col} (0004)`);
-  }
-  for (const col of DEDUP_TRANSIDS_COLUMNS) {
-    if (s.dedupTransCols && !s.dedupTransCols.has(col)) failures.push(`missing dedup_transids.${col} (0005)`);
-  }
-
-  if (!s.ordersIdxs.has("idx_orders_status")) failures.push("missing idx_orders_status (0001)");
-  if (!s.ordersIdxs.has("idx_orders_msisdn")) failures.push("missing idx_orders_msisdn (0001)");
-  if (!s.ordersIdxs.has("idx_orders_created_at")) failures.push("missing idx_orders_created_at (0001)");
-  if (!s.syncLogsIdxs.has("idx_sync_logs_trans_id")) failures.push("missing idx_sync_logs_trans_id (0001)");
-  if (!s.syncLogsIdxs.has("idx_sync_logs_created_at")) failures.push("missing idx_sync_logs_created_at (0001)");
-  if (!s.dedupKeysIdxs.has("idx_dedup_keys_first_seen")) failures.push("missing idx_dedup_keys_first_seen (0004)");
-  if (!s.dedupTransIdxs.has("idx_dedup_transids_created_at")) failures.push("missing idx_dedup_transids_created_at (0005)");
-  if (s.offersIdxs.has("idx_offers_active_price_window")) failures.push("legacy unique index idx_offers_active_price_window still present (0008-0010)");
-  if (!s.offersIdxs.has("idx_offers_price_window_lookup")) failures.push("missing idx_offers_price_window_lookup (0008-0010)");
-
-  // Strict 0006 verification: exact values on all 6 SIM 1 admin_settings + all offers locked to SIM 1.
-  for (const [k, expectedVal] of SIM_0006_REQUIRED_SETTINGS) {
-    if (!s.settingsMap || !s.settingsMap.has(k)) {
-      failures.push(`missing admin_settings.${k} (0006)`);
-    } else if (s.settingsMap.get(k) !== expectedVal) {
-      failures.push(`admin_settings.${k} is "${s.settingsMap.get(k)}", expected "${expectedVal}" (0006)`);
-    }
-  }
-  if (!s.settingKeys.has("dialing_msisdn")) {
-    failures.push("missing admin_settings.dialing_msisdn");
-  }
-  if (!s.offersSimCol) {
-    failures.push("offers table missing sim_slot/sim column (0006)");
-  } else if (s.offersNonSim1Count === null || s.offersNonSim1Count > 0) {
-    failures.push(`offers has ${s.offersNonSim1Count} row(s) with ${s.offersSimCol} != 1 or NULL (0006)`);
-  }
-
-  return failures;
 }
 
 function verifyRowCounts(beforeCounts, afterCounts) {
   const mismatches = [];
   for (const tbl of BUSINESS_TABLES) {
-    const beforeVal = beforeCounts[tbl];
-    const afterVal = afterCounts[tbl];
-    // If dedup_transids did not exist before, it must be created empty (0 rows).
-    const expected = (tbl === "dedup_transids" && beforeVal === null) ? 0 : beforeVal;
-    if (afterVal !== expected) {
-      mismatches.push(`${tbl}: before=${beforeVal}, expected=${expected}, after=${afterVal}`);
+    const beforeVal = Object.prototype.hasOwnProperty.call(beforeCounts, tbl) ? beforeCounts[tbl] : undefined;
+    const afterVal = Object.prototype.hasOwnProperty.call(afterCounts, tbl) ? afterCounts[tbl] : undefined;
+    if (beforeVal !== afterVal) {
+      mismatches.push(`${tbl}: before=${beforeVal}, after=${afterVal}`);
     }
   }
   return mismatches;
 }
 
-function takeBackup() {
-  const tt = runWrangler(["d1", "time-travel", "info", DB_NAME, "--remote", "--config", "wrangler.jsonc"]);
-  console.log("=== Time Travel Bookmark ===\n" + redact(tt.stdout || tt.stderr).trim());
+function verifyMigration0006(s) {
+  const verifiedEffects = [];
+  const missingEffects = [];
+  const blockers = [];
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const outDir = path.join("backups");
-  fs.mkdirSync(outDir, { recursive: true });
-  const backupFile = path.join(outDir, `${DB_NAME}_pre_reconcile_${stamp}.sql`);
-  runWrangler(["d1", "export", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--output", backupFile]);
-
-  const stat = fs.statSync(backupFile);
-  if (stat.size < 100) {
-    throw new Error(`ABORTED: Backup file ${backupFile} is unexpectedly small (${stat.size} bytes).`);
+  if (!s.tables.has("admin_settings")) {
+    missingEffects.push("table:admin_settings");
+    blockers.push("missing admin_settings table (cannot verify 0006 SIM 1 settings)");
+  } else {
+    for (const [k, expectedVal] of SIM_0006_REQUIRED_SETTINGS) {
+      if (!s.settingsMap || !s.settingsMap.has(k)) {
+        missingEffects.push(`admin_settings.${k}=${expectedVal}`);
+      } else {
+        const actual = s.settingsMap.get(k);
+        if (actual !== expectedVal) {
+          blockers.push(
+            `admin_settings.${k} is "${actual}", expected "${expectedVal}" (refusing to overwrite or mark 0006 verified)`
+          );
+        } else {
+          verifiedEffects.push(`admin_settings.${k}="${expectedVal}"`);
+        }
+      }
+    }
   }
-  const sha = crypto.createHash("sha256").update(fs.readFileSync(backupFile)).digest("hex");
-  console.log(`Backup verified: ${backupFile} (${stat.size} bytes, sha256=${sha})`);
+
+  if (!s.tables.has("offers")) {
+    missingEffects.push("table:offers");
+    blockers.push("missing offers table (cannot verify 0006 SIM 1 offer lock)");
+  } else if (!s.offersSimCol) {
+    missingEffects.push("offers.sim_slot/sim");
+    blockers.push("offers table has neither sim_slot nor sim column (cannot verify 0006 SIM 1 lock)");
+  } else if (s.counts.offers === null || s.counts.offers <= 0) {
+    blockers.push("offers table has 0 rows or unknown count (incomplete evidence for 0006 verification)");
+  } else if (s.offersNonSim1Count === null) {
+    blockers.push("unable to verify offers SIM 1 assignment count (incomplete evidence for 0006 verification)");
+  } else if (s.offersNonSim1Count > 0) {
+    blockers.push(
+      `${s.offersNonSim1Count} offer row(s) have ${s.offersSimCol} != 1 or NULL (refusing to update offers or mark 0006 verified)`
+    );
+  } else {
+    verifiedEffects.push(`all ${s.counts.offers} offers have ${s.offersSimCol}=1`);
+  }
+
+  const status =
+    blockers.length > 0
+      ? "blocked"
+      : missingEffects.length > 0
+        ? "missing"
+        : "verified";
+
+  return {
+    migration: "0006_single_sim_lock.sql",
+    status,
+    recordable: false,
+    destructive: false,
+    verifiedEffects,
+    missingEffects,
+    cannotProveEffects: [],
+    blockers
+  };
 }
 
-function main() {
+function buildReconciliationReport(s, expectedOffers, afterCounts = s.counts, afterResetEpoch = s.resetEpoch) {
+  const offerComparison = compareOffersCatalogue(s.liveOffers, expectedOffers);
+  const migrations = [];
+
+  // 0001_init.sql
+  {
+    const verified = [];
+    const missing = [];
+    const cannotProve = [
+      "Original 0001 active_sim_tunukiwa='2' value cannot be proven if overridden by 0006_single_sim_lock.sql",
+      "Original 0001 unique index idx_offers_active_price_window may have been dropped later (not re-created)",
+      "Exact historical DDL CHECK constraints and foreign keys are not inferred by presence checks alone"
+    ];
+    for (const tbl of INIT_0001_TABLES) {
+      if (s.tables.has(tbl)) verified.push(`table:${tbl}`);
+      else missing.push(`table:${tbl}`);
+    }
+    const idxMap = { orders: s.ordersIdxs, sync_logs: s.syncLogsIdxs };
+    for (const idx of INIT_0001_INDEXES) {
+      if (idxMap[idx.table] && idxMap[idx.table].has(idx.name)) {
+        verified.push(`index:${idx.name}`);
+      } else {
+        missing.push(`index:${idx.name}`);
+      }
+    }
+    for (const key of INIT_0001_ADMIN_KEYS) {
+      if (s.settingsMap && s.settingsMap.has(key)) verified.push(`admin_settings:${key}`);
+      else missing.push(`admin_settings:${key}`);
+    }
+    migrations.push({
+      migration: "0001_init.sql",
+      status: missing.length > 0 ? "missing" : "cannot_prove",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: cannotProve,
+      blockers: missing.length > 0 ? [`${missing.length} required 0001 schema/setting element(s) missing`] : []
+    });
+  }
+
+  // 0002_seed_offers.sql
+  {
+    const liveCodes = new Set(Array.isArray(s.liveOffers) ? s.liveOffers.map((o) => String(o.code || "")) : []);
+    const presentLegacy = LEGACY_0002_CODES.filter((c) => liveCodes.has(c));
+    migrations.push({
+      migration: "0002_seed_offers.sql",
+      status: "cannot_prove",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: presentLegacy.length > 0 ? [`legacy_seed_codes_present:${presentLegacy.length}/${LEGACY_0002_CODES.length}`] : [],
+      missingEffects: presentLegacy.length === 0 ? ["0 legacy BF_* seed codes present in offers"] : [],
+      cannotProveEffects: [
+        "Cannot prove historical execution of 0002 INSERT OR IGNORE seed rows without d1_migrations history"
+      ],
+      blockers: []
+    });
+  }
+
+  // 0003_execution_lines.sql
+  {
+    const verified = [];
+    const missing = [];
+    const cannotProve = [
+      "Original 0003 ussd_execution_line_label ('Safaricom KE · Agent Line 1') cannot be proven if later replaced"
+    ];
+    if (s.ordersCols.has("execution_line")) verified.push("orders.execution_line");
+    else missing.push("orders.execution_line");
+    if (s.syncLogsCols.has("execution_line")) verified.push("sync_logs.execution_line");
+    else missing.push("sync_logs.execution_line");
+    if (s.offersCols.has("retry_limit")) verified.push("offers.retry_limit");
+    else missing.push("offers.retry_limit");
+    for (const k of ["ussd_execution_line_sim", "ussd_execution_line_sub_id", "ussd_execution_line_label"]) {
+      if (s.settingsMap && s.settingsMap.has(k)) verified.push(`admin_settings:${k}`);
+      else missing.push(`admin_settings:${k}`);
+    }
+    migrations.push({
+      migration: "0003_execution_lines.sql",
+      status: missing.length > 0 ? "missing" : "verified",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: cannotProve,
+      blockers: missing.length > 0 ? [`${missing.length} required 0003 effect(s) missing`] : []
+    });
+  }
+
+  // 0004_dedup_keys.sql
+  {
+    const verified = [];
+    const missing = [];
+    if (s.tables.has("dedup_keys")) verified.push("table:dedup_keys");
+    else missing.push("table:dedup_keys");
+    for (const col of DEDUP_KEYS_COLUMNS) {
+      if (s.dedupKeysCols.has(col)) verified.push(`dedup_keys.${col}`);
+      else missing.push(`dedup_keys.${col}`);
+    }
+    if (s.dedupKeysIdxs.has("idx_dedup_keys_first_seen")) verified.push("index:idx_dedup_keys_first_seen");
+    else missing.push("index:idx_dedup_keys_first_seen");
+    migrations.push({
+      migration: "0004_dedup_keys.sql",
+      status: missing.length > 0 ? "missing" : "verified",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: [],
+      blockers: missing.length > 0 ? [`${missing.length} required 0004 effect(s) missing`] : []
+    });
+  }
+
+  // 0005_dedup_transids.sql
+  {
+    const verified = [];
+    const missing = [];
+    const blockers = [];
+    if (s.tables.has("dedup_transids")) verified.push("table:dedup_transids");
+    else missing.push("table:dedup_transids");
+    for (const col of DEDUP_TRANSIDS_COLUMNS) {
+      if (s.dedupTransCols.has(col)) verified.push(`dedup_transids.${col}`);
+      else missing.push(`dedup_transids.${col}`);
+    }
+    if (s.dedupTransIdxs.has("idx_dedup_transids_created_at")) {
+      verified.push("index:idx_dedup_transids_created_at");
+    } else {
+      missing.push("index:idx_dedup_transids_created_at");
+    }
+    for (const [k, expectedVal] of SETTINGS_0005_REQUIRED) {
+      if (!s.settingsMap || !s.settingsMap.has(k)) {
+        missing.push(`admin_settings.${k}=${expectedVal}`);
+      } else if (s.settingsMap.get(k) !== expectedVal) {
+        blockers.push(`admin_settings.${k} is "${s.settingsMap.get(k)}", expected "${expectedVal}"`);
+      } else {
+        verified.push(`admin_settings.${k}="${expectedVal}"`);
+      }
+    }
+    migrations.push({
+      migration: "0005_dedup_transids.sql",
+      status: blockers.length > 0 ? "blocked" : missing.length > 0 ? "missing" : "verified",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: [],
+      blockers
+    });
+  }
+
+  // 0006_single_sim_lock.sql (strict, never mutates settings or offers)
+  migrations.push(verifyMigration0006(s));
+
+  // 0007_ussd_response.sql
+  {
+    const hasCol = s.ordersCols.has("ussd_response");
+    migrations.push({
+      migration: "0007_ussd_response.sql",
+      status: hasCol ? "verified" : "missing",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: hasCol ? ["orders.ussd_response"] : [],
+      missingEffects: hasCol ? [] : ["orders.ussd_response"],
+      cannotProveEffects: [],
+      blockers: hasCol ? [] : ["missing orders.ussd_response column"]
+    });
+  }
+
+  // 0008_reset_history_and_replace_offers.sql (DESTRUCTIVE — NEVER RECORD)
+  {
+    const verified = [];
+    const missing = [];
+    if (!s.offersIdxs.has("idx_offers_active_price_window")) {
+      verified.push("legacy_index_absent:idx_offers_active_price_window");
+    } else {
+      missing.push("legacy_index_still_present:idx_offers_active_price_window");
+    }
+    if (s.offersIdxs.has("idx_offers_price_window_lookup")) {
+      verified.push("index:idx_offers_price_window_lookup");
+    } else {
+      missing.push("index:idx_offers_price_window_lookup");
+    }
+    if (s.resetEpoch !== null) verified.push("admin_settings.history_reset_epoch present");
+    else missing.push("admin_settings.history_reset_epoch absent");
+
+    migrations.push({
+      migration: "0008_reset_history_and_replace_offers.sql",
+      status: "never_record_destructive",
+      recordable: false,
+      destructive: true,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: [
+        "Destructive DELETE FROM orders/sync_logs/c2b_confirmations/dedup_keys/offers cannot be proven and MUST NEVER be executed or recorded",
+        "Whether current history_reset_epoch originated from 0008 vs 0009 vs manual admin action cannot be proven"
+      ],
+      blockers: ["DESTRUCTIVE_MIGRATION: never record 0008_reset_history_and_replace_offers.sql as applied"]
+    });
+  }
+
+  // 0009_clean_slate_and_exact_offers.sql (DESTRUCTIVE — NEVER RECORD)
+  {
+    migrations.push({
+      migration: "0009_clean_slate_and_exact_offers.sql",
+      status: "never_record_destructive",
+      recordable: false,
+      destructive: true,
+      verifiedEffects: s.resetEpoch !== null && s.resetEpoch.startsWith("2027-01-v9-")
+        ? ["history_reset_epoch has 2027-01-v9- prefix"]
+        : [],
+      missingEffects: !s.offersIdxs.has("idx_offers_price_window_lookup")
+        ? ["index:idx_offers_price_window_lookup"]
+        : [],
+      cannotProveEffects: [
+        "Destructive DELETE statements, sqlite_sequence resets, and DELETE FROM admin_settings cannot be proven and MUST NEVER be executed or recorded"
+      ],
+      blockers: ["DESTRUCTIVE_MIGRATION: never record 0009_clean_slate_and_exact_offers.sql as applied"]
+    });
+  }
+
+  // 0010_replace_exact_31_offers.sql (DESTRUCTIVE — NEVER RECORD)
+  {
+    const verified = [];
+    const missing = [];
+    if (offerComparison.exactMatch) {
+      verified.push(`offers_catalogue_exact_match:${offerComparison.expectedCount}/${offerComparison.expectedCount}`);
+    } else {
+      missing.push(
+        `offers_catalogue_mismatch:live=${offerComparison.liveCount},exact=${offerComparison.exactMatches.length}/${offerComparison.expectedCount},missing=${offerComparison.missingExpected.length},unexpected=${offerComparison.unexpectedLive.length},suffixed=${offerComparison.suffixedCandidates.length},fieldDiffs=${offerComparison.fieldMismatches.length}`
+      );
+    }
+    migrations.push({
+      migration: "0010_replace_exact_31_offers.sql",
+      status: "never_record_destructive",
+      recordable: false,
+      destructive: true,
+      verifiedEffects: verified,
+      missingEffects: missing,
+      cannotProveEffects: [
+        "Destructive DELETE FROM offers and sqlite_sequence reset cannot be proven and MUST NEVER be executed or recorded"
+      ],
+      blockers: [
+        "DESTRUCTIVE_MIGRATION: never record 0010_replace_exact_31_offers.sql as applied",
+        ...(offerComparison.exactMatch ? [] : ["Live offers do not match the exact 31-offer catalogue field-by-field"])
+      ]
+    });
+  }
+
+  // 0011_d1_single_source_of_truth.sql
+  {
+    migrations.push({
+      migration: "0011_d1_single_source_of_truth.sql",
+      status: "cannot_prove",
+      recordable: false,
+      destructive: false,
+      verifiedEffects: [],
+      missingEffects: [],
+      cannotProveEffects: [
+        "Documentation-only no-op migration (SELECT 1;); leave pending for the deployment workflow once safety gate is legitimately cleared"
+      ],
+      blockers: []
+    });
+  }
+
+  const rowCountMismatches = verifyRowCounts(s.counts, afterCounts);
+  const resetEpochChanged = s.resetEpoch !== afterResetEpoch;
+
+  const recordedDestructive = s.appliedMigrations.filter((m) => NEVER_RECORD_SET.has(m));
+  const blockers = [];
+  if (recordedDestructive.length > 0) {
+    blockers.push(`CRITICAL: destructive migration(s) already present in d1_migrations: ${recordedDestructive.join(", ")}`);
+  }
+  if (!s.tables.has("d1_migrations")) {
+    blockers.push("missing table:d1_migrations");
+  }
+  if (rowCountMismatches.length > 0) {
+    blockers.push(`business table row counts changed during audit: ${rowCountMismatches.join("; ")}`);
+  }
+  if (resetEpochChanged) {
+    blockers.push(`history_reset_epoch changed during audit: before=${s.resetEpoch}, after=${afterResetEpoch}`);
+  }
+  for (const m of migrations) {
+    if (m.destructive) continue;
+    for (const b of m.blockers) blockers.push(`${m.migration}: ${b}`);
+    if (m.migration !== "0002_seed_offers.sql" && m.status === "missing" && m.blockers.length === 0) {
+      blockers.push(`${m.migration}: missing required effect(s): ${m.missingEffects.join(", ")}`);
+    }
+  }
+  if (!offerComparison.exactMatch) {
+    blockers.push(
+      `offers catalogue mismatch: live=${offerComparison.liveCount}, expected=${offerComparison.expectedCount}, exactMatches=${offerComparison.exactMatches.length}, missing=${offerComparison.missingExpected.length}, unexpected=${offerComparison.unexpectedLive.length}, suffixed=${offerComparison.suffixedCandidates.length}, fieldMismatches=${offerComparison.fieldMismatches.length}`
+    );
+  }
+
+  return {
+    mode: "read-only-audit",
+    database: DB_NAME,
+    databaseId: EXPECTED_DB_ID,
+    writesPerformed: 0,
+    recordableMigrations: [...RECORDABLE_MIGRATIONS],
+    neverRecordMigrations: [...NEVER_RECORD_MIGRATIONS],
+    d1MigrationsRecorded: [...s.appliedMigrations],
+    historyResetEpoch: s.resetEpoch,
+    businessCountsBefore: { ...s.counts },
+    businessCountsAfter: { ...afterCounts },
+    rowCountMismatches,
+    offerComparison,
+    migrations,
+    blockers,
+    safeToProceed: blockers.length === 0
+  };
+}
+
+function runAudit(queryD1, expectedOffers = loadExpectedOffers()) {
+  const before = inspectState(queryD1);
+  const afterCounts = inspectBusinessCounts(queryD1, before.tables);
+  let afterResetEpoch = null;
+  if (before.tables.has("admin_settings")) {
+    const r = queryD1("SELECT value FROM admin_settings WHERE key = 'history_reset_epoch';");
+    afterResetEpoch = r.length > 0 ? String(r[0].value ?? "") : null;
+  }
+  return buildReconciliationReport(before, expectedOffers, afterCounts, afterResetEpoch);
+}
+
+function printHumanReport(report) {
+  console.log("=== STRICT READ-ONLY D1 RECONCILIATION REPORT ===");
+  console.log(`Database: ${report.database} (${report.databaseId})`);
+  console.log(`Mode: ${report.mode} | Writes performed: ${report.writesPerformed}`);
+  console.log("Recorded in d1_migrations:", report.d1MigrationsRecorded);
+  console.log("Never-record migrations (0008-0010):", report.neverRecordMigrations);
+  console.log("Recordable migrations (this tool never inserts into d1_migrations):", report.recordableMigrations);
+  console.log("history_reset_epoch:", report.historyResetEpoch);
+
+  console.log("\n=== Business table row counts (before -> after) ===");
+  for (const tbl of BUSINESS_TABLES) {
+    console.log(`  ${tbl}: ${report.businessCountsBefore[tbl]} -> ${report.businessCountsAfter[tbl]}`);
+  }
+  if (report.rowCountMismatches.length > 0) {
+    console.error("  ROW COUNT MISMATCHES:", report.rowCountMismatches);
+  }
+
+  console.log("\n=== Per-migration verification status ===");
+  for (const m of report.migrations) {
+    console.log(
+      `  ${m.migration}: status=${m.status} recordable=${m.recordable} verified=${m.verifiedEffects.length} missing=${m.missingEffects.length} cannotProve=${m.cannotProveEffects.length} blockers=${m.blockers.length}`
+    );
+    for (const f of m.missingEffects) console.log(`    MISSING: ${f}`);
+    for (const b of m.blockers) console.log(`    BLOCKER: ${b}`);
+    for (const c of m.cannotProveEffects) console.log(`    CANNOT_PROVE: ${c}`);
+  }
+
+  const oc = report.offerComparison;
+  console.log("\n=== 31-Offer Catalogue Field-by-Field Comparison ===");
+  console.log(
+    `  exactMatch=${oc.exactMatch} | live=${oc.liveCount} expected=${oc.expectedCount} | exact=${oc.exactMatches.length} missing=${oc.missingExpected.length} unexpected=${oc.unexpectedLive.length} suffixed=${oc.suffixedCandidates.length} duplicates=${oc.duplicateLiveCodes.length} fieldMismatches=${oc.fieldMismatches.length}`
+  );
+  if (oc.error) console.log(`  ERROR: ${oc.error}`);
+  for (const m of oc.missingExpected) console.log(`  MISSING_OFFER: ${m.code} (${m.name})`);
+  for (const u of oc.unexpectedLive) console.log(`  UNEXPECTED_OFFER: ${u.code} (${u.name})`);
+  for (const s of oc.suffixedCandidates) {
+    console.log(`  SUFFIXED_NOT_EQUIVALENT: live=${s.liveCode} vs expected=${s.expectedCode} (suffix="${s.suffix}")`);
+  }
+  for (const d of oc.duplicateLiveCodes) console.log(`  DUPLICATE_CODE: ${d}`);
+  for (const fm of oc.fieldMismatches) {
+    console.log(`  FIELD_MISMATCH: ${fm.code}`);
+    for (const diff of fm.diffs) {
+      console.log(`    ${diff.field}: expected=${JSON.stringify(diff.expected)} actual=${JSON.stringify(diff.actual)}`);
+    }
+  }
+
+  console.log("\n=== Summary Blockers ===");
+  if (report.blockers.length === 0) {
+    console.log("  No non-destructive schema/catalogue blockers detected.");
+  } else {
+    for (const b of report.blockers) console.log(`  - ${b}`);
+  }
+  console.log("\nNo SQL writes performed. d1_migrations was not modified.");
+}
+
+function main(argv = process.argv.slice(2)) {
+  assertReadOnlyCliArgs(argv);
   assertConfigAndEnv();
-  console.log(`Mode: ${APPLY ? "APPLY (backup -> additive DDL -> verify -> record 0001-0010)" : "DRY-RUN (read-only)"}`);
+  const queryD1 = createWranglerQueryExecutor();
+  const report = runAudit(queryD1);
 
-  const before = inspectState();
-  console.log("Pre-check row counts:", before.counts);
-  console.log("Pre-check offers SIM col:", before.offersSimCol, "non-SIM-1 count:", before.offersNonSim1Count);
-  console.log("Pre-check d1_migrations:", before.appliedMigrations);
-  console.log("Pre-check history_reset_epoch:", before.resetEpoch);
-
-  const blockers0006 = findPreWrite0006Blockers(before);
-  if (blockers0006.length > 0) {
-    console.error("0006 SIM 1 BLOCKERS DETECTED:\n- " + blockers0006.join("\n- "));
+  if (argv.includes("--json")) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    printHumanReport(report);
   }
 
-  const plan = buildPlan(before);
-  console.log("Missing non-destructive effects:", plan.missingChecks);
-  console.log("Planned additive SQL statements:", plan.statements.length);
-  for (const stmt of plan.statements) console.log("  SQL:", stmt);
-
-  if (!APPLY) {
-    const preFailures = verifyAllRequiredEffects(before);
-    console.log("Dry-run baseline failures before apply:", preFailures.length);
-    for (const f of preFailures) console.log("  PENDING/BLOCKED:", f);
-    console.log("\nDry-run complete. No writes performed. Re-run with --apply only when no 0006 blockers remain.");
-    return;
+  if (!report.safeToProceed) {
+    process.exitCode = 1;
   }
-
-  if (blockers0006.length > 0) {
-    throw new Error(
-      `ABORTED BEFORE ANY WRITE — 0006 SIM 1 requirements are not already satisfied:\n- ${blockers0006.join("\n- ")}`
-    );
-  }
-
-  takeBackup();
-
-  for (const stmt of plan.statements) {
-    execSafeSql(stmt);
-  }
-
-  const afterSchema = inspectState();
-  const failures = verifyAllRequiredEffects(afterSchema);
-  if (failures.length > 0) {
-    throw new Error(
-      `ABORTED BEFORE RECORDING d1_migrations — verification failed:\n- ${failures.join("\n- ")}`
-    );
-  }
-
-  const countMismatches = verifyRowCounts(before.counts, afterSchema.counts);
-  if (countMismatches.length > 0) {
-    throw new Error(
-      `ABORTED BEFORE RECORDING d1_migrations — row count changed:\n- ${countMismatches.join("\n- ")}`
-    );
-  }
-  if (before.resetEpoch !== afterSchema.resetEpoch) {
-    throw new Error(`ABORTED: history_reset_epoch changed: before=${before.resetEpoch}, after=${afterSchema.resetEpoch}`);
-  }
-
-  const valuesSql = BASELINE_MIGRATIONS_TO_RECORD.map((name) => `('${name}')`).join(", ");
-  queryD1(`INSERT OR IGNORE INTO d1_migrations (name) VALUES ${valuesSql};`);
-
-  const finalState = inspectState();
-  console.log("Post-verify row counts:", finalState.counts);
-  console.log("Post-verify d1_migrations:", finalState.appliedMigrations);
-
-  const list = runWrangler(["d1", "migrations", "list", DB_NAME, "--remote", "--config", "wrangler.jsonc"]);
-  console.log("=== Pending migrations check ===\n" + redact(list.stdout || list.stderr).trim());
 }
 
 if (require.main === module) {
-  main();
+  try {
+    main();
+  } catch (err) {
+    console.error(err.message || String(err));
+    process.exit(1);
+  }
 }
 
 module.exports = {
-  FORBIDDEN_SQL,
+  WRANGLER_VERSION,
+  DB_NAME,
+  EXPECTED_DB_ID,
+  ALL_MIGRATIONS,
+  RECORDABLE_MIGRATIONS,
+  NEVER_RECORD_MIGRATIONS,
   BUSINESS_TABLES,
   CORE_TABLES,
   SIM_0006_REQUIRED_SETTINGS,
-  SIM_SETTINGS_DEFAULTS,
-  BASELINE_MIGRATIONS_TO_RECORD,
-  buildPlan,
-  findPreWrite0006Blockers,
-  verifyAllRequiredEffects,
-  verifyRowCounts
+  SETTINGS_0005_REQUIRED,
+  OFFER_COMPARISON_FIELDS,
+  FORBIDDEN_SQL,
+  assertReadOnlyCliArgs,
+  assertReadOnlySql,
+  parseSqlTupleValues,
+  parseExpectedOffersFromSqlText,
+  loadExpectedOffers,
+  normalizeLiveOfferRow,
+  compareOffersCatalogue,
+  inspectBusinessCounts,
+  inspectState,
+  verifyRowCounts,
+  verifyMigration0006,
+  buildReconciliationReport,
+  runAudit
 };
