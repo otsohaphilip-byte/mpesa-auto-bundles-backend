@@ -571,7 +571,21 @@ class OrderDatabaseHelper(context: Context) :
         if (cleanTid.isEmpty()) return false
         val existingStatus = getOrderStatus(cleanTid)
         if (existingStatus != null) {
-            return existingStatus == "queued"
+            if (existingStatus == "queued") return true
+            if (existingStatus == "failed" || existingStatus == "manual_review") {
+                val values = ContentValues().apply {
+                    put("status", "queued")
+                    put("sync_state", "synced")
+                    putNull("last_error")
+                    put("sim_slot", 1)
+                    if (!order.ussdCode.isNullOrBlank()) put("ussd_code", order.ussdCode)
+                    if (order.offerName.isNotBlank()) put("offer_name", order.offerName)
+                    if (!order.executionLine.isNullOrBlank()) put("execution_line", order.executionLine)
+                }
+                writableDatabase.update("local_orders", values, "trans_id = ?", arrayOf(cleanTid))
+                return true
+            }
+            return false
         }
         val rowId = insertIfNew(
             order.copy(

@@ -113,11 +113,12 @@ function getCorsHeaders(request, env) {
   const headers = {
     "Vary": "Origin",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id"
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id, X-Requested-With"
   };
 
   if (origin && allowedOrigin && origin === allowedOrigin) {
     headers["Access-Control-Allow-Origin"] = allowedOrigin;
+    headers["Access-Control-Allow-Credentials"] = "true";
   } else if (origin === "null" || (origin && origin.startsWith("file://"))) {
     // Android WebView bundled asset dashboard (file://) sends Origin: null.
     // Safe without credentials because auth strictly uses Authorization: Bearer headers.
@@ -126,13 +127,43 @@ function getCorsHeaders(request, env) {
   return headers;
 }
 
-function jsonResponse(request, env, payload, status = 200) {
+const SESSION_COOKIE_NAME = "sze_session";
+
+function buildSessionCookie(token, maxAgeSeconds = 2592000) {
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+}
+
+function buildClearSessionCookie() {
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+}
+
+function readCookieValue(request, name) {
+  const raw = request.headers.get("Cookie") || "";
+  if (!raw) return "";
+  const pairs = raw.split(";");
+  for (const pair of pairs) {
+    const idx = pair.indexOf("=");
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(pair.slice(idx + 1).trim());
+      } catch {
+        return pair.slice(idx + 1).trim();
+      }
+    }
+  }
+  return "";
+}
+
+function jsonResponse(request, env, payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      ...getCorsHeaders(request, env)
+      ...getCorsHeaders(request, env),
+      ...extraHeaders
     }
   });
 }
@@ -293,7 +324,9 @@ function getCurrentEatWindow() {
 }
 
 function normalizeUssdTemplate(template) {
-  return String(template || "").trim().replaceAll("{PHONE}", "BF");
+  return String(template || "")
+    .replace(/\s+/g, "")
+    .replace(/\{(?:PHONE|MSISDN)\}/gi, "BF");
 }
 
 function expandUssd(template, msisdn) {
@@ -301,7 +334,7 @@ function expandUssd(template, msisdn) {
   if (!rawTpl) return "";
   const local = normalizeKenyanPhone(msisdn);
   if (!local) return "";
-  return rawTpl.replace(/\bBF\b/g, local);
+  return rawTpl.replace(/BF/gi, local).replace(/\s+/g, "");
 }
 
 function classifyUssdErrorOrConfirmation(text) {
@@ -475,8 +508,10 @@ async function readJson(request) {
 
 async function authenticateRequest(request, env) {
   const auth = request.headers.get("Authorization") || "";
-  if (!auth.startsWith("Bearer ")) return null;
-  const token = auth.slice(7).trim();
+  let token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) {
+    token = readCookieValue(request, SESSION_COOKIE_NAME);
+  }
   if (!token) return null;
 
   const deviceSyncToken = getDeviceSyncToken(env);
@@ -566,6 +601,7 @@ async function ensureCoreTables(env) {
        last_error TEXT,
        source_device TEXT,
        execution_line TEXT,
+       ussd_response TEXT,
        created_at TEXT NOT NULL DEFAULT (datetime('now')),
        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
      )`,
@@ -587,6 +623,11 @@ async function ensureCoreTables(env) {
        first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
        last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
        hit_count INTEGER NOT NULL DEFAULT 1
+     )`,
+    `CREATE TABLE IF NOT EXISTS dedup_transids (
+       trans_id TEXT PRIMARY KEY,
+       source TEXT NOT NULL DEFAULT 'unknown',
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
      )`
   ];
   await env.DB.batch(ddlStatements.map((sql) => env.DB.prepare(sql)));
@@ -692,8 +733,9 @@ async function loadSettingsMap(env) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
     if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled", "visible_ussd_dialing"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries", "retry_delay_seconds"].includes(row.key)) {
-      out[row.key] = Number(row.value);
+    } else if (["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries", "retry_delay_seconds", "airtime_balance_kes"].includes(row.key)) {
+      const n = Number(row.value);
+      out[row.key] = Number.isFinite(n) ? n : null;
     } else {
       out[row.key] = row.value;
     }
@@ -929,7 +971,13 @@ async function handleApi(request, env, url) {
       return sendError(request, env, 409, "Admin account has already been claimed.");
     }
     const token = await signJwt({ role: "admin", phone: normalizedPhone }, env);
-    return jsonResponse(request, env, { status: "OK", role: "admin", phone: normalizedPhone, token }, 201);
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", role: "admin", phone: normalizedPhone, token },
+      201,
+      { "Set-Cookie": buildSessionCookie(token) }
+    );
   }
 
   // Admin Login
@@ -983,7 +1031,23 @@ async function handleApi(request, env, url) {
     }
 
     const token = await signJwt({ role: "admin", phone: resolvedPhone }, env);
-    return jsonResponse(request, env, { status: "OK", token, role: "admin", phone: resolvedPhone });
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", token, role: "admin", phone: resolvedPhone },
+      200,
+      { "Set-Cookie": buildSessionCookie(token) }
+    );
+  }
+
+  if (path === "/api/admin/logout" && method === "POST") {
+    return jsonResponse(
+      request,
+      env,
+      { status: "OK", message: "Signed out." },
+      200,
+      { "Set-Cookie": buildClearSessionCookie() }
+    );
   }
 
   // Public Daraja C2B Validation & Confirmation
@@ -1195,6 +1259,138 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", orders: results || [] });
   }
 
+  if (path === "/api/device/airtime" && method === "GET") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    const settings = await loadSettingsMap(env);
+    return jsonResponse(request, env, {
+      status: "OK",
+      airtime_balance_kes: typeof settings.airtime_balance_kes === "number" ? settings.airtime_balance_kes : null,
+      airtime_last_checked_at: settings.airtime_last_checked_at || null,
+      airtime_balance_source: settings.airtime_balance_source || null
+    });
+  }
+
+  if (path === "/api/device/airtime" && method === "POST") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const bal = Number(body.balance_kes);
+    if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
+      return sendError(request, env, 400, "Enter a valid non-negative airtime balance.");
+    }
+    const incomingIso = typeof body.checked_at === "string" && Number.isFinite(Date.parse(body.checked_at))
+      ? new Date(Date.parse(body.checked_at)).toISOString()
+      : new Date().toISOString();
+    const incomingSource = String(body.source || "ussd_144").trim().slice(0, 40);
+    const existingTsRaw = await getSetting(env, "airtime_last_checked_at");
+    const existingMs = existingTsRaw ? Date.parse(existingTsRaw) || 0 : 0;
+    const incomingMs = Date.parse(incomingIso) || 0;
+
+    if (incomingMs >= existingMs || existingMs === 0) {
+      const normalizedBal = bal.toFixed(2);
+      await setSetting(env, "airtime_balance_kes", normalizedBal);
+      await setSetting(env, "airtime_last_checked_at", incomingIso);
+      await setSetting(env, "airtime_balance_source", incomingSource);
+      await logSyncEvent(env, {
+        deviceId: String(body.device_id || user.deviceId || "android-app").slice(0, 80),
+        direction: "device_to_d1",
+        syncState: "synced",
+        message: `Airtime balance updated to KSh ${normalizedBal} (${incomingSource})`
+      });
+      return jsonResponse(request, env, {
+        status: "OK",
+        airtime_balance_kes: Number(normalizedBal),
+        airtime_last_checked_at: incomingIso,
+        airtime_balance_source: incomingSource,
+        updated: true
+      });
+    }
+
+    const currentBalRaw = await getSetting(env, "airtime_balance_kes");
+    const currentSrc = await getSetting(env, "airtime_balance_source");
+    return jsonResponse(request, env, {
+      status: "OK",
+      airtime_balance_kes: currentBalRaw !== null && Number.isFinite(Number(currentBalRaw)) ? Number(currentBalRaw) : null,
+      airtime_last_checked_at: existingTsRaw,
+      airtime_balance_source: currentSrc || null,
+      updated: false
+    });
+  }
+
+  if (path === "/api/device/orders/status" && method === "POST") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const transId = String(body.trans_id || "").trim().toUpperCase();
+    if (!transId) return sendError(request, env, 400, "trans_id is required.");
+
+    const validChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "action_call_fallback", "manual"].includes(body.channel)
+      ? body.channel
+      : "accessibility_fallback";
+    const dbChannel = validChannel === "action_call_fallback" ? "ussd_single_shot" : validChannel;
+    const responseText = body.response_text || body.ussd_response ? String(body.response_text || body.ussd_response).slice(0, 400) : "";
+    const rawError = body.last_error ? String(body.last_error).slice(0, 300) : "";
+    const validStatus = enforceStrictFulfillmentStatus(body.status, validChannel, responseText, rawError);
+    const storedError = validStatus === "fulfilled"
+      ? null
+      : (rawError || responseText || (validStatus === "manual_review" ? "Unconfirmed USSD session — needs review" : null));
+    const settingsMap = await loadSettingsMap(env);
+    const execLine = String(body.execution_line || formatExecutionLine(settingsMap, 1)).slice(0, 140);
+    const deviceId = String(body.device_id || user.deviceId || "redmi-14c").slice(0, 80);
+
+    let result;
+    try {
+      result = await env.DB.prepare(
+        `UPDATE orders
+         SET status = CASE
+               WHEN status = 'fulfilled' AND ? = 'dialing' THEN status
+               ELSE ?
+             END,
+             channel = ?,
+             last_error = ?,
+             ussd_response = COALESCE(NULLIF(?, ''), ussd_response),
+             execution_line = COALESCE(?, execution_line),
+             sync_state = 'synced',
+             updated_at = datetime('now')
+         WHERE trans_id = ?`
+      )
+        .bind(validStatus, validStatus, dbChannel, storedError, responseText, execLine, transId)
+        .run();
+    } catch {
+      result = await env.DB.prepare(
+        `UPDATE orders
+         SET status = CASE
+               WHEN status = 'fulfilled' AND ? = 'dialing' THEN status
+               ELSE ?
+             END,
+             channel = ?,
+             last_error = ?,
+             execution_line = COALESCE(?, execution_line),
+             sync_state = 'synced',
+             updated_at = datetime('now')
+         WHERE trans_id = ?`
+      )
+        .bind(validStatus, validStatus, dbChannel, storedError, execLine, transId)
+        .run();
+    }
+
+    await logSyncEvent(env, {
+      transId,
+      deviceId,
+      direction: "device_to_d1",
+      syncState: validStatus === "failed" ? "failed" : validStatus === "manual_review" ? "pending_sync" : "synced",
+      executionLine: execLine,
+      message: `Status update ${transId} -> ${validStatus}${storedError ? `: ${storedError}` : ""}`
+    });
+
+    return jsonResponse(request, env, {
+      status: "OK",
+      trans_id: transId,
+      order_status: validStatus,
+      updated: Number(result?.meta?.changes || 0)
+    });
+  }
+
   if (path === "/api/device/sync" && method === "POST") {
     if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
@@ -1246,30 +1442,59 @@ async function handleApi(request, env, url) {
           ? null
           : (rawError || ussdResponse || (validStatus === "manual_review" ? "Unconfirmed USSD session — needs review" : null));
 
-        const res = await env.DB.prepare(
-          `INSERT OR IGNORE INTO orders
-           (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`
-        )
-          .bind(
-            `DEV-${transId}`,
-            transId,
-            matched ? matched.id : null,
-            String(item.offer_name || (matched ? matched.name : `Amount KSh ${amount}`)).slice(0, 120),
-            matched ? matched.category : "data",
-            msisdn,
-            item.customer_name ? String(item.customer_name).slice(0, 120) : null,
-            amount,
-            matched ? matched.safaricom_price : Number(item.safaricom_price ?? item.safaricom_price_kes ?? item.agent_kes ?? 0),
-            itemSim,
-            ussdDial || null,
-            validStatus,
-            dbChannel,
-            storedError,
-            deviceId,
-            execLine
+        let res;
+        try {
+          res = await env.DB.prepare(
+            `INSERT OR IGNORE INTO orders
+             (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line, ussd_response)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?, ?)`
           )
-          .run();
+            .bind(
+              `DEV-${transId}`,
+              transId,
+              matched ? matched.id : null,
+              String(item.offer_name || (matched ? matched.name : `Amount KSh ${amount}`)).slice(0, 120),
+              matched ? matched.category : "data",
+              msisdn,
+              item.customer_name ? String(item.customer_name).slice(0, 120) : null,
+              amount,
+              matched ? matched.safaricom_price : Number(item.safaricom_price ?? item.safaricom_price_kes ?? item.agent_kes ?? 0),
+              itemSim,
+              ussdDial || null,
+              validStatus,
+              dbChannel,
+              storedError,
+              deviceId,
+              execLine,
+              ussdResponse || null
+            )
+            .run();
+        } catch {
+          res = await env.DB.prepare(
+            `INSERT OR IGNORE INTO orders
+             (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`
+          )
+            .bind(
+              `DEV-${transId}`,
+              transId,
+              matched ? matched.id : null,
+              String(item.offer_name || (matched ? matched.name : `Amount KSh ${amount}`)).slice(0, 120),
+              matched ? matched.category : "data",
+              msisdn,
+              item.customer_name ? String(item.customer_name).slice(0, 120) : null,
+              amount,
+              matched ? matched.safaricom_price : Number(item.safaricom_price ?? item.safaricom_price_kes ?? item.agent_kes ?? 0),
+              itemSim,
+              ussdDial || null,
+              validStatus,
+              dbChannel,
+              storedError,
+              deviceId,
+              execLine
+            )
+            .run();
+        }
 
         if (isNewDedup && res.meta?.changes) {
           synced += 1;
@@ -1284,33 +1509,65 @@ async function handleApi(request, env, url) {
           });
         } else {
           if (["fulfilled", "failed", "dialing", "manual_review"].includes(validStatus)) {
-            await env.DB.prepare(
-              `UPDATE orders
-               SET status = CASE
-                     WHEN status = 'fulfilled' AND ? = 'fulfilled' THEN status
-                     WHEN status = 'fulfilled' AND ? IN ('failed', 'manual_review') THEN ?
-                     ELSE ?
-                   END,
-                   channel = ?,
-                   last_error = ?,
-                   ussd_code = COALESCE(?, ussd_code),
-                   execution_line = COALESCE(?, execution_line),
-                   sync_state = 'synced',
-                   updated_at = datetime('now')
-               WHERE trans_id = ?`
-            )
-              .bind(
-                validStatus,
-                validStatus,
-                validStatus,
-                validStatus,
-                dbChannel,
-                storedError,
-                ussdDial || null,
-                execLine,
-                transId
+            try {
+              await env.DB.prepare(
+                `UPDATE orders
+                 SET status = CASE
+                       WHEN status = 'fulfilled' AND ? = 'fulfilled' THEN status
+                       WHEN status = 'fulfilled' AND ? IN ('failed', 'manual_review') THEN ?
+                       ELSE ?
+                     END,
+                     channel = ?,
+                     last_error = ?,
+                     ussd_response = COALESCE(NULLIF(?, ''), ussd_response),
+                     ussd_code = COALESCE(?, ussd_code),
+                     execution_line = COALESCE(?, execution_line),
+                     sync_state = 'synced',
+                     updated_at = datetime('now')
+                 WHERE trans_id = ?`
               )
-              .run();
+                .bind(
+                  validStatus,
+                  validStatus,
+                  validStatus,
+                  validStatus,
+                  dbChannel,
+                  storedError,
+                  ussdResponse,
+                  ussdDial || null,
+                  execLine,
+                  transId
+                )
+                .run();
+            } catch {
+              await env.DB.prepare(
+                `UPDATE orders
+                 SET status = CASE
+                       WHEN status = 'fulfilled' AND ? = 'fulfilled' THEN status
+                       WHEN status = 'fulfilled' AND ? IN ('failed', 'manual_review') THEN ?
+                       ELSE ?
+                     END,
+                     channel = ?,
+                     last_error = ?,
+                     ussd_code = COALESCE(?, ussd_code),
+                     execution_line = COALESCE(?, execution_line),
+                     sync_state = 'synced',
+                     updated_at = datetime('now')
+                 WHERE trans_id = ?`
+              )
+                .bind(
+                  validStatus,
+                  validStatus,
+                  validStatus,
+                  validStatus,
+                  dbChannel,
+                  storedError,
+                  ussdDial || null,
+                  execLine,
+                  transId
+                )
+                .run();
+            }
           }
           duplicates += 1;
           syncedIds.push(transId);
@@ -1588,6 +1845,9 @@ async function handleApi(request, env, url) {
       daraja_configured: isDarajaConfigured(env),
       passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,
+      airtime_balance_kes: typeof settings.airtime_balance_kes === "number" ? settings.airtime_balance_kes : null,
+      airtime_last_checked_at: settings.airtime_last_checked_at || null,
+      airtime_balance_source: settings.airtime_balance_source || null,
       settings,
       summary,
       recent_orders: recentOrders

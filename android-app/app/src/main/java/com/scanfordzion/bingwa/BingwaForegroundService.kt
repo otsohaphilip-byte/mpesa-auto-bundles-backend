@@ -284,21 +284,29 @@ class BingwaForegroundService : Service() {
             val rawTemplate = when {
                 !customTemplate.isNullOrBlank() -> customTemplate.trim()
                 cachedMatch != null -> cachedMatch.first.trim()
-                else -> "*180*1*1*BF#"
+                else -> ""
+            }
+            if (rawTemplate.isBlank()) {
+                val err = "No matching offer USSD template found for KSh $amount — sync offers before dialing"
+                val execLabel = dispatcher.resolveExecutionLineLabel(resolvedSim)
+                db.updateStatus(cleanTid, "failed", "accessibility_fallback", err, execLabel)
+                inFlightTransIds.remove(cleanTid)
+                activeVisibleSession.set(false)
+                if (wakeLock.isHeld) wakeLock.release()
+                reportOrderStatusToServer(cleanTid, "failed", "accessibility_fallback", err, execLabel, err)
+                return
             }
             val segments = rawTemplate
                 .split("|")
                 .map { segment ->
-                    segment.trim()
-                        .replace("{PHONE}", localPhone)
-                        .replace(Regex("""\bBF\b"""), localPhone)
+                    segment
+                        .replace(Regex("""\s+"""), "")
+                        .replace(Regex("""\{(?:PHONE|MSISDN)\}""", RegexOption.IGNORE_CASE), localPhone)
+                        .replace(Regex("""BF""", RegexOption.IGNORE_CASE), localPhone)
                         .replace(Regex("""254([17]\d{8})"""), "0$1")
                 }
                 .filter { it.isNotEmpty() }
-            val ussd = segments.firstOrNull() ?: rawTemplate
-                .replace("{PHONE}", localPhone)
-                .replace(Regex("""\bBF\b"""), localPhone)
-                .replace(Regex("""254([17]\d{8})"""), "0$1")
+            val ussd = segments.firstOrNull().orEmpty()
             // Only send guided replies explicitly configured by the operator (e.g. "*180#|opt|07...|1").
             // Never blindly inject "1" into an unknown carrier menu or error dialog.
             val guidedSteps = if (segments.size > 1) segments.drop(1) else emptyList()
@@ -346,7 +354,7 @@ class BingwaForegroundService : Service() {
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         val summary = responseText.trim().take(240).ifBlank { "Confirmed via visible USSD menu on SIM 1" }
-                        db.updateStatus(transId, "fulfilled", channel, null, executionLine)
+                        db.updateStatus(transId, "fulfilled", channel, null, executionLine, summary)
                         inFlightTransIds.remove(transId)
                         activeVisibleSession.set(false)
                         if (wakeLock.isHeld) wakeLock.release()
@@ -363,7 +371,7 @@ class BingwaForegroundService : Service() {
                         executionLine: String
                     ) {
                         val cleanErr = error.trim().take(280).ifBlank { "Visible USSD menu failed on SIM 1" }
-                        db.updateStatus(transId, "failed", "accessibility_fallback", cleanErr, executionLine)
+                        db.updateStatus(transId, "failed", "accessibility_fallback", cleanErr, executionLine, cleanErr)
                         inFlightTransIds.remove(transId)
                         activeVisibleSession.set(false)
                         if (wakeLock.isHeld) wakeLock.release()
@@ -430,6 +438,8 @@ class BingwaForegroundService : Service() {
                 db.markSyncedExact(transId, status)
                 AutomationState.recordSyncTime(applicationContext)
                 Log.i("BingwaFgService", "Reported $transId -> $status to D1")
+            } else {
+                Log.w("BingwaFgService", "Status report for $transId rejected (HTTP $code); keeping pending_sync")
             }
         } catch (ex: Exception) {
             Log.w("BingwaFgService", "Status report for $transId kept Unsynced (offline): ${ex.message}")
@@ -458,8 +468,11 @@ class BingwaForegroundService : Service() {
                 setRequestProperty("Authorization", "Bearer $token")
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            conn.responseCode
+            val code = conn.responseCode
             conn.disconnect()
+            if (code !in 200..299) {
+                Log.w("BingwaFgService", "Airtime push rejected (HTTP $code) for KSh $balanceKes")
+            }
         } catch (ex: Exception) {
             Log.w("BingwaFgService", "Airtime push deferred (offline): ${ex.message}")
         }
@@ -490,6 +503,7 @@ class BingwaForegroundService : Service() {
                         put("channel", o.channel)
                         put("execution_line", o.executionLine ?: "")
                         put("last_error", o.lastError ?: "")
+                        put("ussd_response", o.ussdResponse ?: "")
                     }
                 )
             }
@@ -506,12 +520,15 @@ class BingwaForegroundService : Service() {
                 setRequestProperty("Authorization", "Bearer $token")
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode in 200..299) {
+            val code = conn.responseCode
+            if (code in 200..299) {
                 for (o in pending) {
                     db.markSyncedExact(o.transId, o.status)
                 }
                 AutomationState.recordSyncTime(applicationContext)
                 Log.i("BingwaFgService", "Synced ${pending.size} orders to Cloudflare D1")
+            } else {
+                Log.w("BingwaFgService", "Batch sync rejected (HTTP $code); keeping ${pending.size} orders pending")
             }
             conn.disconnect()
         } catch (ex: Exception) {

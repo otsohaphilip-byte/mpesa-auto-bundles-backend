@@ -31,8 +31,9 @@ class MpesaSmsReceiver : BroadcastReceiver() {
 
             AutomationState.recordSmsHeartbeat(appCtx)
 
-            // 1) Parse direct airtime balance SMS ("Your airtime balance is Ksh 120.50")
+            // 1) Parse direct airtime balance SMS ("Your airtime balance is Ksh 120.50", "Bal: 250.00 KSh", etc.)
             val directBalance = parseAirtimeBalanceSms(body)
+                ?: if (AirtimeBalanceParser.isBalanceSms(sender, body)) AirtimeBalanceParser.parseAmount(body) else null
             if (directBalance != null) {
                 val iso = AutomationState.recordAirtimeNumeric(appCtx, directBalance, "SMS: $body")
                 val resultIntent = Intent(BingwaForegroundService.ACTION_AIRTIME_RESULT).apply {

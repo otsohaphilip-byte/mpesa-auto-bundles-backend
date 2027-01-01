@@ -1450,9 +1450,11 @@
   function expandUssdLocal(template, phoneRaw) {
     const digits = String(phoneRaw || "0712345678").replace(/\D/g, "");
     const local = digits.startsWith("254") && digits.length === 12 ? "0" + digits.slice(3) : (digits || "0712345678");
-    return String(template || "*180*1*1*BF#")
-      .replaceAll("{PHONE}", local)
-      .replace(/\bBF\b/g, local);
+    const tpl = String(template || "").replace(/\s+/g, "");
+    if (!tpl) return "Select an offer";
+    return tpl
+      .replace(/\{(?:PHONE|MSISDN)\}/gi, local)
+      .replace(/BF/gi, local);
   }
 
   function statusClass(status) {
@@ -1525,9 +1527,10 @@
 
   function applyAirtimeFromServer(source) {
     if (!source) return;
-    const rawBal = source.airtime_balance_kes;
+    const raw = source.airtime_balance_kes;
+    const rawBal = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
     const rawTs = source.airtime_last_checked_at;
-    if (typeof rawBal === "number" && Number.isFinite(rawBal) && rawBal >= 0) {
+    if (Number.isFinite(rawBal) && rawBal >= 0) {
       const serverTs = rawTs ? Date.parse(rawTs) || 0 : 0;
       const curTs = state.airtimeLastCheckedAt ? Date.parse(state.airtimeLastCheckedAt) || 0 : 0;
       if (state.airtimeBalance === null || serverTs >= curTs) {
@@ -1779,7 +1782,7 @@
     const raw = document.getElementById("qfPhone").value || "0712345678";
     const offerId = Number(document.getElementById("qfOffer").value);
     const offer = state.offers.find((o) => Number(o.id) === offerId);
-    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
+    const tpl = offer ? offer.ussd_code : "";
     document.getElementById("qfUssdPreview").textContent = expandUssdLocal(tpl, raw);
   }
 
@@ -2260,6 +2263,7 @@
     ]);
     state.overview = data;
     state.settings = data.settings || state.settings;
+    applyAirtimeFromServer(data);
     applyAirtimeFromServer(state.settings);
     hydrateAirtimeFromBridge();
     if (statsData) state.stats = statsData;

@@ -7,9 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -22,11 +19,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Hybrid host activity launching the Scanford Zion 5-screen dashboard (served from
@@ -212,73 +204,28 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun getOrCreateSessionKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = ks.getKey(KEYSTORE_ALIAS, null)
-        if (existing is SecretKey) return existing
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(
-                KEYSTORE_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build()
-        )
-        return gen.generateKey()
-    }
-
-    private fun encryptSessionValue(plaintext: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSessionKey())
-        val iv = cipher.iv
-        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-    }
-
-    private fun decryptSessionValue(encoded: String): String? {
-        return try {
-            val parts = encoded.split(":")
-            if (parts.size != 2) return null
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSessionKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     inner class ScanfordBridge {
         @JavascriptInterface
         fun saveSession(token: String?, phone: String?) {
-            val prefs = getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
             if (token.isNullOrBlank()) return
             try {
-                val payload = JSONObject().apply {
-                    put("token", token)
-                    put("phone", phone ?: "")
-                    put("saved_at", System.currentTimeMillis())
-                }.toString()
-                prefs.edit().putString(KEY_SESSION_BLOB, encryptSessionValue(payload)).apply()
-            } catch (_: Exception) {
-                // fallback if Keystore temporarily unavailable during screen lock
+                SessionVault.save(applicationContext, token, phone)
+            } catch (_: Throwable) {
+                // Keep session alive safely without crashing WebView bridge
             }
         }
 
         @JavascriptInterface
         fun getSessionJson(): String {
-            // Retry once if Android Keystore is transiently busy during SMS wake / screen unlock.
-            // Never delete or clear KEY_SESSION_BLOB on any error — only explicit Sign out clears it.
-            val prefs = getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
-            val blob = prefs.getString(KEY_SESSION_BLOB, null) ?: return "{}"
+            // Reads SessionVault in-memory singleton first, then Keystore-encrypted vault with 1 retry.
+            // Never clears the session on transient Keystore errors — only explicit Sign out clears it.
             for (attempt in 0..1) {
                 try {
-                    val decrypted = decryptSessionValue(blob)
-                    if (!decrypted.isNullOrBlank()) return decrypted
-                } catch (_: Exception) {
+                    val json = SessionVault.load(applicationContext)
+                    if (json != null && json.optString("token", "").isNotBlank()) {
+                        return json.toString()
+                    }
+                } catch (_: Throwable) {
                     // transient Keystore error — retry once
                 }
                 if (attempt == 0) {
@@ -295,11 +242,8 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun clearSession() {
             try {
-                getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .remove(KEY_SESSION_BLOB)
-                    .apply()
-            } catch (_: Exception) {
+                SessionVault.clear(applicationContext)
+            } catch (_: Throwable) {
                 // ignore
             }
         }
@@ -313,7 +257,7 @@ class MainActivity : AppCompatActivity() {
                 action = BingwaForegroundService.ACTION_CHECK_AIRTIME
                 putExtra(BingwaForegroundService.EXTRA_SIM_SLOT, 1)
             }
-            startForegroundService(intent)
+            startServiceSafely(intent)
         }
 
         @JavascriptInterface
@@ -327,7 +271,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(BingwaForegroundService.EXTRA_CHECKED_ISO, iso)
                 putExtra(BingwaForegroundService.EXTRA_MESSAGE, src)
             }
-            startForegroundService(pushIntent)
+            startServiceSafely(pushIntent)
         }
 
         @JavascriptInterface
@@ -370,7 +314,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                 action = if (running) BingwaForegroundService.ACTION_START_DISPATCH else BingwaForegroundService.ACTION_STOP_DISPATCH
             }
-            startForegroundService(intent)
+            startServiceSafely(intent)
         }
 
         @JavascriptInterface
@@ -378,7 +322,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                 action = BingwaForegroundService.ACTION_POLL_AND_DISPATCH
             }
-            startForegroundService(intent)
+            startServiceSafely(intent)
         }
 
         @JavascriptInterface
@@ -386,13 +330,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
                 action = BingwaForegroundService.ACTION_SYNC_NOW
             }
-            startForegroundService(intent)
+            startServiceSafely(intent)
         }
-    }
-
-    companion object {
-        private const val SESSION_PREFS = "sze_session_prefs"
-        private const val KEY_SESSION_BLOB = "enc_session_v1"
-        private const val KEYSTORE_ALIAS = "sze_session_aes_key"
     }
 }
