@@ -4,11 +4,16 @@
 
 import { DEFAULT_SETTINGS } from "./offers-data.js";
 
-const EPHEMERAL_SECRET_KEY = (() => {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return btoa(String.fromCharCode(...bytes));
-})();
+let ephemeralSecretKey = null;
+
+function getEphemeralSecretKey() {
+  if (!ephemeralSecretKey) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralSecretKey = btoa(String.fromCharCode(...bytes));
+  }
+  return ephemeralSecretKey;
+}
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -136,7 +141,7 @@ function timingSafeEqual(a, b) {
 
 function getSigningSecret(env) {
   // Always prefer configured Wrangler secret; ephemeral random key only prevents boot crash in unconfigured dev.
-  return getEnvString(env, "JWT_SECRET") || EPHEMERAL_SECRET_KEY;
+  return getEnvString(env, "JWT_SECRET") || getEphemeralSecretKey();
 }
 
 async function importHmacKey(secret) {
