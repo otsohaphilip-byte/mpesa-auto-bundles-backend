@@ -1,0 +1,557 @@
+name: D1 Safe Repair and Deploy Worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-worker-deploy-main
+  cancel-in-progress: false
+
+jobs:
+  safe-repair-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      # wrangler.jsonc support requires Wrangler >= 3.91.0.
+      # 3.114.17 is the final security-patched Wrangler 3.x release compatible with wrangler-action@v3.
+      WRANGLER_VERSION: "3.114.17"
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+      D1_DATABASE_NAME: "scanfordzion_db"
+      D1_DATABASE_ID: "b69f24a9-4379-46df-9499-b4cc8e02353a"
+      BACKUP_DIR: "d1-backup"
+      REPORT_DIR: "d1-repair-reports"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies, build assets, and run D1 safety tests
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          node --check scripts/reconcile-d1-baseline.js
+          node --check scripts/apply-d1-additive-reconcile.js
+          node --check scripts/reconcile-d1-baseline.test.js
+          node --check scripts/apply-d1-additive-reconcile.test.js
+          node scripts/reconcile-d1-baseline.test.js
+          node scripts/apply-d1-additive-reconcile.test.js
+
+      - name: Verify Worker config, archive isolation, and deployment safety gates
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret."
+            exit 1
+          fi
+          if [ ! -s "wrangler.jsonc" ] || [ ! -s "src/worker.js" ]; then
+            echo "::error::Missing wrangler.jsonc or src/worker.js"
+            exit 1
+          fi
+          if [ ! -s "public/admin.html" ] || [ ! -s "public/index.html" ]; then
+            echo "::error::Missing synced static assets in public/"
+            exit 1
+          fi
+          cmp -s admin.html public/admin.html || { echo "::error::public/admin.html is stale!"; exit 1; }
+          cmp -s admin.html public/index.html || { echo "::error::public/index.html is stale!"; exit 1; }
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+            const db = (cfg.d1_databases || [])[0];
+            if (!db || db.binding !== "DB" || db.database_name !== process.env.D1_DATABASE_NAME || db.database_id !== process.env.D1_DATABASE_ID || db.migrations_dir !== "migrations") {
+              console.error("ERROR: wrangler.jsonc d1_databases entry does not match expected scanfordzion_db / b69f24a9-4379-46df-9499-b4cc8e02353a / migrations.");
+              process.exit(1);
+            }
+            if (!cfg.main || !fs.existsSync(cfg.main)) {
+              console.error("ERROR: Missing Worker entry point referenced by wrangler.jsonc:", cfg.main);
+              process.exit(1);
+            }
+            console.log("Verified target:", {
+              name: cfg.name,
+              binding: db.binding,
+              database_name: db.database_name,
+              database_id: db.database_id,
+              migrations_dir: db.migrations_dir
+            });
+          '
+          DUP_MIG=$(ls migrations/*.sql | xargs -n1 basename | cut -d_ -f1 | sort | uniq -d)
+          if [ -n "$DUP_MIG" ]; then
+            echo "::error::Duplicate migration prefixes detected: $DUP_MIG"
+            exit 1
+          fi
+          for archived in \
+            0001_init.sql \
+            0002_seed_offers.sql \
+            0003_execution_lines.sql \
+            0004_dedup_keys.sql \
+            0005_dedup_transids.sql \
+            0006_single_sim_lock.sql \
+            0007_ussd_response.sql \
+            0008_reset_history_and_replace_offers.sql \
+            0009_clean_slate_and_exact_offers.sql \
+            0010_replace_exact_31_offers.sql; do
+            if [ -e "migrations/$archived" ]; then
+              echo "::error::Archived historical migration reintroduced into active migrations/: $archived"
+              exit 1
+            fi
+            if [ ! -s "migrations-archive/$archived" ]; then
+              echo "::error::Missing archived historical migration in migrations-archive/: $archived"
+              exit 1
+            fi
+          done
+          if grep -qi "hello world" src/worker.js; then
+            echo "::error::Forbidden 'Hello world' placeholder detected in src/worker.js!"
+            exit 1
+          fi
+
+      - name: Check remote D1 pending migrations safety gates (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          mkdir -p "$REPORT_DIR"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          set +e
+          npx --yes "wrangler@${WRANGLER_VERSION}" d1 migrations list "$D1_DATABASE_NAME" --remote --config wrangler.jsonc 2>&1 \
+            | redact_stream | tee "$RUNNER_TEMP/d1-list.log"
+          LIST_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$LIST_RC" -ne 0 ]; then
+            echo "::error::wrangler d1 migrations list failed (exit $LIST_RC)."
+            exit "$LIST_RC"
+          fi
+
+          # Safety gate: never execute historical DELETE migrations (0008/0009/0010) against live production data
+          if grep -Eq '0008_reset_history_and_replace_offers\.sql|0009_clean_slate_and_exact_offers\.sql|0010_replace_exact_31_offers\.sql' "$RUNNER_TEMP/d1-list.log"; then
+            echo "::error::ABORTED: Historical destructive migration(s) (0008/0009/0010) are listed as pending on scanfordzion_db."
+            exit 1
+          fi
+
+          # Safety gate: never blindly execute historical migrations 0001-0007 against live production data
+          if grep -Eq '0001_init\.sql|0002_seed_offers\.sql|0003_execution_lines\.sql|0004_dedup_keys\.sql|0005_dedup_transids\.sql|0006_single_sim_lock\.sql|0007_ussd_response\.sql' "$RUNNER_TEMP/d1-list.log"; then
+            echo "::error::ABORTED: Pending historical migration(s) (0001-0007) detected on scanfordzion_db. Refusing blind migration execution."
+            exit 1
+          fi
+
+      - name: 1. Back up live scanfordzion_db (export + checksum + Time Travel info)
+        id: backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          echo "backup_verified=false" >> "$GITHUB_OUTPUT"
+          mkdir -p "$BACKUP_DIR"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          TS=$(date -u +"%Y%m%dT%H%M%SZ")
+          BACKUP_FILE="${BACKUP_DIR}/${D1_DATABASE_NAME}-backup-${GITHUB_RUN_ID}-${TS}.sql"
+          BACKUP_SHA_FILE="${BACKUP_FILE}.sha256"
+          TT_FILE="${BACKUP_DIR}/time-travel-info-${GITHUB_RUN_ID}-${TS}.txt"
+
+          echo "=== Capturing Time Travel bookmark (supplementary metadata) ==="
+          set +e
+          npx --yes "wrangler@${WRANGLER_VERSION}" d1 time-travel info "$D1_DATABASE_NAME" --config wrangler.jsonc 2>&1 \
+            | redact_stream | tee "$TT_FILE"
+          TT_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$TT_RC" -ne 0 ]; then
+            echo "::warning::d1 time-travel info exited $TT_RC; continuing with full SQL export as authoritative backup."
+          fi
+
+          echo "=== Exporting full remote D1 backup ==="
+          set +e
+          npx --yes "wrangler@${WRANGLER_VERSION}" d1 export "$D1_DATABASE_NAME" --remote --config wrangler.jsonc --output "$BACKUP_FILE" 2>&1 \
+            | redact_stream
+          EXPORT_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$EXPORT_RC" -ne 0 ]; then
+            echo "::error::d1 export failed (exit $EXPORT_RC). Aborting before any database changes."
+            exit "$EXPORT_RC"
+          fi
+
+          if [ ! -s "$BACKUP_FILE" ]; then
+            echo "::error::Backup file is missing or empty: $BACKUP_FILE. Aborting before any database changes."
+            exit 1
+          fi
+          if ! grep -Eq 'CREATE[[:space:]]+TABLE|INSERT[[:space:]]+INTO' "$BACKUP_FILE"; then
+            echo "::error::Backup file does not look like a valid SQL dump: $BACKUP_FILE. Aborting."
+            exit 1
+          fi
+
+          sha256sum "$BACKUP_FILE" > "$BACKUP_SHA_FILE"
+          BACKUP_SHA=$(cut -d' ' -f1 "$BACKUP_SHA_FILE")
+          BACKUP_BYTES=$(wc -c < "$BACKUP_FILE" | tr -d ' ')
+          BACKUP_REF="$(basename "$BACKUP_FILE")@sha256:${BACKUP_SHA:0:16}"
+
+          echo "backup_ref=$BACKUP_REF" >> "$GITHUB_OUTPUT"
+          echo "backup_file=$BACKUP_FILE" >> "$GITHUB_OUTPUT"
+          echo "backup_sha256=$BACKUP_SHA" >> "$GITHUB_OUTPUT"
+          echo "backup_bytes=$BACKUP_BYTES" >> "$GITHUB_OUTPUT"
+          echo "backup_verified=true" >> "$GITHUB_OUTPUT"
+          echo "Backup verified: $BACKUP_REF ($BACKUP_BYTES bytes)"
+
+      - name: Upload scanfordzion_db backup artifact (must succeed before any write)
+        if: ${{ steps.backup.outputs.backup_verified == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: scanfordzion-db-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.BACKUP_DIR }}/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 2-3. Dry-run additive reconciliation and fail closed on manualReviewItems
+        id: dry_run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          echo "manual_review_clear=false" >> "$GITHUB_OUTPUT"
+          echo "planned_count=0" >> "$GITHUB_OUTPUT"
+          mkdir -p "$REPORT_DIR"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          set +e
+          node scripts/apply-d1-additive-reconcile.js --dry-run --json \
+            > "$REPORT_DIR/d1-dry-run.json" \
+            2> "$REPORT_DIR/d1-dry-run.stderr.raw"
+          DRY_RC=$?
+          set -e
+          redact_stream < "$REPORT_DIR/d1-dry-run.stderr.raw" > "$REPORT_DIR/d1-dry-run.stderr.log"
+          rm -f "$REPORT_DIR/d1-dry-run.stderr.raw"
+
+          if [ -s "$REPORT_DIR/d1-dry-run.stderr.log" ]; then
+            echo "=== Dry-run stderr (redacted) ==="
+            cat "$REPORT_DIR/d1-dry-run.stderr.log" >&2
+          fi
+          if [ "$DRY_RC" -ne 0 ] || [ ! -s "$REPORT_DIR/d1-dry-run.json" ]; then
+            echo "::error::Dry-run additive reconciliation failed (exit $DRY_RC). Aborting before any write."
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const dry = JSON.parse(fs.readFileSync(process.env.REPORT_DIR + "/d1-dry-run.json", "utf8"));
+            const expectedTables = ["offers", "orders", "sync_logs", "c2b_confirmations", "dedup_keys", "dedup_transids"];
+            if (dry.mode !== "dry-run" || dry.writesPerformed !== 0) {
+              console.error("ABORTED: Dry-run did not report mode=dry-run and writesPerformed=0.");
+              process.exit(1);
+            }
+            if (dry.database !== process.env.D1_DATABASE_NAME || dry.databaseId !== process.env.D1_DATABASE_ID) {
+              console.error("ABORTED: Dry-run database mismatch:", dry.database, dry.databaseId);
+              process.exit(1);
+            }
+            if (!dry.businessCountsBefore || dry.businessCountsBefore.offers !== 31) {
+              console.error("ABORTED: Expected exactly 31 live offers before repair, got:", dry.businessCountsBefore && dry.businessCountsBefore.offers);
+              process.exit(1);
+            }
+            for (const tbl of expectedTables) {
+              const v = dry.businessCountsBefore[tbl];
+              if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+                console.error("ABORTED: Missing or invalid pre-repair row count for table:", tbl, v);
+                process.exit(1);
+              }
+            }
+            if (typeof dry.offersFingerprintBefore !== "string" || !/^[a-f0-9]{64}$/.test(dry.offersFingerprintBefore)) {
+              console.error("ABORTED: Missing or invalid SHA-256 offers fingerprint before repair.");
+              process.exit(1);
+            }
+            if (!Array.isArray(dry.rowCountMismatches) || dry.rowCountMismatches.length > 0) {
+              console.error("ABORTED: Dry-run reported row count mismatches:", dry.rowCountMismatches);
+              process.exit(1);
+            }
+            if (!Array.isArray(dry.plannedStatements)) {
+              console.error("ABORTED: Dry-run missing plannedStatements array.");
+              process.exit(1);
+            }
+            if (!Array.isArray(dry.manualReviewItems)) {
+              console.error("ABORTED: Dry-run missing manualReviewItems array.");
+              process.exit(1);
+            }
+            console.log("Dry-run summary:", {
+              mode: dry.mode,
+              writesPerformed: dry.writesPerformed,
+              plannedStatementsCount: dry.plannedStatements.length,
+              manualReviewItemsCount: dry.manualReviewItems.length,
+              businessCountsBefore: dry.businessCountsBefore,
+              offersFingerprintBefore: dry.offersFingerprintBefore,
+              eligibleHistoryMigrations: dry.eligibleHistoryMigrations
+            });
+            for (const st of dry.plannedStatements) {
+              console.log(`  PLANNED [${st.category}] ${st.id}: ${st.sql}`);
+            }
+            if (dry.manualReviewItems.length > 0) {
+              console.error("ABORTED: manualReviewItems is non-empty; refusing automatic database repair.");
+              for (const item of dry.manualReviewItems) console.error("  MANUAL_REVIEW:", item);
+              process.exit(1);
+            }
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `manual_review_clear=true\nplanned_count=${dry.plannedStatements.length}\n`
+            );
+          '
+
+      - name: 4. Apply allowlisted additive repairs only (using backup confirmation)
+        id: apply
+        if: ${{ steps.backup.outputs.backup_verified == 'true' && steps.dry_run.outputs.manual_review_clear == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_REF: ${{ steps.backup.outputs.backup_ref }}
+          PLANNED_COUNT: ${{ steps.dry_run.outputs.planned_count }}
+        run: |
+          set -o pipefail
+          echo "apply_completed=false" >> "$GITHUB_OUTPUT"
+          echo "applied_mode=none" >> "$GITHUB_OUTPUT"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          if [ -z "$BACKUP_REF" ]; then
+            echo "::error::Missing backup confirmation reference; refusing --apply."
+            exit 1
+          fi
+
+          if [ "$PLANNED_COUNT" -eq 0 ]; then
+            echo "No allowlisted additive repairs needed (planned_count=0); skipping --apply (zero writes performed)."
+            cp "$REPORT_DIR/d1-dry-run.json" "$REPORT_DIR/d1-apply.json"
+            echo "applied_mode=skipped-none-needed" >> "$GITHUB_OUTPUT"
+            echo "apply_completed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Applying $PLANNED_COUNT allowlisted additive statement(s) with backup confirmation: $BACKUP_REF"
+          echo "(No --reconcile-history, no migrations 0001-0010, no offer/order/record modifications.)"
+
+          set +e
+          node scripts/apply-d1-additive-reconcile.js --apply --confirm-backup="$BACKUP_REF" --json \
+            > "$REPORT_DIR/d1-apply.json" \
+            2> "$REPORT_DIR/d1-apply.stderr.raw"
+          APPLY_RC=$?
+          set -e
+          redact_stream < "$REPORT_DIR/d1-apply.stderr.raw" > "$REPORT_DIR/d1-apply.stderr.log"
+          rm -f "$REPORT_DIR/d1-apply.stderr.raw"
+
+          if [ -s "$REPORT_DIR/d1-apply.stderr.log" ]; then
+            echo "=== Apply stderr (redacted) ==="
+            cat "$REPORT_DIR/d1-apply.stderr.log" >&2
+          fi
+          if [ "$APPLY_RC" -ne 0 ] || [ ! -s "$REPORT_DIR/d1-apply.json" ]; then
+            echo "::error::Allowlisted additive repair failed (exit $APPLY_RC). Restore from backup artifact if needed."
+            exit 1
+          fi
+
+          echo "applied_mode=apply-additive-only" >> "$GITHUB_OUTPUT"
+          echo "apply_completed=true" >> "$GITHUB_OUTPUT"
+
+      - name: 5. Verify all 6 business-table row counts and 31 live offers are unchanged
+        id: verify_after
+        if: ${{ steps.apply.outputs.apply_completed == 'true' }}
+        env:
+          APPLIED_MODE: ${{ steps.apply.outputs.applied_mode }}
+        run: |
+          echo "verified=false" >> "$GITHUB_OUTPUT"
+          node -e '
+            const fs = require("fs");
+            const dry = JSON.parse(fs.readFileSync(process.env.REPORT_DIR + "/d1-dry-run.json", "utf8"));
+            const after = JSON.parse(fs.readFileSync(process.env.REPORT_DIR + "/d1-apply.json", "utf8"));
+            const expectedTables = ["offers", "orders", "sync_logs", "c2b_confirmations", "dedup_keys", "dedup_transids"];
+            const failures = [];
+
+            if (process.env.APPLIED_MODE === "apply-additive-only") {
+              if (after.mode !== "apply-additive-only") failures.push(`unexpected mode: ${after.mode}`);
+              if (!Array.isArray(after.recordedHistoryMigrations) || after.recordedHistoryMigrations.length > 0) {
+                failures.push(`unexpected d1_migrations history writes: ${JSON.stringify(after.recordedHistoryMigrations)}`);
+              }
+            }
+            if (after.offersUnchanged !== true) failures.push("offersUnchanged is not true");
+            if (after.offersFingerprintAfter !== dry.offersFingerprintBefore) {
+              failures.push(`offers SHA-256 changed: before=${dry.offersFingerprintBefore} after=${after.offersFingerprintAfter}`);
+            }
+            if (after.resetEpochUnchanged !== true) failures.push("resetEpochUnchanged is not true");
+            if (!Array.isArray(after.rowCountMismatches) || after.rowCountMismatches.length > 0) {
+              failures.push(`rowCountMismatches non-empty: ${JSON.stringify(after.rowCountMismatches)}`);
+            }
+            if (!after.businessCountsAfter || after.businessCountsAfter.offers !== 31) {
+              failures.push(`expected 31 live offers after repair, got ${after.businessCountsAfter && after.businessCountsAfter.offers}`);
+            }
+            for (const tbl of expectedTables) {
+              const b = dry.businessCountsBefore[tbl];
+              const a = after.businessCountsAfter && after.businessCountsAfter[tbl];
+              if (b !== a) failures.push(`table ${tbl} count drifted: before=${b} after=${a}`);
+            }
+            if (failures.length > 0) {
+              console.error("ABORTED: Post-repair verification failed:");
+              for (const f of failures) console.error("  -", f);
+              process.exit(1);
+            }
+            console.log("Post-repair integrity verified:", {
+              appliedMode: process.env.APPLIED_MODE,
+              appliedStatements: after.appliedStatements,
+              businessCountsBefore: dry.businessCountsBefore,
+              businessCountsAfter: after.businessCountsAfter,
+              offersCount: after.businessCountsAfter.offers,
+              offersSha256: after.offersFingerprintAfter,
+              offersUnchanged: true,
+              resetEpochUnchanged: true
+            });
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "verified=true\n");
+          '
+
+      - name: 6. Run read-only D1 readiness audit (reconcile-d1-baseline.js)
+        id: readiness
+        if: ${{ steps.verify_after.outputs.verified == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          echo "safe_to_proceed=false" >> "$GITHUB_OUTPUT"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          set +e
+          node scripts/reconcile-d1-baseline.js --json \
+            > "$REPORT_DIR/d1-readiness.json" \
+            2> "$REPORT_DIR/d1-readiness.stderr.raw"
+          AUDIT_RC=$?
+          set -e
+          redact_stream < "$REPORT_DIR/d1-readiness.stderr.raw" > "$REPORT_DIR/d1-readiness.stderr.log"
+          rm -f "$REPORT_DIR/d1-readiness.stderr.raw"
+
+          if [ -s "$REPORT_DIR/d1-readiness.stderr.log" ]; then
+            echo "=== Readiness stderr (redacted) ==="
+            cat "$REPORT_DIR/d1-readiness.stderr.log" >&2
+          fi
+          if [ ! -s "$REPORT_DIR/d1-readiness.json" ]; then
+            echo "::error::Read-only D1 readiness audit produced no JSON output (exit $AUDIT_RC)."
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const dry = JSON.parse(fs.readFileSync(process.env.REPORT_DIR + "/d1-dry-run.json", "utf8"));
+            const report = JSON.parse(fs.readFileSync(process.env.REPORT_DIR + "/d1-readiness.json", "utf8"));
+            const expectedTables = ["offers", "orders", "sync_logs", "c2b_confirmations", "dedup_keys", "dedup_transids"];
+            const destructive = [
+              "0008_reset_history_and_replace_offers.sql",
+              "0009_clean_slate_and_exact_offers.sql",
+              "0010_replace_exact_31_offers.sql"
+            ];
+            const recordedBad = (report.d1MigrationsRecorded || []).filter((m) => destructive.includes(m));
+            const drift = [];
+            for (const tbl of expectedTables) {
+              const b = dry.businessCountsBefore[tbl];
+              const a = report.businessCountsAfter && report.businessCountsAfter[tbl];
+              if (b !== a) drift.push(`${tbl}: dryRunBefore=${b} readinessAfter=${a}`);
+            }
+            console.log("Final D1 readiness check:", {
+              writesPerformed: report.writesPerformed,
+              safeToProceed: report.safeToProceed,
+              historicalCatalogueBlocking: report.historicalCatalogueBlocking,
+              liveOffersCount: report.businessCountsAfter && report.businessCountsAfter.offers,
+              rowCountMismatches: (report.rowCountMismatches || []).length,
+              endToEndDrift: drift.length,
+              recordedDestructive: recordedBad.length,
+              blockersCount: (report.blockers || []).length
+            });
+            if (
+              report.writesPerformed !== 0 ||
+              report.historicalCatalogueBlocking !== false ||
+              recordedBad.length > 0 ||
+              !Array.isArray(report.rowCountMismatches) ||
+              report.rowCountMismatches.length > 0 ||
+              drift.length > 0 ||
+              !report.businessCountsAfter ||
+              report.businessCountsAfter.offers !== 31 ||
+              report.safeToProceed !== true
+            ) {
+              console.error("ABORTED: D1 readiness check failed closed; Worker deployment blocked.");
+              for (const d of drift) console.error("  DRIFT:", d);
+              for (const b of report.blockers || []) console.error("  BLOCKER:", b);
+              process.exit(1);
+            }
+          '
+
+          if [ "$AUDIT_RC" -ne 0 ]; then
+            echo "::error::Read-only D1 readiness audit exited with status $AUDIT_RC; Worker deployment blocked."
+            exit "$AUDIT_RC"
+          fi
+
+          echo "safe_to_proceed=true" >> "$GITHUB_OUTPUT"
+
+      - name: 7. Deploy Worker with Wrangler (only when safeToProceed is true)
+        if: ${{ steps.backup.outputs.backup_verified == 'true' && steps.dry_run.outputs.manual_review_clear == 'true' && steps.verify_after.outputs.verified == 'true' && steps.readiness.outputs.safe_to_proceed == 'true' }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "3.114.17"
+          command: deploy --config wrangler.jsonc
+
+      - name: Upload sanitized repair & readiness reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d1-safe-repair-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.REPORT_DIR }}/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          BACKUP_VERIFIED: ${{ steps.backup.outputs.backup_verified || 'false' }}
+          BACKUP_REF: ${{ steps.backup.outputs.backup_ref || '(none)' }}
+          MANUAL_REVIEW_CLEAR: ${{ steps.dry_run.outputs.manual_review_clear || 'false' }}
+          PLANNED_COUNT: ${{ steps.dry_run.outputs.planned_count || '0' }}
+          APPLIED_MODE: ${{ steps.apply.outputs.applied_mode || 'not-run' }}
+          VERIFY_AFTER: ${{ steps.verify_after.outputs.verified || 'false' }}
+          SAFE_TO_PROCEED: ${{ steps.readiness.outputs.safe_to_proceed || 'false' }}
+        run: |
+          {
+            echo "### D1 Safe Repair and Deploy Summary"
+            echo "- **Backup verified & uploaded:** \`$BACKUP_VERIFIED\` (\`$BACKUP_REF\`)"
+            echo "- **Dry-run manualReviewItems clear:** \`$MANUAL_REVIEW_CLEAR\` (planned additive statements: \`$PLANNED_COUNT\`)"
+            echo "- **Apply mode:** \`$APPLIED_MODE\` (never runs 0008-0010, never modifies offers/records, never records history)"
+            echo "- **6 business-table counts & 31 offers unchanged:** \`$VERIFY_AFTER\`"
+            echo "- **Read-only readiness \`safeToProceed\`:** \`$SAFE_TO_PROCEED\`"
+          } >> "$GITHUB_STEP_SUMMARY"
