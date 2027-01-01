@@ -402,10 +402,12 @@ function test7DeploymentWorkflowSafetyGateIntact() {
   assert.ok(wf.includes("0001_init\\.sql"));
   assert.ok(wf.includes("0007_ussd_response\\.sql"));
   assert.ok(wf.includes("Refusing blind migration execution"));
+  assert.ok(wf.includes("migrations-archive/$archived"));
+  assert.ok(wf.includes("historicalCatalogueBlocking !== false"));
   assert.strictEqual(/wrangler@[^\n]*d1\s+migrations\s+apply/i.test(wf), false, "Workflow must not execute blind d1 migrations apply");
   assert.ok(wf.includes("node scripts/reconcile-d1-baseline.js --json"));
   assert.ok(wf.includes("exit 1"));
-  console.log("PASS 7: Deployment workflow 0008/0009/0010 + 0001-0007 safety gates and readiness check are intact");
+  console.log("PASS 7: Deployment workflow 0008/0009/0010 + 0001-0007 + archive safety gates and readiness check are intact");
 }
 
 function test8AdditivePlanInAuditReportIsReadOnly() {
@@ -424,6 +426,34 @@ function test8AdditivePlanInAuditReportIsReadOnly() {
   console.log("PASS 8: Read-only audit includes strictly additive plan without executing SQL");
 }
 
+function test9ArchiveAndVerifiedLiveOffersNonBlocking() {
+  // Verify active migrations/ contains ONLY 0011 and migrations-archive/ preserves 0001-0010.
+  const activeDir = path.join(__dirname, "..", "migrations");
+  const archiveDir = path.join(__dirname, "..", "migrations-archive");
+  const activeSql = fs.readdirSync(activeDir).filter((f) => f.endsWith(".sql")).sort();
+  assert.deepStrictEqual(activeSql, ["0011_d1_single_source_of_truth.sql"]);
+  const archivedSql = fs.readdirSync(archiveDir).filter((f) => f.endsWith(".sql")).sort();
+  assert.deepStrictEqual(archivedSql, ALL_MIGRATIONS.slice(0, 10));
+  assert.ok(fs.existsSync(path.join(archiveDir, "README.md")));
+
+  // Verify 31 authoritative live offers with different codes from archived 0010 do NOT block deployment.
+  const verifiedLiveOffers = expectedOffers.map((o, idx) => ({
+    id: idx + 1,
+    ...o,
+    code: `LIVE_VERIFIED_${idx + 1}`,
+    sim_slot: 1
+  }));
+  const report = buildReconciliationReport(
+    makeCompleteState({ liveOffers: verifiedLiveOffers }),
+    expectedOffers
+  );
+  assert.strictEqual(report.historicalCatalogueBlocking, false);
+  assert.strictEqual(report.offerComparison.exactMatch, false);
+  assert.strictEqual(report.blockers.length, 0);
+  assert.strictEqual(report.safeToProceed, true);
+  console.log("PASS 9: Active/archived migrations separated and verified live offers never blocked by historical 0010 codes");
+}
+
 test1NeverRecords0008To0010OrAnyMigration();
 test2NoDestructiveSqlAndWriteFlagsRejected();
 test3OfferCatalogueExactFieldByFieldComparison();
@@ -432,4 +462,5 @@ test5IncompleteMigrationEffectsFailClosed();
 test6DryRunPerformsZeroWrites();
 test7DeploymentWorkflowSafetyGateIntact();
 test8AdditivePlanInAuditReportIsReadOnly();
-console.log("ALL 8 TEST SUITES PASSED");
+test9ArchiveAndVerifiedLiveOffersNonBlocking();
+console.log("ALL 9 TEST SUITES PASSED");

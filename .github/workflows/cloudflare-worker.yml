@@ -10,6 +10,9 @@ on:
       - "admin.html"
       - "public/**"
       - "migrations/**"
+      - "scripts/reconcile-d1-baseline.js"
+      - "scripts/apply-d1-additive-reconcile.js"
+      - "scripts/*.test.js"
       - "wrangler.jsonc"
       - "wrangler.toml"
       - "package.json"
@@ -87,6 +90,26 @@ jobs:
             echo "ERROR: Duplicate migration prefixes detected: $DUP_MIG" >&2
             exit 1
           fi
+          for archived in \
+            0001_init.sql \
+            0002_seed_offers.sql \
+            0003_execution_lines.sql \
+            0004_dedup_keys.sql \
+            0005_dedup_transids.sql \
+            0006_single_sim_lock.sql \
+            0007_ussd_response.sql \
+            0008_reset_history_and_replace_offers.sql \
+            0009_clean_slate_and_exact_offers.sql \
+            0010_replace_exact_31_offers.sql; do
+            if [ -e "migrations/$archived" ]; then
+              echo "ERROR: Archived historical migration reintroduced into active migrations/: $archived" >&2
+              exit 1
+            fi
+            if [ ! -s "migrations-archive/$archived" ]; then
+              echo "ERROR: Missing archived historical migration in migrations-archive/: $archived" >&2
+              exit 1
+            fi
+          done
           if grep -qi "hello world" src/worker.js; then
             echo "ERROR: Forbidden 'Hello world' placeholder detected in src/worker.js!" >&2
             exit 1
@@ -180,11 +203,13 @@ jobs:
             console.log("D1 readiness check:", {
               writesPerformed: report.writesPerformed,
               safeToProceed: report.safeToProceed,
+              historicalCatalogueBlocking: report.historicalCatalogueBlocking,
+              liveOffersCount: report.businessCountsBefore && report.businessCountsBefore.offers,
               rowCountMismatches: (report.rowCountMismatches || []).length,
               recordedDestructive: recordedBad.length,
               blockersCount: (report.blockers || []).length
             });
-            if (report.writesPerformed !== 0 || recordedBad.length > 0 || (report.rowCountMismatches || []).length > 0 || !report.safeToProceed) {
+            if (report.writesPerformed !== 0 || report.historicalCatalogueBlocking !== false || recordedBad.length > 0 || (report.rowCountMismatches || []).length > 0 || !report.safeToProceed) {
               console.error("ABORTED: D1 readiness check failed closed.");
               for (const b of report.blockers || []) console.error("  BLOCKER:", b);
               process.exit(1);

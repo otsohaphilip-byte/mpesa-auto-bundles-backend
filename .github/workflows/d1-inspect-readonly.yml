@@ -243,16 +243,21 @@ jobs:
 
           // 8. Automated read-only comparison against migrations 0001-0011 (especially 0008-0010)
           out.push("## 8. Automated Comparison Against Migrations `0001`-`0011`");
-          const localMigrations = fs.readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort();
+          const activeMigrations = fs.readdirSync("migrations").filter((f) => f.endsWith(".sql")).map((name) => ({ name, location: "active (migrations/)" }));
+          const archivedMigrations = fs.existsSync("migrations-archive")
+            ? fs.readdirSync("migrations-archive").filter((f) => f.endsWith(".sql")).map((name) => ({ name, location: "archived (migrations-archive/)" }))
+            : [];
+          const localMigrations = [...activeMigrations, ...archivedMigrations].sort((a, b) => a.name.localeCompare(b.name));
           const appliedSet = new Set((resultsMap.d1_migrations || []).map((r) => String(r.name || "").trim()));
           const offersCols = new Set((resultsMap.offers_schema || []).map((r) => String(r.name || "").toLowerCase()));
           const ordersCols = new Set((resultsMap.orders_schema || []).map((r) => String(r.name || "").toLowerCase()));
           const offersIdx = new Set((resultsMap.offers_indexes || []).map((r) => String(r.name || "").toLowerCase()));
 
-          out.push("### 8a. Migration Status (Local vs `d1_migrations`)");
-          out.push(toMarkdownTable(localMigrations.map((name) => ({
-            migration: name,
-            recorded_in_d1: appliedSet.has(name) ? "YES" : "NO (PENDING)"
+          out.push("### 8a. Migration Status (Local Active + Archived vs `d1_migrations`)");
+          out.push(toMarkdownTable(localMigrations.map((entry) => ({
+            migration: entry.name,
+            location: entry.location,
+            recorded_in_d1: appliedSet.has(entry.name) ? "YES" : "NO"
           }))));
 
           out.push("### 8b. Schema Effects Check");
@@ -270,8 +275,8 @@ jobs:
           ];
           out.push(toMarkdownTable(schemaChecks));
 
-          out.push("### 8c. Live Production Offers vs `0010_replace_exact_31_offers.sql` (31 Intended Offers)");
-          const expectedSqlPath = path.join("migrations", "0010_replace_exact_31_offers.sql");
+          out.push("### 8c. Live Production Offers vs Archived `0010_replace_exact_31_offers.sql` (Informational Only — Non-Blocking)");
+          const expectedSqlPath = path.join("migrations-archive", "0010_replace_exact_31_offers.sql");
           if (fs.existsSync(expectedSqlPath) && Array.isArray(resultsMap.offers_rows)) {
             const expectedOffers = parseSqlOffers(fs.readFileSync(expectedSqlPath, "utf8"));
             const liveByCode = new Map(resultsMap.offers_rows.map((r) => [String(r.code || "").trim(), r]));

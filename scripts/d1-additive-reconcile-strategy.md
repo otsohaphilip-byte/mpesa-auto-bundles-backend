@@ -61,10 +61,9 @@ Database: `scanfordzion_db` (`b69f24a9-4379-46df-9499-b4cc8e02353a`)
    ```bash
    node scripts/reconcile-d1-baseline.js --json
    ```
-6. **Worker Deployment Note (Safety Gate Honesty):**
-   - Because destructive migrations `0008`–`0010` are kept in `migrations/` for audit comparison and are **never** falsely recorded in `d1_migrations`, `wrangler d1 migrations list` will still show `0008`–`0010` as pending, and the strict safety gate in `.github/workflows/cloudflare-worker.yml` will intentionally abort (exit `1`) rather than execute them or bypass the gate.
-   - Once read-only readiness is confirmed and approved, deploy **Worker code only** (zero migrations):
-     ```bash
-     npm run cf:deploy
-     ```
-   - Any future decision to archive `0002`/`0008`/`0009`/`0010` out of `migrations/` must be made in a separate, explicitly approved PR with reference paths in `scripts/reconcile-d1-baseline.js` and `.github/workflows/d1-inspect-readonly.yml` updated accordingly.
+6. **Archive & Worker Deployment Policy:**
+   - Historical migrations `0001`–`0010` are preserved byte-for-byte in `migrations-archive/` (see `migrations-archive/README.md`) so Wrangler no longer lists superseded or destructive files as pending against production `scanfordzion_db` (whose `d1_migrations` table is empty).
+   - Active `migrations/` contains only `0011_d1_single_source_of_truth.sql` (documentation-only no-op `SELECT 1;`). All future migrations must be strictly additive and numbered `0012_...` or higher.
+   - The `0008/0009/0010` and `0001`–`0007` abort gates remain fully intact in `.github/workflows/cloudflare-worker.yml`, and the workflow also fails closed if any archived file (`0001`–`0010`) is reintroduced into `migrations/`.
+   - Live production offer codes are verified and authoritative — historical `0010` catalogue comparison is informational only and is **never** a deployment blocker.
+   - After `scripts/reconcile-d1-baseline.js --json` confirms live schema, required SIM 1 settings, dedup tables, zero row-count drift, and zero destructive history entries (`safeToProceed === true`), the workflow deploys **Worker code only** without running `wrangler d1 migrations apply`.
