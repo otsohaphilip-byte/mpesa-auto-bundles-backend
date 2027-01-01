@@ -399,8 +399,29 @@ function test7DeploymentWorkflowSafetyGateIntact() {
   assert.ok(wf.includes("0009_clean_slate_and_exact_offers\\.sql"));
   assert.ok(wf.includes("0010_replace_exact_31_offers\\.sql"));
   assert.ok(wf.includes("ABORTED: Historical destructive migration(s) (0008/0009/0010)"));
+  assert.ok(wf.includes("0001_init\\.sql"));
+  assert.ok(wf.includes("0007_ussd_response\\.sql"));
+  assert.ok(wf.includes("Refusing blind migration execution"));
+  assert.strictEqual(/wrangler@[^\n]*d1\s+migrations\s+apply/i.test(wf), false, "Workflow must not execute blind d1 migrations apply");
+  assert.ok(wf.includes("node scripts/reconcile-d1-baseline.js --json"));
   assert.ok(wf.includes("exit 1"));
-  console.log("PASS 7: Deployment workflow 0008/0009/0010 safety gate is intact");
+  console.log("PASS 7: Deployment workflow 0008/0009/0010 + 0001-0007 safety gates and readiness check are intact");
+}
+
+function test8AdditivePlanInAuditReportIsReadOnly() {
+  const state = makeCompleteState({
+    offersIdxs: new Set(["idx_offers_active_price_window"]),
+    ordersCols: new Set(["id", "status", "customer_phone", "created_at", "execution_line"])
+  });
+  const report = buildReconciliationReport(state, expectedOffers);
+  assert.ok(report.additivePlan);
+  assert.strictEqual(report.additivePlan.safeOnlyAdditive, true);
+  assert.strictEqual(report.additivePlan.executesAgainstDb, false);
+  const ids = report.additivePlan.statements.map((s) => s.id);
+  assert.ok(ids.includes("column:orders.ussd_response"));
+  assert.ok(ids.includes("index:idx_offers_price_window_lookup"));
+  assert.ok(report.additivePlan.manualReviewItems.some((m) => m.includes("idx_offers_active_price_window")));
+  console.log("PASS 8: Read-only audit includes strictly additive plan without executing SQL");
 }
 
 test1NeverRecords0008To0010OrAnyMigration();
@@ -410,4 +431,5 @@ test4BusinessRecordsPreservedIncludingDedupTransids();
 test5IncompleteMigrationEffectsFailClosed();
 test6DryRunPerformsZeroWrites();
 test7DeploymentWorkflowSafetyGateIntact();
-console.log("ALL 7 TEST SUITES PASSED");
+test8AdditivePlanInAuditReportIsReadOnly();
+console.log("ALL 8 TEST SUITES PASSED");

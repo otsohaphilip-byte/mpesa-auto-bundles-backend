@@ -37,10 +37,16 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install dependencies and build assets
+      - name: Install dependencies, build assets, and run D1 safety tests
         run: |
           npm install --no-audit --no-fund
           npm run build
+          node --check scripts/reconcile-d1-baseline.js
+          node --check scripts/apply-d1-additive-reconcile.js
+          node --check scripts/reconcile-d1-baseline.test.js
+          node --check scripts/apply-d1-additive-reconcile.test.js
+          node scripts/reconcile-d1-baseline.test.js
+          node scripts/apply-d1-additive-reconcile.test.js
 
       - name: Verify Worker config and production bundle
         run: |
@@ -96,7 +102,7 @@ jobs:
             exit 1
           fi
 
-      - name: Diagnose and apply D1 migrations remotely (scanfordzion_db)
+      - name: Verify D1 migration safety gate and readiness (read-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -144,17 +150,54 @@ jobs:
             exit 1
           fi
 
-          echo "=== Applying pending D1 migrations remotely ==="
-          set +e
-          npx --yes "wrangler@${WRANGLER_VERSION}" d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc 2>&1 \
-            | redact_stream | tee "$RUNNER_TEMP/d1-apply.log"
-          APPLY_RC=${PIPESTATUS[0]}
-          set -e
-          if [ "$APPLY_RC" -ne 0 ]; then
-            echo "::error::wrangler d1 migrations apply failed (exit $APPLY_RC). See redacted diagnostic output above."
-            dump_wrangler_log
-            exit "$APPLY_RC"
+          # Safety gate: never blindly execute historical migrations 0001-0007 against live production data
+          if grep -Eq '0001_init\.sql|0002_seed_offers\.sql|0003_execution_lines\.sql|0004_dedup_keys\.sql|0005_dedup_transids\.sql|0006_single_sim_lock\.sql|0007_ussd_response\.sql' "$RUNNER_TEMP/d1-list.log"; then
+            echo "::error::ABORTED: Pending historical migration(s) (0001-0007) detected on scanfordzion_db. Refusing blind migration execution; run scripts/reconcile-d1-baseline.js and scripts/apply-d1-additive-reconcile.js first."
+            exit 1
           fi
+
+          echo "=== Read-only D1 database readiness audit (scanfordzion_db) ==="
+          set +e
+          node scripts/reconcile-d1-baseline.js --json \
+            > "$RUNNER_TEMP/d1-readiness.json" \
+            2> "$RUNNER_TEMP/d1-readiness.stderr.raw"
+          AUDIT_RC=$?
+          set -e
+          redact_stream < "$RUNNER_TEMP/d1-readiness.stderr.raw" >&2 || true
+          rm -f "$RUNNER_TEMP/d1-readiness.stderr.raw"
+
+          if [ ! -s "$RUNNER_TEMP/d1-readiness.json" ]; then
+            echo "::error::Read-only D1 readiness audit produced no JSON output (exit $AUDIT_RC)."
+            dump_wrangler_log
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/d1-readiness.json", "utf8"));
+            const destructive = ["0008_reset_history_and_replace_offers.sql", "0009_clean_slate_and_exact_offers.sql", "0010_replace_exact_31_offers.sql"];
+            const recordedBad = (report.d1MigrationsRecorded || []).filter((m) => destructive.includes(m));
+            console.log("D1 readiness check:", {
+              writesPerformed: report.writesPerformed,
+              safeToProceed: report.safeToProceed,
+              rowCountMismatches: (report.rowCountMismatches || []).length,
+              recordedDestructive: recordedBad.length,
+              blockersCount: (report.blockers || []).length
+            });
+            if (report.writesPerformed !== 0 || recordedBad.length > 0 || (report.rowCountMismatches || []).length > 0 || !report.safeToProceed) {
+              console.error("ABORTED: D1 readiness check failed closed.");
+              for (const b of report.blockers || []) console.error("  BLOCKER:", b);
+              process.exit(1);
+            }
+          '
+
+          if [ "$AUDIT_RC" -ne 0 ]; then
+            echo "::error::Read-only D1 readiness audit exited with status $AUDIT_RC."
+            exit "$AUDIT_RC"
+          fi
+
+          # Never run blind `wrangler d1 migrations apply` during Worker deployment.
+          echo "Database readiness verified (read-only, zero writes). Skipping automatic D1 migration execution."
 
       - name: Deploy Worker with Wrangler
         uses: cloudflare/wrangler-action@v3

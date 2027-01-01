@@ -160,6 +160,27 @@ const SETTINGS_0005_REQUIRED = Object.freeze([
   ["ussd_execution_line_label", "SIM 1 (0181678731)"]
 ]);
 
+// Strictly additive INSERT OR IGNORE defaults (base + SIM 1 lock; never overwrites live values).
+// Note: active_sim_tunukiwa defaults to '1' (SIM 1 lock), never '2', and history_reset_epoch is excluded.
+const BASE_ADMIN_SETTINGS_DEFAULTS = Object.freeze([
+  ["master_enabled", "true"],
+  ["enterprise_name", "SCANFORDZION ENTERPRISE"],
+  ["mpesa_till", "1731432"],
+  ["mpesa_shortcode", "1260696"],
+  ["accessibility_fallback_enabled", "true"],
+  ["aggregator_route_b_enabled", "false"],
+  ["sms_auto_parse_enabled", "true"],
+  ["wake_lock_seconds", "25"],
+  ["max_retries", "2"],
+  ["active_sim_data", "1"],
+  ["active_sim_tunukiwa", "1"],
+  ["ussd_execution_line_sim", "1"],
+  ["ussd_execution_line_sub_id", "sub-1"],
+  ["ussd_execution_line_label", "SIM 1 (0181678731)"],
+  ["dialing_line_phone", "0181678731"],
+  ["dialing_msisdn", "0181678731"]
+]);
+
 // All 11 required fields compared verbatim for every offer.
 const OFFER_COMPARISON_FIELDS = Object.freeze([
   "code",
@@ -726,8 +747,192 @@ function verifyMigration0006(s) {
   };
 }
 
+function sqlStringLiteral(val) {
+  return `'${String(val).replace(/'/g, "''")}'`;
+}
+
+/**
+ * Computes a minimal, strictly additive SQL plan for missing schema elements,
+ * non-unique lookup indexes, and missing base/SIM 1 admin_settings defaults.
+ * Never mutates offers, orders, sync_logs, c2b_confirmations, dedup records,
+ * history_reset_epoch, or d1_migrations, and never executes SQL.
+ */
+function buildAdditivePlan(s) {
+  const statements = [];
+  const manualReviewItems = [];
+
+  if (!s.tables.has("d1_migrations")) {
+    statements.push({
+      id: "table:d1_migrations",
+      category: "table",
+      source: "wrangler_meta",
+      sql: "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);"
+    });
+  }
+
+  if (s.tables.has("orders")) {
+    if (!s.ordersCols.has("execution_line")) {
+      statements.push({
+        id: "column:orders.execution_line",
+        category: "column",
+        source: "0003_execution_lines.sql",
+        sql: "ALTER TABLE orders ADD COLUMN execution_line TEXT;"
+      });
+    }
+    if (!s.ordersCols.has("ussd_response")) {
+      statements.push({
+        id: "column:orders.ussd_response",
+        category: "column",
+        source: "0007_ussd_response.sql",
+        sql: "ALTER TABLE orders ADD COLUMN ussd_response TEXT;"
+      });
+    }
+    const orderIndexes = [
+      ["idx_orders_status", "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);"],
+      ["idx_orders_msisdn", "CREATE INDEX IF NOT EXISTS idx_orders_msisdn ON orders(customer_phone);"],
+      ["idx_orders_created_at", "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);"]
+    ];
+    for (const [name, sql] of orderIndexes) {
+      if (!s.ordersIdxs.has(name)) {
+        statements.push({ id: `index:${name}`, category: "index", source: "0001_init.sql", sql });
+      }
+    }
+  } else {
+    manualReviewItems.push("Table `orders` is missing; inspect schema manually before running additive DDL.");
+  }
+
+  if (s.tables.has("sync_logs")) {
+    if (!s.syncLogsCols.has("execution_line")) {
+      statements.push({
+        id: "column:sync_logs.execution_line",
+        category: "column",
+        source: "0003_execution_lines.sql",
+        sql: "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT;"
+      });
+    }
+    const logIndexes = [
+      ["idx_sync_logs_trans_id", "CREATE INDEX IF NOT EXISTS idx_sync_logs_trans_id ON sync_logs(trans_id);"],
+      ["idx_sync_logs_created_at", "CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs(created_at DESC);"]
+    ];
+    for (const [name, sql] of logIndexes) {
+      if (!s.syncLogsIdxs.has(name)) {
+        statements.push({ id: `index:${name}`, category: "index", source: "0001_init.sql", sql });
+      }
+    }
+  } else {
+    manualReviewItems.push("Table `sync_logs` is missing; inspect schema manually before running additive DDL.");
+  }
+
+  if (s.tables.has("offers")) {
+    if (!s.offersCols.has("retry_limit")) {
+      statements.push({
+        id: "column:offers.retry_limit",
+        category: "column",
+        source: "0003_execution_lines.sql",
+        sql: "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2;"
+      });
+    }
+    const priceCol = s.offersCols.has("price")
+      ? "price"
+      : s.offersCols.has("agent_price")
+        ? "agent_price"
+        : null;
+    if (priceCol && s.offersCols.has("time_window") && !s.offersIdxs.has("idx_offers_price_window_lookup")) {
+      statements.push({
+        id: "index:idx_offers_price_window_lookup",
+        category: "index",
+        source: "additive_lookup",
+        sql: `CREATE INDEX IF NOT EXISTS idx_offers_price_window_lookup ON offers(${priceCol}, time_window);`
+      });
+    } else if (!priceCol || !s.offersCols.has("time_window")) {
+      manualReviewItems.push("Cannot plan `idx_offers_price_window_lookup`: offers lacks recognizable price/time_window columns.");
+    }
+    if (s.offersIdxs.has("idx_offers_active_price_window")) {
+      manualReviewItems.push("Legacy unique index `idx_offers_active_price_window` is still present; never auto-dropped by additive tooling (review manually if cross-category same-price offers are needed).");
+    }
+    if (s.offersNonSim1Count !== null && s.offersNonSim1Count > 0) {
+      manualReviewItems.push(`${s.offersNonSim1Count} offer row(s) have ${s.offersSimCol || "sim_slot"} != 1 or NULL; additive tooling will NEVER mutate offers rows.`);
+    }
+  } else {
+    manualReviewItems.push("Table `offers` is missing; inspect schema manually before running additive DDL.");
+  }
+
+  if (!s.tables.has("dedup_keys")) {
+    statements.push({
+      id: "table:dedup_keys",
+      category: "table",
+      source: "0004_dedup_keys.sql",
+      sql: "CREATE TABLE IF NOT EXISTS dedup_keys (trans_id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'unknown', amount REAL, customer_phone TEXT, first_seen_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT NOT NULL DEFAULT (datetime('now')), hit_count INTEGER NOT NULL DEFAULT 1);"
+    });
+  } else {
+    const missingDedupCols = DEDUP_KEYS_COLUMNS.filter((c) => !s.dedupKeysCols.has(c));
+    if (missingDedupCols.length > 0) {
+      manualReviewItems.push(`Existing table \`dedup_keys\` is missing column(s): ${missingDedupCols.join(", ")}. Review manually.`);
+    }
+  }
+  if (!s.dedupKeysIdxs.has("idx_dedup_keys_first_seen")) {
+    statements.push({
+      id: "index:idx_dedup_keys_first_seen",
+      category: "index",
+      source: "0004_dedup_keys.sql",
+      sql: "CREATE INDEX IF NOT EXISTS idx_dedup_keys_first_seen ON dedup_keys(first_seen_at DESC);"
+    });
+  }
+
+  if (!s.tables.has("dedup_transids")) {
+    statements.push({
+      id: "table:dedup_transids",
+      category: "table",
+      source: "0005_dedup_transids.sql",
+      sql: "CREATE TABLE IF NOT EXISTS dedup_transids (trans_id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'unknown', created_at TEXT NOT NULL DEFAULT (datetime('now')));"
+    });
+  } else {
+    const missingTransCols = DEDUP_TRANSIDS_COLUMNS.filter((c) => !s.dedupTransCols.has(c));
+    if (missingTransCols.length > 0) {
+      manualReviewItems.push(`Existing table \`dedup_transids\` is missing column(s): ${missingTransCols.join(", ")}. Review manually.`);
+    }
+  }
+  if (!s.dedupTransIdxs.has("idx_dedup_transids_created_at")) {
+    statements.push({
+      id: "index:idx_dedup_transids_created_at",
+      category: "index",
+      source: "0005_dedup_transids.sql",
+      sql: "CREATE INDEX IF NOT EXISTS idx_dedup_transids_created_at ON dedup_transids(created_at DESC);"
+    });
+  }
+
+  if (s.tables.has("admin_settings")) {
+    const simRequiredMap = new Map(SIM_0006_REQUIRED_SETTINGS);
+    for (const [key, defaultVal] of BASE_ADMIN_SETTINGS_DEFAULTS) {
+      if (!s.settingsMap || !s.settingsMap.has(key)) {
+        statements.push({
+          id: `setting:${key}`,
+          category: "setting_default",
+          source: simRequiredMap.has(key) ? "0006_sim1_default" : "0001_init_default",
+          sql: `INSERT OR IGNORE INTO admin_settings (key, value) VALUES (${sqlStringLiteral(key)}, ${sqlStringLiteral(defaultVal)});`
+        });
+      } else if (simRequiredMap.has(key) && s.settingsMap.get(key) !== simRequiredMap.get(key)) {
+        manualReviewItems.push(
+          `Existing admin_settings.${key}="${s.settingsMap.get(key)}" differs from SIM 1 lock target "${simRequiredMap.get(key)}"; additive tooling will NOT overwrite it.`
+        );
+      }
+    }
+  } else {
+    manualReviewItems.push("Table `admin_settings` is missing; inspect schema manually before inserting defaults.");
+  }
+
+  return {
+    safeOnlyAdditive: true,
+    executesAgainstDb: false,
+    statementCount: statements.length,
+    statements,
+    manualReviewItems
+  };
+}
+
 function buildReconciliationReport(s, expectedOffers, afterCounts = s.counts, afterResetEpoch = s.resetEpoch) {
   const offerComparison = compareOffersCatalogue(s.liveOffers, expectedOffers);
+  const additivePlan = buildAdditivePlan(s);
   const migrations = [];
 
   // 0001_init.sql
@@ -1032,6 +1237,7 @@ function buildReconciliationReport(s, expectedOffers, afterCounts = s.counts, af
     businessCountsAfter: { ...afterCounts },
     rowCountMismatches,
     offerComparison,
+    additivePlan,
     migrations,
     blockers,
     safeToProceed: blockers.length === 0
@@ -1095,6 +1301,19 @@ function printHumanReport(report) {
     }
   }
 
+  if (report.additivePlan) {
+    console.log(`\n=== Safe Additive Plan (dry-run only; ${report.additivePlan.statementCount} statement(s)) ===`);
+    for (const st of report.additivePlan.statements) {
+      console.log(`  [${st.category}] ${st.id}: ${st.sql}`);
+    }
+    if (report.additivePlan.manualReviewItems.length > 0) {
+      console.log("  Manual review items (never auto-modified):");
+      for (const item of report.additivePlan.manualReviewItems) {
+        console.log(`    - ${item}`);
+      }
+    }
+  }
+
   console.log("\n=== Summary Blockers ===");
   if (report.blockers.length === 0) {
     console.log("  No non-destructive schema/catalogue blockers detected.");
@@ -1141,6 +1360,7 @@ module.exports = {
   CORE_TABLES,
   SIM_0006_REQUIRED_SETTINGS,
   SETTINGS_0005_REQUIRED,
+  BASE_ADMIN_SETTINGS_DEFAULTS,
   OFFER_COMPARISON_FIELDS,
   FORBIDDEN_SQL,
   assertReadOnlyCliArgs,
@@ -1154,6 +1374,7 @@ module.exports = {
   inspectState,
   verifyRowCounts,
   verifyMigration0006,
+  buildAdditivePlan,
   buildReconciliationReport,
   runAudit
 };

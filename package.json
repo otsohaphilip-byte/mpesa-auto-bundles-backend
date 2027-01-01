@@ -10,7 +10,10 @@
     "build": "npm run sync:assets && node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
     "lint": "node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
     "cf:deploy": "npm run build && npx --yes wrangler@3.114.17 deploy --config wrangler.jsonc",
-    "cf:d1:migrate": "npx --yes wrangler@3.114.17 d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc"
+    "cf:d1:audit": "node scripts/reconcile-d1-baseline.js",
+    "cf:d1:plan": "node scripts/apply-d1-additive-reconcile.js --dry-run",
+    "cf:d1:migrate": "node -e \"console.error('ABORTED: Blind wrangler d1 migrations apply is disabled to protect scanfordzion_db. Run npm run cf:d1:audit and npm run cf:d1:plan first (see scripts/d1-additive-reconcile-strategy.md).'); process.exit(1);\"",
+    "test:d1-safety": "node scripts/reconcile-d1-baseline.test.js && node scripts/apply-d1-additive-reconcile.test.js"
   },
   "dependencies": {
     "express": "^4.21.2",
