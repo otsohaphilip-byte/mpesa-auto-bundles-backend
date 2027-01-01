@@ -107,7 +107,7 @@ function normalizePhone(phone) {
 }
 
 function normalizeUssdTemplate(template) {
-  return String(template || "*180*1*1*BF#").trim().replaceAll("{PHONE}", "BF");
+  return String(template || "*180*5*2*BF*1*1#").trim().replaceAll("{PHONE}", "BF");
 }
 
 function expandUssd(template, msisdn) {
@@ -119,7 +119,7 @@ function expandUssd(template, msisdn) {
   } else if (/^[17]\d{8}$/.test(digits)) {
     local = "0" + digits;
   }
-  return String(template || "*180*1*1*BF#")
+  return String(template || "*180*5*2*BF*1*1#")
     .replaceAll("{PHONE}", local)
     .replace(/\bBF\b/g, local);
 }
@@ -155,7 +155,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
-  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
+  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*5*2*BF*1*1#");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
   const code = String(raw?.code || `BF_${category.toUpperCase()}_${price}_${fallbackIndex}`)
     .trim()

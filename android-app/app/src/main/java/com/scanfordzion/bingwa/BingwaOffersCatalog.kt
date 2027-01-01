@@ -19,7 +19,7 @@ data class CatalogOffer(
 /**
  * Exact 31 Bingwa Sokoni offers for offline fallback ONLY when D1 cached_offers is empty.
  * Runtime matching always prefers D1-synced offers stored in OrderDatabaseHelper.cached_offers.
- * Matches src/offers-data.js and migrations/0008_reset_history_and_replace_offers.sql verbatim.
+ * Matches src/offers-data.js and migrations/0009_clean_slate_and_exact_offers.sql verbatim.
  */
 object BingwaOffersCatalog {
 

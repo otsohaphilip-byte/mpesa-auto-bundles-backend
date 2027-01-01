@@ -809,7 +809,7 @@
               </select>
             </div>
             <div class="ussd-box">
-              <span class="ussd-code" id="qfUssdPreview">*180*1*1*0712345678#</span>
+              <span class="ussd-code" id="qfUssdPreview">*180*5*2*0712345678*1*1#</span>
               <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
             </div>
             <div id="qfStatusBar" class="qf-status hidden" aria-live="polite"></div>
@@ -1352,10 +1352,10 @@
       </div>
       <div class="field">
         <label for="eoUssd">USSD template (BF standard, {PHONE} alias accepted)</label>
-        <input id="eoUssd" class="input mono" placeholder="*180*1*1*BF#" required>
+        <input id="eoUssd" class="input mono" placeholder="*180*5*2*BF*1*1#" required>
       </div>
       <div class="ussd-box">
-        <span class="ussd-code" id="eoUssdPreview">*180*1*1*0712345678#</span>
+        <span class="ussd-code" id="eoUssdPreview">*180*5*2*0712345678*1*1#</span>
         <span class="panel-meta">Live preview</span>
       </div>
       <div class="modal-foot">
@@ -1438,7 +1438,7 @@
     </div>
     <div class="field">
       <label for="importJsonArea">Offers JSON payload</label>
-      <textarea id="importJsonArea" class="textarea" placeholder='[{"code":"BF_DATA_1GB_1H","name":"1GB 1 Hour","category":"data","price":19,"agent_kes":15,"ussd_code":"*180*1*1*BF#","time_window":"12am-7pm","sim_slot":1,"validity":"1 Hour","active":true}]'></textarea>
+      <textarea id="importJsonArea" class="textarea" placeholder='[{"code":"DATA_1GB_1HR","name":"1GB - 1Hr","category":"data","price":19,"agent_kes":20,"ussd_code":"*180*5*2*BF*1*1#","time_window":"all_day","sim_slot":1,"validity":"1 Hour","active":true}]'></textarea>
     </div>
     <div id="importBanner" class="banner hidden" style="margin-top:10px;"></div>
     <div class="modal-foot">
@@ -1617,7 +1617,7 @@
     const normalized = normalizeLocalMsisdn(phoneRaw);
     const fallback = String(phoneRaw || "").replace(/\D/g, "") || "0712345678";
     const local = normalized || fallback;
-    return String(template || "*180*1*1*BF#")
+    return String(template || "*180*5*2*BF*1*1#")
       .replaceAll("{PHONE}", local)
       .replace(/\bBF\b/g, local);
   }
@@ -1829,7 +1829,7 @@
     const raw = document.getElementById("qfPhone").value || "0712345678";
     const offerId = Number(document.getElementById("qfOffer").value);
     const offer = state.offers.find((o) => Number(o.id) === offerId);
-    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
+    const tpl = offer ? offer.ussd_code : "*180*5*2*BF*1*1#";
     document.getElementById("qfUssdPreview").textContent = expandUssdLocal(tpl, raw);
   }
 
@@ -2957,7 +2957,7 @@
     document.getElementById("eoWindow").value = offer ? offer.time_window : "all_day";
     document.getElementById("eoSim").value = String(offer ? offer.sim_slot : (Number(state.settings?.ussd_execution_line_sim) === 2 ? 2 : 1));
     document.getElementById("eoRetryLimit").value = String(offer ? (offer.retry_limit ?? 2) : 2);
-    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
+    const tpl = offer ? offer.ussd_code : "*180*5*2*BF*1*1#";
     document.getElementById("eoUssd").value = tpl;
     document.getElementById("eoUssdPreview").textContent = expandUssdLocal(tpl, "0712345678");
     document.getElementById("editOfferModal").classList.remove("hidden");
