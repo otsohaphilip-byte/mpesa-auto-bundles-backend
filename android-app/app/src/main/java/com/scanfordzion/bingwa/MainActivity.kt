@@ -2,23 +2,31 @@ package com.scanfordzion.bingwa
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.TypedValue
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 
 /**
@@ -49,13 +57,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val deviceUnlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val unlocked = SessionVault.markUnlocked(applicationContext)
+            val payload = JSONObject().apply {
+                put("ok", unlocked != null)
+                if (unlocked != null) {
+                    put("token", unlocked.optString("token"))
+                    put("phone", unlocked.optString("phone"))
+                    put("offline", true)
+                } else {
+                    put("message", "No cached session found on this device.")
+                }
+            }
+            emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+        } else {
+            val payload = JSONObject().apply {
+                put("ok", false)
+                put("cancelled", true)
+                put("message", "Device unlock cancelled.")
+            }
+            emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         dispatcher = UssdDispatcher(applicationContext)
         db = OrderDatabaseHelper(applicationContext)
-        webView = WebView(this)
-        setContentView(webView)
+
+        // One-time hard cache wipe so stale orders and old offers never reappear from local SQLite.
+        if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
+            try {
+                db.clearAllCaches()
+                AutomationState.clearTestLog(applicationContext)
+                BingwaAccessibilityService.clearFallbackQueue()
+                AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
+            } catch (_: Exception) {
+                // Retry on next launch if storage was briefly unavailable
+            }
+        }
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+        }
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+        }
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(rootContainer)
+
+        val extraTopPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            12f,
+            resources.displayMetrics
+        ).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(
+                insets.left,
+                insets.top + extraTopPx,
+                insets.right,
+                insets.bottom
+            )
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
 
         requestRuntimePermissionsIfNeeded()
 
@@ -255,6 +339,65 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveOfflineUnlock(phone: String, password: String): Boolean {
+            return SessionVault.saveOfflineCredential(applicationContext, phone, password)
+        }
+
+        @JavascriptInterface
+        fun unlockOffline(phone: String, password: String): String {
+            val unlocked = SessionVault.verifyOfflineCredential(applicationContext, phone, password)
+            return unlocked?.toString() ?: ""
+        }
+
+        @JavascriptInterface
+        fun hasOfflineSession(): Boolean = SessionVault.hasCachedSession(applicationContext)
+
+        @JavascriptInterface
+        fun lockSession() {
+            SessionVault.lock(applicationContext)
+        }
+
+        @Suppress("DEPRECATION")
+        @JavascriptInterface
+        fun promptDeviceUnlock(): Boolean {
+            if (!SessionVault.hasCachedSession(applicationContext)) return false
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+            if (!km.isDeviceSecure) {
+                val payload = JSONObject().apply {
+                    put("ok", false)
+                    put("message", "Set a device PIN, pattern, or biometric lock first, or enter your password.")
+                }
+                emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                return false
+            }
+            val intent = km.createConfirmDeviceCredentialIntent(
+                "Unlock Scanford Zion",
+                "Verify your PIN, pattern, or biometric to access offline session."
+            ) ?: return false
+            runOnUiThread {
+                try {
+                    deviceUnlockLauncher.launch(intent)
+                } catch (_: Exception) {
+                    val payload = JSONObject().apply {
+                        put("ok", false)
+                        put("message", "Unable to open device unlock prompt.")
+                    }
+                    emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun getCachedOffersJson(): String {
+            return try {
+                db.getCachedOffersJson()
+            } catch (_: Exception) {
+                "[]"
+            }
+        }
+
+        @JavascriptInterface
         fun clearSession() {
             SessionVault.clear(applicationContext)
             try {
@@ -308,7 +451,20 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
             val safeSim = simSlot.coerceIn(1, 2)
-            val offer = db.findCachedOfferById(offerId) ?: BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
+            val offer = db.findCachedOfferById(offerId)
+            if (offer == null) {
+                val payload = JSONObject().apply {
+                    put("trans_id", "TEST_${offerId}_${System.currentTimeMillis()}")
+                    put("status", "failed")
+                    put("channel", "ussd_single_shot")
+                    put("sim_slot", safeSim)
+                    put("execution_line", dispatcher.resolveExecutionLineLabel(safeSim))
+                    put("ussd_response", "Offer not synced from D1 yet.")
+                    put("message", "Offer not found in D1 cache. Reconnect and sync offers first.")
+                }
+                emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
+                return
+            }
             val normalizedPhone = BingwaOffersCatalog.normalizeKenyanPhone(phone.ifBlank { "0700000000" })
             val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, normalizedPhone)
             val transId = "TEST_${offer.id}_${System.currentTimeMillis()}"

@@ -238,7 +238,7 @@ class OrderDatabaseHelper(context: Context) :
     }
 
     /** Atomically replaces cached_offers with the latest D1 catalog so deleted/old offers never linger. */
-    fun replaceCachedOffers(offersJson: String) {
+    fun replaceCachedOffers(offersJson: String, allowEmpty: Boolean = false) {
         val trimmed = offersJson.trim()
         if (trimmed.isEmpty()) return
         val arr = try {
@@ -246,7 +246,7 @@ class OrderDatabaseHelper(context: Context) :
         } catch (_: Exception) {
             return
         }
-        if (arr.length() == 0) return
+        if (arr.length() == 0 && !allowEmpty) return
 
         val db = writableDatabase
         val now = System.currentTimeMillis()
@@ -282,6 +282,21 @@ class OrderDatabaseHelper(context: Context) :
             db.delete("local_orders", null, null)
             db.delete("dedup_transids", null, null)
             db.delete("test_ussd_logs", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** One-time hard wipe of stale orders, dedup keys, logs, and cached offers on epoch upgrade. */
+    fun clearAllCaches() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("local_orders", null, null)
+            db.delete("dedup_transids", null, null)
+            db.delete("test_ussd_logs", null, null)
+            db.delete("cached_offers", null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()

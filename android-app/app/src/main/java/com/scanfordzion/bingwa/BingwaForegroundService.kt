@@ -54,6 +54,14 @@ class BingwaForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         db = OrderDatabaseHelper(applicationContext)
+        if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
+            inFlightTransIds.clear()
+            BingwaAccessibilityService.clearFallbackQueue()
+            db.clearAllCaches()
+            AutomationState.clearTestLog(applicationContext)
+            AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
+            Log.i("BingwaFgService", "One-time cache wipe complete for epoch ${AutomationState.APP_CACHE_EPOCH}")
+        }
         dispatcher = UssdDispatcher(applicationContext)
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification(currentStatusText()))
@@ -308,9 +316,10 @@ class BingwaForegroundService : Service() {
             if (conn.responseCode in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
+                val d1Connected = json.optBoolean("d1_connected", false)
                 val offers = json.optJSONArray("offers")
-                if (offers != null && offers.length() > 0) {
-                    db.replaceCachedOffers(offers.toString())
+                if (d1Connected && offers != null) {
+                    db.replaceCachedOffers(offers.toString(), allowEmpty = true)
                 }
             }
             conn.disconnect()

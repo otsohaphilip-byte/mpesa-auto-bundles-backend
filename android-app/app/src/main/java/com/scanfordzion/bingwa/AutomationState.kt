@@ -28,6 +28,8 @@ object AutomationState {
     private const val KEY_DIALING_MSISDN = "dialing_msisdn"
     private const val KEY_PREFERRED_SIM_SLOT = "preferred_sim_slot"
     private const val KEY_LAST_RESET_EPOCH = "last_history_reset_epoch"
+    private const val KEY_APP_CACHE_EPOCH = "app_cache_epoch"
+    const val APP_CACHE_EPOCH = "2027-01-v9"
 
     const val ACTION_STATE_CHANGED = "com.scanfordzion.bingwa.AUTOMATION_STATE_CHANGED"
     const val ACTION_BALANCE_UPDATED = "com.scanfordzion.bingwa.AIRTIME_BALANCE_UPDATED"
@@ -208,6 +210,13 @@ object AutomationState {
 
     fun setLastResetEpoch(context: Context, epoch: String) {
         prefs(context).edit().putString(KEY_LAST_RESET_EPOCH, epoch.trim()).apply()
+    }
+
+    fun getAppCacheEpoch(context: Context): String =
+        prefs(context).getString(KEY_APP_CACHE_EPOCH, "") ?: ""
+
+    fun setAppCacheEpoch(context: Context, epoch: String) {
+        prefs(context).edit().putString(KEY_APP_CACHE_EPOCH, epoch.trim()).apply()
     }
 
     fun notifyUi(context: Context, running: Boolean = isRunning(context)) {

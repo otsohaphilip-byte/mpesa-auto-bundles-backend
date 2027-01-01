@@ -1103,7 +1103,7 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/device/offers" && method === "GET") {
     if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
-    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", offers: BINGWA_OFFERS, history_reset_epoch: null });
+    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", offers: [], d1_connected: false, history_reset_epoch: null });
     const [{ results }, resetEpoch] = await Promise.all([
       env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC, id ASC").all(),
       getSetting(env, "history_reset_epoch")
@@ -1114,7 +1114,7 @@ async function handleApi(request, env, url) {
       safaricom_price_kes: Number(row.agent_kes || 0),
       active: row.active === 1 || row.active === true
     }));
-    return jsonResponse(request, env, { status: "OK", offers, history_reset_epoch: resetEpoch || null });
+    return jsonResponse(request, env, { status: "OK", offers, d1_connected: true, history_reset_epoch: resetEpoch || null });
   }
 
   if (path === "/api/device/sync" && method === "POST") {
@@ -1266,31 +1266,27 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", reseller });
   }
 
-  // Offers (available to admin & reseller)
+  // Offers (available to admin & reseller) — strictly from D1, never overriding with hardcoded legacy list
   if (path === "/api/offers" && method === "GET") {
     const category = url.searchParams.get("category");
     const windowFilter = url.searchParams.get("window");
-    let offers = [];
-    if (hasD1(env)) {
-      const clauses = [];
-      const params = [];
-      if (category && category !== "all") {
-        clauses.push("category = ?");
-        params.push(category);
-      }
-      if (windowFilter && windowFilter !== "all") {
-        clauses.push("time_window = ?");
-        params.push(windowFilter);
-      }
-      const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-      const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC`).bind(...params).all();
-      offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
-    } else {
-      offers = BINGWA_OFFERS.filter(
-        (o) => (!category || category === "all" || o.category === category) && (!windowFilter || windowFilter === "all" || o.time_window === windowFilter)
-      );
+    if (!hasD1(env)) {
+      return jsonResponse(request, env, { status: "OK", offers: [], d1_connected: false });
     }
-    return jsonResponse(request, env, { status: "OK", offers });
+    const clauses = [];
+    const params = [];
+    if (category && category !== "all") {
+      clauses.push("category = ?");
+      params.push(category);
+    }
+    if (windowFilter && windowFilter !== "all") {
+      clauses.push("time_window = ?");
+      params.push(windowFilter);
+    }
+    const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC, id ASC`).bind(...params).all();
+    const offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
+    return jsonResponse(request, env, { status: "OK", offers, d1_connected: true });
   }
 
   // Admin-only routes

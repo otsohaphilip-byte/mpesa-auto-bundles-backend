@@ -200,7 +200,7 @@
   .sync-readout.warn { color: var(--warn); }
   .sync-readout.danger { color: var(--danger); }
 
-  .content { padding: 22px 24px 32px; max-width: 1320px; width: 100%; }
+  .content { padding: max(22px, calc(env(safe-area-inset-top, 0px) + 12px)) 24px 32px; max-width: 1320px; width: 100%; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
   .page-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--text-soft); }
@@ -614,7 +614,7 @@
     .sidebar { display: none; }
     .topbar { padding: 0 12px; height: 52px; }
     .topbar-crumb .root { font-size: 12px; letter-spacing: 0.01em; color: var(--text); font-weight: 800; }
-    .content { padding: 12px 12px 132px; }
+    .content { padding: calc(env(safe-area-inset-top, 0px) + 16px) 12px 132px; }
     .panel { padding: 14px; }
     .panel-flush { padding: 0; }
     .kpi-grid { gap: 10px; }
@@ -685,6 +685,7 @@
         <input id="loginPassword" class="input" type="password" placeholder="Enter password" autocomplete="current-password" required>
       </div>
       <button type="submit" class="btn btn-primary" id="loginSubmitBtn">Sign in to console</button>
+      <button type="button" class="btn btn-secondary hidden" id="offlineUnlockBtn">Unlock with Device PIN / Biometric</button>
     </form>
 
     <form id="bootstrapForm" class="auth-fields hidden">
@@ -1479,12 +1480,56 @@
     return null;
   }
 
+  function hasOfflineNativeSession() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.hasOfflineSession === "function") {
+      try { return Boolean(window.AndroidBridge.hasOfflineSession()); } catch { /* ignore */ }
+    }
+    return false;
+  }
+
+  function refreshOfflineUnlockButton() {
+    const btn = document.getElementById("offlineUnlockBtn");
+    if (!btn) return;
+    btn.classList.toggle("hidden", !hasOfflineNativeSession());
+  }
+
+  function lockNativeSession() {
+    authToken = "";
+    authPhone = "";
+    if (window.AndroidBridge && typeof window.AndroidBridge.lockSession === "function") {
+      try { window.AndroidBridge.lockSession(); } catch { /* ignore */ }
+    } else if (window.AndroidBridge && typeof window.AndroidBridge.clearSession === "function") {
+      try { window.AndroidBridge.clearSession(); } catch { /* ignore */ }
+    }
+  }
+
   function clearAllSessionState() {
     authToken = "";
     authPhone = "";
     if (window.AndroidBridge && typeof window.AndroidBridge.clearSession === "function") {
       try { window.AndroidBridge.clearSession(); } catch { /* ignore */ }
     }
+  }
+
+  function loadCachedNativeOffers() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getCachedOffersJson === "function") {
+      try {
+        const raw = window.AndroidBridge.getCachedOffersJson();
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch { /* ignore */ }
+    }
+    return null;
+  }
+
+  function isLikelyNetworkError(err) {
+    if (!navigator.onLine) return true;
+    if (!err) return false;
+    if (typeof err.status === "number") return false;
+    const msg = String(err.message || err || "");
+    return err.name === "TypeError" || /failed to fetch|network|load failed|offline|timeout/i.test(msg);
   }
 
   let state = {
@@ -2327,10 +2372,32 @@
   }
 
   async function loadOffers() {
-    const data = await api("/api/offers");
-    state.offers = data.offers || [];
-    renderOffers();
-    renderQuickOfferSelect();
+    if (!navigator.onLine) {
+      const cached = loadCachedNativeOffers();
+      if (cached !== null) {
+        state.offers = cached;
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      return;
+    }
+    try {
+      const data = await api("/api/offers");
+      state.offers = data.offers || [];
+      renderOffers();
+      renderQuickOfferSelect();
+    } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        const cached = loadCachedNativeOffers();
+        if (cached !== null) {
+          state.offers = cached;
+          renderOffers();
+          renderQuickOfferSelect();
+          return;
+        }
+      }
+      throw err;
+    }
   }
 
   async function loadOrders() {
@@ -2366,12 +2433,33 @@
   }
 
   async function refreshAll() {
+    updateOnlineIndicators();
+    if (!navigator.onLine) {
+      const cached = loadCachedNativeOffers();
+      if (cached !== null) {
+        state.offers = cached;
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      renderOverview();
+      return;
+    }
     try {
       await Promise.all([loadOverview(), loadOffers()]);
       if (currentScreen === "orders") await loadOrders();
       if (currentScreen === "stats") await loadStatsAndClients();
       if (currentScreen === "settings") await loadSettingsAndLogs();
     } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        const cached = loadCachedNativeOffers();
+        if (cached !== null) {
+          state.offers = cached;
+          renderOffers();
+          renderQuickOfferSelect();
+        }
+        updateOnlineIndicators();
+        return;
+      }
       toast(err.message, "error");
     }
   }
@@ -2385,6 +2473,17 @@
   }
 
   async function checkBootstrap() {
+    refreshOfflineUnlockButton();
+    if (!navigator.onLine) {
+      document.getElementById("loginForm").classList.remove("hidden");
+      document.getElementById("bootstrapForm").classList.add("hidden");
+      if (hasOfflineNativeSession()) {
+        setAuthBanner("Offline mode — enter your password or use Device PIN / Biometric to unlock.", false);
+      } else {
+        setAuthBanner("Offline mode — connect to internet for first-time sign-in.", true);
+      }
+      return;
+    }
     try {
       const info = await api("/api/admin/bootstrap-status");
       if (info && (info.d1_connected || info.d1_bound)) {
@@ -2399,7 +2498,11 @@
         document.getElementById("bootstrapForm").classList.add("hidden");
       }
     } catch (err) {
-      setAuthBanner("Unable to reach server status: " + err.message, true);
+      if (isLikelyNetworkError(err) && hasOfflineNativeSession()) {
+        setAuthBanner("Offline mode — enter your password or use Device PIN / Biometric to unlock.", false);
+      } else {
+        setAuthBanner("Unable to reach server status: " + err.message, true);
+      }
     }
   }
 
@@ -2409,14 +2512,82 @@
     setAuthBanner("");
     const phone = document.getElementById("loginPhone").value.trim();
     const password = document.getElementById("loginPassword").value;
+
+    const tryOfflineUnlock = async () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.unlockOffline === "function") {
+        try {
+          const raw = window.AndroidBridge.unlockOffline(phone, password);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.token) {
+              authToken = parsed.token;
+              authPhone = parsed.phone || phone;
+              await enterDashboard(authPhone);
+              toast("Unlocked offline — sync queued until reconnect.", "ok");
+              return true;
+            }
+          }
+        } catch { /* fall through */ }
+      }
+      return false;
+    };
+
+    if (!navigator.onLine) {
+      const ok = await tryOfflineUnlock();
+      if (!ok) {
+        setAuthBanner(
+          hasOfflineNativeSession()
+            ? "Offline unlock failed. Check your phone/password or use Device PIN / Biometric."
+            : "No internet connection. First-time sign-in requires network access.",
+          true
+        );
+      }
+      return;
+    }
+
     try {
       const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
       persistNativeSession(data.token, data.phone || phone);
+      if (window.AndroidBridge && typeof window.AndroidBridge.saveOfflineUnlock === "function") {
+        try { window.AndroidBridge.saveOfflineUnlock(data.phone || phone, password); } catch { /* ignore */ }
+      }
+      refreshOfflineUnlockButton();
       await enterDashboard(data.phone || phone);
     } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        const ok = await tryOfflineUnlock();
+        if (ok) return;
+      }
       setAuthBanner(err.message, true);
     }
   });
+
+  document.getElementById("offlineUnlockBtn").addEventListener("click", () => {
+    setAuthBanner("");
+    if (window.AndroidBridge && typeof window.AndroidBridge.promptDeviceUnlock === "function") {
+      try {
+        const started = window.AndroidBridge.promptDeviceUnlock();
+        if (!started) setAuthBanner("Device unlock is unavailable on this device.", true);
+      } catch (err) {
+        setAuthBanner(err.message || "Unable to open device unlock.", true);
+      }
+    }
+  });
+
+  window.__onAndroidOfflineUnlock = async (payloadJson) => {
+    try {
+      const payload = typeof payloadJson === "string" ? JSON.parse(payloadJson) : (payloadJson || {});
+      if (payload.ok && payload.token) {
+        authToken = payload.token;
+        authPhone = payload.phone || "";
+        setAuthBanner("");
+        await enterDashboard(authPhone);
+        toast(navigator.onLine ? "Session unlocked." : "Unlocked offline — sync queued until reconnect.", "ok");
+      } else if (payload.message && !payload.cancelled) {
+        setAuthBanner(payload.message, true);
+      }
+    } catch { /* ignore */ }
+  };
 
   document.getElementById("bootstrapForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2426,6 +2597,10 @@
     try {
       const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
       persistNativeSession(data.token, data.phone || phone);
+      if (window.AndroidBridge && typeof window.AndroidBridge.saveOfflineUnlock === "function") {
+        try { window.AndroidBridge.saveOfflineUnlock(data.phone || phone, password); } catch { /* ignore */ }
+      }
+      refreshOfflineUnlockButton();
       toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
       await enterDashboard(data.phone || phone);
     } catch (err) {
@@ -2434,23 +2609,40 @@
   });
 
   document.getElementById("logoutBtn").addEventListener("click", async () => {
-    try {
-      await api("/api/admin/logout", { method: "POST" });
-    } catch { /* clear locally even if offline */ }
-    clearAllSessionState();
+    if (navigator.onLine && !(window.AndroidBridge && typeof window.AndroidBridge.lockSession === "function")) {
+      try {
+        await api("/api/admin/logout", { method: "POST" });
+      } catch { /* clear locally even if offline */ }
+      clearAllSessionState();
+    } else {
+      // On Android, lock the session while retaining the encrypted verifier so offline re-entry works.
+      lockNativeSession();
+    }
     document.getElementById("appView").classList.add("hidden");
     document.getElementById("authView").classList.remove("hidden");
     document.getElementById("loginPassword").value = "";
     checkBootstrap();
   });
 
+  window.addEventListener("online", () => {
+    updateOnlineIndicators();
+    if (authToken && !document.getElementById("appView").classList.contains("hidden")) {
+      refreshAll();
+    }
+  });
+
   async function restoreSessionAndBoot() {
-    // Restore hardware-encrypted native session first so SMS/notification bursts never force a login screen.
+    refreshOfflineUnlockButton();
+    // Restore hardware-encrypted native session first so SMS/notification bursts and offline restarts never force a dead login screen.
     const saved = loadNativeSession();
     if (saved && saved.token) {
       authToken = saved.token;
       authPhone = saved.phone || "";
       await enterDashboard(authPhone);
+      return;
+    }
+    if (!navigator.onLine) {
+      checkBootstrap();
       return;
     }
     // Otherwise check HttpOnly SameSite=None session cookie silently without clearing state on transient failure.
