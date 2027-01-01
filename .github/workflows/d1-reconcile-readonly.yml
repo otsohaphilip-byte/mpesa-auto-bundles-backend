@@ -1,0 +1,153 @@
+name: D1 Reconcile Audit (Read-Only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-reconcile-readonly
+  cancel-in-progress: false
+
+jobs:
+  reconcile-readonly:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_VERSION: "3.114.17"
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+      D1_DATABASE_NAME: "scanfordzion_db"
+      D1_DATABASE_ID: "b69f24a9-4379-46df-9499-b4cc8e02353a"
+      REPORT_DIR: "reconcile-report"
+      REPORT_PATH: "reconcile-report/d1-reconcile-report.json"
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Cloudflare secrets and exact D1 target (read-only)
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "ERROR: Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret." >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+            const db = (cfg.d1_databases || [])[0];
+            if (!db || db.database_name !== process.env.D1_DATABASE_NAME || db.database_id !== process.env.D1_DATABASE_ID) {
+              console.error("ERROR: wrangler.jsonc d1_databases entry does not match expected scanfordzion_db / b69f24a9-4379-46df-9499-b4cc8e02353a.");
+              process.exit(1);
+            }
+            console.log("Verified read-only D1 target:", {
+              binding: db.binding,
+              database_name: db.database_name,
+              database_id: db.database_id
+            });
+          '
+
+      - name: Run reconciliation script safety tests
+        run: |
+          node --check scripts/reconcile-d1-baseline.js
+          node --check scripts/reconcile-d1-baseline.test.js
+          node scripts/reconcile-d1-baseline.test.js
+
+      - name: Run strictly read-only D1 reconciliation audit (JSON report)
+        id: audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          mkdir -p "$REPORT_DIR"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          set +e
+          node scripts/reconcile-d1-baseline.js --json \
+            > "$REPORT_PATH" \
+            2> "$REPORT_DIR/stderr.raw.log"
+          AUDIT_RC=$?
+          set -e
+
+          redact_stream < "$REPORT_DIR/stderr.raw.log" > "$REPORT_DIR/stderr.log"
+          rm -f "$REPORT_DIR/stderr.raw.log"
+
+          echo "audit_exit_code=$AUDIT_RC" >> "$GITHUB_OUTPUT"
+
+          if [ -s "$REPORT_DIR/stderr.log" ]; then
+            echo "=== Redacted stderr ==="
+            cat "$REPORT_DIR/stderr.log"
+          fi
+
+          if [ -s "$REPORT_PATH" ]; then
+            node -e '
+              const fs = require("fs");
+              const raw = fs.readFileSync(process.env.REPORT_PATH, "utf8");
+              try {
+                const r = JSON.parse(raw);
+                const oc = r.offerComparison || {};
+                console.log("Audit summary:", {
+                  mode: r.mode,
+                  writesPerformed: r.writesPerformed,
+                  safeToProceed: r.safeToProceed,
+                  d1MigrationsRecorded: r.d1MigrationsRecorded,
+                  neverRecordMigrations: r.neverRecordMigrations,
+                  businessCountsBefore: r.businessCountsBefore,
+                  businessCountsAfter: r.businessCountsAfter,
+                  rowCountMismatches: r.rowCountMismatches,
+                  offersExactMatch: oc.exactMatch,
+                  offersLiveCount: oc.liveCount,
+                  offersExpectedCount: oc.expectedCount,
+                  blockersCount: Array.isArray(r.blockers) ? r.blockers.length : null
+                });
+                if (process.env.GITHUB_STEP_SUMMARY) {
+                  const lines = [
+                    "# D1 Reconciliation Audit (Read-Only)",
+                    `- **Database:** \`${r.database}\` (\`${r.databaseId}\`)`,
+                    `- **Writes performed:** \`${r.writesPerformed}\``,
+                    `- **Safe to proceed:** \`${r.safeToProceed}\``,
+                    `- **Offers exact match:** \`${oc.exactMatch}\` (\`${oc.exactMatches?.length ?? 0}/${oc.expectedCount ?? 31}\`, live=\`${oc.liveCount}\`)`,
+                    `- **Row count mismatches:** \`${(r.rowCountMismatches || []).length}\``,
+                    `- **Blockers:** \`${(r.blockers || []).length}\``
+                  ];
+                  if (Array.isArray(r.blockers) && r.blockers.length > 0) {
+                    lines.push("", "## Blockers");
+                    for (const b of r.blockers) lines.push(`- ${b}`);
+                  }
+                  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", "utf8");
+                }
+              } catch (err) {
+                console.error("Report output is not valid JSON:", err.message);
+                process.exit(0);
+              }
+            '
+          else
+            echo "WARNING: JSON report file is empty (exit $AUDIT_RC)." >&2
+          fi
+
+          exit "$AUDIT_RC"
+
+      - name: Upload reconciliation JSON report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d1-reconcile-report-json
+          path: reconcile-report/
+          retention-days: 30
+          if-no-files-found: warn
