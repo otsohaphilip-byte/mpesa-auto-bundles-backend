@@ -15,8 +15,18 @@ function getEphemeralSecretKey() {
   return ephemeralSecretKey;
 }
 
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
+let textEncoder = null;
+let textDecoder = null;
+
+function getTextEncoder() {
+  if (!textEncoder) textEncoder = new TextEncoder();
+  return textEncoder;
+}
+
+function getTextDecoder() {
+  if (!textDecoder) textDecoder = new TextDecoder();
+  return textDecoder;
+}
 
 function getEnvString(env, ...keys) {
   if (!env) return "";
@@ -129,8 +139,9 @@ function base64UrlDecode(str) {
 }
 
 function timingSafeEqual(a, b) {
-  const aBytes = TEXT_ENCODER.encode(String(a || ""));
-  const bBytes = TEXT_ENCODER.encode(String(b || ""));
+  const enc = getTextEncoder();
+  const aBytes = enc.encode(String(a || ""));
+  const bBytes = enc.encode(String(b || ""));
   const maxLen = Math.max(aBytes.length, bBytes.length);
   let diff = aBytes.length ^ bBytes.length;
   for (let i = 0; i < maxLen; i += 1) {
@@ -147,7 +158,7 @@ function getSigningSecret(env) {
 async function importHmacKey(secret) {
   return crypto.subtle.importKey(
     "raw",
-    TEXT_ENCODER.encode(secret),
+    getTextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"]
@@ -155,13 +166,14 @@ async function importHmacKey(secret) {
 }
 
 async function signJwt(payload, env, ttlSeconds = 43200) {
+  const enc = getTextEncoder();
   const now = Math.floor(Date.now() / 1000);
-  const header = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const header = base64UrlEncode(enc.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
   const body = base64UrlEncode(
-    TEXT_ENCODER.encode(JSON.stringify({ ...payload, iat: now, exp: now + ttlSeconds }))
+    enc.encode(JSON.stringify({ ...payload, iat: now, exp: now + ttlSeconds }))
   );
   const key = await importHmacKey(getSigningSecret(env));
-  const sig = await crypto.subtle.sign("HMAC", key, TEXT_ENCODER.encode(`${header}.${body}`));
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`${header}.${body}`));
   return `${header}.${body}.${base64UrlEncode(sig)}`;
 }
 
@@ -174,10 +186,10 @@ async function verifyJwt(token, env) {
     "HMAC",
     key,
     base64UrlDecode(sig),
-    TEXT_ENCODER.encode(`${header}.${body}`)
+    getTextEncoder().encode(`${header}.${body}`)
   );
   if (!valid) return null;
-  const claims = JSON.parse(TEXT_DECODER.decode(base64UrlDecode(body)));
+  const claims = JSON.parse(getTextDecoder().decode(base64UrlDecode(body)));
   const now = Math.floor(Date.now() / 1000);
   if (claims.exp && claims.exp < now) return null;
   return claims;
@@ -188,7 +200,7 @@ async function hashPassword(password) {
   crypto.getRandomValues(salt);
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
-    TEXT_ENCODER.encode(String(password)),
+    getTextEncoder().encode(String(password)),
     { name: "PBKDF2" },
     false,
     ["deriveBits"]
@@ -208,7 +220,7 @@ async function verifyPassword(password, storedHash) {
   const expected = parts[2];
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
-    TEXT_ENCODER.encode(String(password)),
+    getTextEncoder().encode(String(password)),
     { name: "PBKDF2" },
     false,
     ["deriveBits"]
@@ -1990,7 +2002,7 @@ async function handleApi(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/") || url.pathname === "/health") {
