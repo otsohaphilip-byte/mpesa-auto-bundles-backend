@@ -9,8 +9,8 @@
     "sync:assets": "node -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});fs.copyFileSync('admin.html','public/admin.html');fs.copyFileSync('admin.html','public/index.html');\"",
     "build": "npm run sync:assets && node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
     "lint": "node --check server.js && node --check src/worker.js && node --check src/offers-data.js",
-    "cf:deploy": "npm run build && npx wrangler deploy --config wrangler.jsonc",
-    "cf:d1:migrate": "npx wrangler d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc"
+    "cf:deploy": "npm run build && npx --yes wrangler@3.114.17 deploy --config wrangler.jsonc",
+    "cf:d1:migrate": "npx --yes wrangler@3.114.17 d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc"
   },
   "dependencies": {
     "express": "^4.21.2",

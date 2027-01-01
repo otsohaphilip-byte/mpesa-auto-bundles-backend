@@ -22,6 +22,12 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # wrangler.jsonc support requires Wrangler >= 3.91.0 (3.90.0 fails to parse wrangler.jsonc).
+      # 3.114.17 is the final security-patched Wrangler 3.x release compatible with wrangler-action@v3.
+      WRANGLER_VERSION: "3.114.17"
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,6 +54,28 @@ jobs:
           fi
           cmp -s admin.html public/admin.html || { echo "ERROR: public/admin.html is stale!" >&2; exit 1; }
           cmp -s admin.html public/index.html || { echo "ERROR: public/index.html is stale!" >&2; exit 1; }
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+            const db = (cfg.d1_databases || [])[0];
+            if (!db || db.binding !== "DB" || db.database_name !== "scanfordzion_db" || !db.database_id || db.migrations_dir !== "migrations") {
+              console.error("ERROR: Invalid d1_databases configuration in wrangler.jsonc");
+              process.exit(1);
+            }
+            if (!cfg.main || !fs.existsSync(cfg.main)) {
+              console.error("ERROR: Missing Worker entry point referenced by wrangler.jsonc:", cfg.main);
+              process.exit(1);
+            }
+            console.log("wrangler.jsonc verified:", {
+              name: cfg.name,
+              main: cfg.main,
+              compatibility_date: cfg.compatibility_date,
+              d1_binding: db.binding,
+              d1_database_name: db.database_name,
+              d1_migrations_dir: db.migrations_dir,
+              assets_dir: cfg.assets && cfg.assets.directory
+            });
+          '
           DUP_MIG=$(ls migrations/*.sql | xargs -n1 basename | cut -d_ -f1 | sort | uniq -d)
           if [ -n "$DUP_MIG" ]; then
             echo "ERROR: Duplicate migration prefixes detected: $DUP_MIG" >&2
@@ -68,16 +96,70 @@ jobs:
             exit 1
           fi
 
-      - name: Apply D1 migrations remotely (scanfordzion_db)
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc
+      - name: Diagnose and apply D1 migrations remotely (scanfordzion_db)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_LOG: "debug"
+          WRANGLER_LOG_PATH: ${{ runner.temp }}/wrangler-logs
+        run: |
+          set -o pipefail
+          mkdir -p "$WRANGLER_LOG_PATH"
+
+          redact_stream() {
+            sed -E \
+              -e 's/(Bearer[[:space:]]+)[^[:space:]"'"'"']+/\1[REDACTED]/Ig' \
+              -e 's/("authorization"[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
+              -e 's/(CLOUDFLARE_API_TOKEN=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          dump_wrangler_log() {
+            LATEST_LOG=$(ls -1t "$WRANGLER_LOG_PATH"/*.log 2>/dev/null | head -n1 || true)
+            if [ -n "$LATEST_LOG" ]; then
+              echo "=== Redacted Wrangler log tail ($LATEST_LOG) ==="
+              tail -n 120 "$LATEST_LOG" | redact_stream
+            else
+              echo "No Wrangler debug log file generated in $WRANGLER_LOG_PATH."
+            fi
+          }
+
+          echo "=== Wrangler version ==="
+          npx --yes "wrangler@${WRANGLER_VERSION}" --version
+
+          echo "=== Read-only D1 pending migrations check ==="
+          set +e
+          npx --yes "wrangler@${WRANGLER_VERSION}" d1 migrations list scanfordzion_db --remote --config wrangler.jsonc 2>&1 \
+            | redact_stream | tee "$RUNNER_TEMP/d1-list.log"
+          LIST_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$LIST_RC" -ne 0 ]; then
+            echo "::error::wrangler d1 migrations list failed (exit $LIST_RC). See redacted diagnostic output above."
+            dump_wrangler_log
+            exit "$LIST_RC"
+          fi
+
+          # Safety gate: never auto-execute historical DELETE migrations against live production data
+          if grep -Eq '0008_reset_history_and_replace_offers\.sql|0009_clean_slate_and_exact_offers\.sql|0010_replace_exact_31_offers\.sql' "$RUNNER_TEMP/d1-list.log"; then
+            echo "::error::ABORTED: Historical destructive migration(s) (0008/0009/0010) are listed as pending on scanfordzion_db. Inspect remote d1_migrations history before applying."
+            exit 1
+          fi
+
+          echo "=== Applying pending D1 migrations remotely ==="
+          set +e
+          npx --yes "wrangler@${WRANGLER_VERSION}" d1 migrations apply scanfordzion_db --remote --config wrangler.jsonc 2>&1 \
+            | redact_stream | tee "$RUNNER_TEMP/d1-apply.log"
+          APPLY_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$APPLY_RC" -ne 0 ]; then
+            echo "::error::wrangler d1 migrations apply failed (exit $APPLY_RC). See redacted diagnostic output above."
+            dump_wrangler_log
+            exit "$APPLY_RC"
+          fi
 
       - name: Deploy Worker with Wrangler
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "3.114.17"
           command: deploy --config wrangler.jsonc
