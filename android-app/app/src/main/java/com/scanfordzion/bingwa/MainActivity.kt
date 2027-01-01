@@ -12,7 +12,9 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import android.util.TypedValue
+import android.view.Gravity
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -20,6 +22,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -60,117 +63,173 @@ class MainActivity : AppCompatActivity() {
     private val deviceUnlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val unlocked = SessionVault.markUnlocked(applicationContext)
-            val payload = JSONObject().apply {
-                put("ok", unlocked != null)
-                if (unlocked != null) {
-                    put("token", unlocked.optString("token"))
-                    put("phone", unlocked.optString("phone"))
-                    put("offline", true)
-                } else {
-                    put("message", "No cached session found on this device.")
+        try {
+            if (result.resultCode == RESULT_OK) {
+                val unlocked = SessionVault.markUnlocked(applicationContext)
+                val payload = JSONObject().apply {
+                    put("ok", unlocked != null)
+                    if (unlocked != null) {
+                        put("token", unlocked.optString("token"))
+                        put("phone", unlocked.optString("phone"))
+                        put("offline", true)
+                    } else {
+                        put("message", "No cached session found on this device.")
+                    }
                 }
+                emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+            } else {
+                val payload = JSONObject().apply {
+                    put("ok", false)
+                    put("cancelled", true)
+                    put("message", "Device unlock cancelled.")
+                }
+                emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
             }
-            emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
-        } else {
-            val payload = JSONObject().apply {
+        } catch (t: Throwable) {
+            Log.e(TAG, "deviceUnlockLauncher callback error: ${t.message}", t)
+            val errJson = JSONObject().apply {
                 put("ok", false)
-                put("cancelled", true)
-                put("message", "Device unlock cancelled.")
-            }
-            emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                put("message", "Unable to complete device unlock.")
+            }.toString()
+            emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(errJson)});")
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B1120"))
+        }
+        setContentView(rootContainer)
+
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, rootContainer).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Window insets controller fallback: ${t.message}")
+        }
+
+        try {
+            val extraTopPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                12f,
+                resources.displayMetrics
+            ).toInt()
+            ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+                val insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                view.setPadding(
+                    insets.left,
+                    insets.top + extraTopPx,
+                    insets.right,
+                    insets.bottom
+                )
+                WindowInsetsCompat.CONSUMED
+            }
+            ViewCompat.requestApplyInsets(rootContainer)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Top inset padding fallback: ${t.message}")
         }
 
         dispatcher = UssdDispatcher(applicationContext)
         db = OrderDatabaseHelper(applicationContext)
 
         // One-time hard cache wipe so stale orders and old offers never reappear from local SQLite.
-        if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
-            try {
-                db.clearAllCaches()
+        try {
+            if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
+                val wiped = db.clearAllCaches()
                 AutomationState.clearTestLog(applicationContext)
                 BingwaAccessibilityService.clearFallbackQueue()
-                AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
-            } catch (_: Exception) {
-                // Retry on next launch if storage was briefly unavailable
+                if (wiped) {
+                    AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
+                }
             }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Startup cache wipe deferred safely: ${t.message}")
         }
 
-        val rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0B1120"))
-        }
-        webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#0B1120"))
-        }
-        rootContainer.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+        try {
+            webView = WebView(this).apply {
+                setBackgroundColor(Color.parseColor("#0B1120"))
+            }
+            rootContainer.addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
             )
-        )
-        setContentView(rootContainer)
-
-        val extraTopPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            12f,
-            resources.displayMetrics
-        ).toInt()
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        } catch (t: Throwable) {
+            Log.e(TAG, "WebView initialization failed: ${t.message}", t)
+            val fallback = TextView(this).apply {
+                text = "Scanford Zion could not initialize the display engine. Update Android System WebView and reopen the app."
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(48, 48, 48, 48)
+            }
+            rootContainer.addView(
+                fallback,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
             )
-            view.setPadding(
-                insets.left,
-                insets.top + extraTopPx,
-                insets.right,
-                insets.bottom
-            )
-            WindowInsetsCompat.CONSUMED
-        }
-        ViewCompat.requestApplyInsets(rootContainer)
-
-        requestRuntimePermissionsIfNeeded()
-
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+            return
         }
 
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = false // Auth tokens use hardware-backed SessionVault + HttpOnly cookies
-            allowFileAccess = false
+        try {
+            requestRuntimePermissionsIfNeeded()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Permission prompt skipped safely: ${t.message}")
+        }
+
+        try {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webView, true)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "CookieManager init skipped safely: ${t.message}")
+        }
+
+        try {
+            webView.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false // Auth tokens use hardware-backed SessionVault + HttpOnly cookies
+                allowFileAccess = false
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WebView settings fallback: ${t.message}")
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
         BingwaAccessibilityService.fallbackListener = { transId, ussdCode, dialogText ->
-            val payload = JSONObject().apply {
-                put("trans_id", transId)
-                put("status", "dialing")
-                put("channel", "accessibility_fallback")
-                put("sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
-                put("execution_line", dispatcher.resolveExecutionLineLabel(AutomationState.getPreferredSimSlot(applicationContext)))
-                put("ussd_response", dialogText.take(600))
-                put(
-                    "message",
-                    if (dialogText.isNotBlank()) "USSD dialog ($ussdCode): ${dialogText.take(140)}"
-                    else "Accessibility fallback active for $ussdCode"
-                )
+            try {
+                val payload = JSONObject().apply {
+                    put("trans_id", transId)
+                    put("status", "dialing")
+                    put("channel", "accessibility_fallback")
+                    put("sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
+                    put("execution_line", dispatcher.resolveExecutionLineLabel(AutomationState.getPreferredSimSlot(applicationContext)))
+                    put("ussd_response", dialogText.take(600))
+                    put(
+                        "message",
+                        if (dialogText.isNotBlank()) "USSD dialog ($ussdCode): ${dialogText.take(140)}"
+                        else "Accessibility fallback active for $ussdCode"
+                    )
+                }
+                emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
+            } catch (t: Throwable) {
+                Log.w(TAG, "fallbackListener error: ${t.message}")
             }
-            emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
         }
 
         val workerBaseUrl = resolveWorkerBaseUrl()
@@ -180,24 +239,29 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return true
-                return uri.scheme != "https" || (allowedHost.isNotBlank() && uri.host != allowedHost)
+                return try {
+                    val uri = request?.url ?: return true
+                    uri.scheme != "https" || (allowedHost.isNotBlank() && uri.host != allowedHost)
+                } catch (_: Throwable) {
+                    true
+                }
             }
 
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
-                val path = request?.url?.path ?: return null
-                if (path == "/app-logo.png" || path == "/logo.png") {
-                    return try {
+                return try {
+                    val path = request?.url?.path ?: return null
+                    if (path == "/app-logo.png" || path == "/logo.png") {
                         val stream = assets.open("www/app-logo.png")
                         WebResourceResponse("image/png", null, stream)
-                    } catch (_: Exception) {
-                        null
+                    } else {
+                        super.shouldInterceptRequest(view, request)
                     }
+                } catch (_: Throwable) {
+                    null
                 }
-                return super.shouldInterceptRequest(view, request)
             }
         }
 
@@ -205,22 +269,27 @@ class MainActivity : AppCompatActivity() {
 
         val bundledHtml = try {
             assets.open("www/index.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to read bundled HTML: ${t.message}")
             null
         }
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else if (!bundledHtml.isNullOrBlank()) {
-            webView.loadDataWithBaseURL(
-                "$workerBaseUrl/",
-                bundledHtml,
-                "text/html",
-                "UTF-8",
-                null
-            )
-        } else {
-            webView.loadUrl("$workerBaseUrl/admin")
+        try {
+            if (savedInstanceState != null) {
+                webView.restoreState(savedInstanceState)
+            } else if (!bundledHtml.isNullOrBlank()) {
+                webView.loadDataWithBaseURL(
+                    "$workerBaseUrl/",
+                    bundledHtml,
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            } else {
+                webView.loadUrl("$workerBaseUrl/admin")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "WebView load error: ${t.message}", t)
         }
 
         try {
@@ -228,8 +297,8 @@ class MainActivity : AppCompatActivity() {
                 this,
                 Intent(this, BingwaForegroundService::class.java)
             )
-        } catch (_: Exception) {
-            // Avoid crashing if background launch restrictions apply temporarily
+        } catch (t: Throwable) {
+            Log.w(TAG, "Foreground service start deferred safely: ${t.message}")
         }
     }
 
@@ -308,8 +377,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun emitToJs(script: String) {
         runOnUiThread {
-            if (!isFinishing && ::webView.isInitialized) {
-                webView.evaluateJavascript(script, null)
+            try {
+                if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                    webView.evaluateJavascript(script, null)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "emitToJs skipped safely: ${t.message}")
             }
         }
     }
@@ -319,116 +392,177 @@ class MainActivity : AppCompatActivity() {
         fun isNativeAvailable(): Boolean = true
 
         @JavascriptInterface
-        fun getWorkerBaseUrl(): String = resolveWorkerBaseUrl()
+        fun getWorkerBaseUrl(): String = try {
+            resolveWorkerBaseUrl()
+        } catch (_: Throwable) {
+            BingwaForegroundService.DEFAULT_WORKER_URL
+        }
 
         @JavascriptInterface
-        fun saveSession(token: String, phone: String): Boolean {
-            val saved = SessionVault.save(applicationContext, token, phone)
-            try {
-                CookieManager.getInstance().flush()
-            } catch (_: Exception) {
-                // ignore
+        fun saveSession(token: String?, phone: String?): Boolean {
+            return try {
+                val saved = SessionVault.save(applicationContext, token, phone)
+                try {
+                    CookieManager.getInstance().flush()
+                } catch (_: Throwable) {
+                    // ignore
+                }
+                saved
+            } catch (t: Throwable) {
+                Log.w(TAG, "saveSession error: ${t.message}")
+                false
             }
-            return saved
         }
 
         @JavascriptInterface
         fun getSession(): String {
-            val json = SessionVault.load(applicationContext) ?: return ""
-            return json.toString()
+            return try {
+                val json = SessionVault.load(applicationContext) ?: return ""
+                json.toString()
+            } catch (t: Throwable) {
+                Log.w(TAG, "getSession error: ${t.message}")
+                ""
+            }
         }
 
         @JavascriptInterface
-        fun saveOfflineUnlock(phone: String, password: String): Boolean {
-            return SessionVault.saveOfflineCredential(applicationContext, phone, password)
+        fun saveOfflineUnlock(phone: String?, password: String?): Boolean {
+            return try {
+                SessionVault.saveOfflineCredential(applicationContext, phone, password)
+            } catch (t: Throwable) {
+                Log.w(TAG, "saveOfflineUnlock error: ${t.message}")
+                false
+            }
         }
 
         @JavascriptInterface
-        fun unlockOffline(phone: String, password: String): String {
-            val unlocked = SessionVault.verifyOfflineCredential(applicationContext, phone, password)
-            return unlocked?.toString() ?: ""
+        fun unlockOffline(phone: String?, password: String?): String {
+            return try {
+                val unlocked = SessionVault.verifyOfflineCredential(applicationContext, phone, password)
+                unlocked?.toString() ?: ""
+            } catch (t: Throwable) {
+                Log.w(TAG, "unlockOffline error: ${t.message}")
+                ""
+            }
         }
 
         @JavascriptInterface
-        fun hasOfflineSession(): Boolean = SessionVault.hasCachedSession(applicationContext)
+        fun hasOfflineSession(): Boolean {
+            return try {
+                SessionVault.hasCachedSession(applicationContext)
+            } catch (t: Throwable) {
+                Log.w(TAG, "hasOfflineSession error: ${t.message}")
+                false
+            }
+        }
 
         @JavascriptInterface
         fun lockSession() {
-            SessionVault.lock(applicationContext)
+            try {
+                SessionVault.lock(applicationContext)
+            } catch (t: Throwable) {
+                Log.w(TAG, "lockSession error: ${t.message}")
+            }
         }
 
         @Suppress("DEPRECATION")
         @JavascriptInterface
         fun promptDeviceUnlock(): Boolean {
-            if (!SessionVault.hasCachedSession(applicationContext)) return false
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
-            if (!km.isDeviceSecure) {
-                val payload = JSONObject().apply {
-                    put("ok", false)
-                    put("message", "Set a device PIN, pattern, or biometric lock first, or enter your password.")
-                }
-                emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
-                return false
-            }
-            val intent = km.createConfirmDeviceCredentialIntent(
-                "Unlock Scanford Zion",
-                "Verify your PIN, pattern, or biometric to access offline session."
-            ) ?: return false
-            runOnUiThread {
-                try {
-                    deviceUnlockLauncher.launch(intent)
-                } catch (_: Exception) {
+            return try {
+                if (!SessionVault.hasCachedSession(applicationContext)) return false
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+                if (!km.isDeviceSecure) {
                     val payload = JSONObject().apply {
                         put("ok", false)
-                        put("message", "Unable to open device unlock prompt.")
+                        put("message", "Set a device PIN, pattern, or biometric lock first, or enter your password.")
                     }
                     emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                    return false
                 }
+                val intent = km.createConfirmDeviceCredentialIntent(
+                    "Unlock Scanford Zion",
+                    "Verify your PIN, pattern, or biometric to access offline session."
+                ) ?: return false
+                runOnUiThread {
+                    try {
+                        deviceUnlockLauncher.launch(intent)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "deviceUnlockLauncher launch error: ${t.message}")
+                        val payload = JSONObject().apply {
+                            put("ok", false)
+                            put("message", "Unable to open device unlock prompt.")
+                        }
+                        emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                    }
+                }
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "promptDeviceUnlock error: ${t.message}")
+                val payload = JSONObject().apply {
+                    put("ok", false)
+                    put("message", "Device unlock is unavailable right now. Use your password.")
+                }
+                emitToJs("window.__onAndroidOfflineUnlock && window.__onAndroidOfflineUnlock(${JSONObject.quote(payload.toString())});")
+                false
             }
-            return true
         }
 
         @JavascriptInterface
         fun getCachedOffersJson(): String {
             return try {
                 db.getCachedOffersJson()
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "getCachedOffersJson error: ${t.message}")
                 "[]"
             }
         }
 
         @JavascriptInterface
         fun clearSession() {
-            SessionVault.clear(applicationContext)
             try {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
-            } catch (_: Exception) {
-                // ignore
+                SessionVault.clear(applicationContext)
+                try {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    CookieManager.getInstance().flush()
+                } catch (_: Throwable) {
+                    // ignore
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "clearSession error: ${t.message}")
             }
         }
 
         @JavascriptInterface
         fun getAirtimeBalance(): String {
-            val raw = AutomationState.getAirtimeBalance(applicationContext)
-            return AirtimeBalanceParser.parseNumericString(raw) ?: ""
+            return try {
+                val raw = AutomationState.getAirtimeBalance(applicationContext)
+                AirtimeBalanceParser.parseNumericString(raw) ?: ""
+            } catch (_: Throwable) {
+                ""
+            }
         }
 
         @JavascriptInterface
-        fun getExecutionLine(): String = dispatcher.resolveExecutionLineLabel(
-            AutomationState.getPreferredSimSlot(applicationContext)
-        )
+        fun getExecutionLine(): String {
+            return try {
+                dispatcher.resolveExecutionLineLabel(
+                    AutomationState.getPreferredSimSlot(applicationContext)
+                )
+            } catch (_: Throwable) {
+                "SIM 1 · sub-1 · 0181678731"
+            }
+        }
 
         @JavascriptInterface
         fun setAutoFulfillment(enabled: Boolean) {
-            AutomationState.setRunning(applicationContext, enabled)
-            val svcIntent = Intent(applicationContext, BingwaForegroundService::class.java).apply {
-                action = BingwaForegroundService.ACTION_REFRESH_STATE
-            }
             try {
+                AutomationState.setRunning(applicationContext, enabled)
+                val svcIntent = Intent(applicationContext, BingwaForegroundService::class.java).apply {
+                    action = BingwaForegroundService.ACTION_REFRESH_STATE
+                }
                 ContextCompat.startForegroundService(applicationContext, svcIntent)
-            } catch (_: Exception) {
-                // ignore
+            } catch (t: Throwable) {
+                Log.w(TAG, "setAutoFulfillment error: ${t.message}")
             }
         }
 
@@ -441,9 +575,14 @@ class MainActivity : AppCompatActivity() {
                 val svcIntent = Intent(applicationContext, BingwaForegroundService::class.java).apply {
                     action = BingwaForegroundService.ACTION_RESET_HISTORY
                 }
-                ContextCompat.startForegroundService(applicationContext, svcIntent)
+                try {
+                    ContextCompat.startForegroundService(applicationContext, svcIntent)
+                } catch (_: Throwable) {
+                    // local history is already cleared
+                }
                 true
-            } catch (_: Exception) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "clearLocalHistory error: ${t.message}")
                 false
             }
         }
@@ -672,6 +811,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val TAG = "MainActivity"
         private const val REQ_PERMISSIONS = 1731
     }
 }

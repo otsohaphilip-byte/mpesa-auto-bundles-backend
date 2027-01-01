@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -19,23 +20,33 @@ import javax.crypto.spec.PBEKeySpec
  * Hardware-backed Android Keystore (AES-256-GCM) durable session store with offline unlock:
  * - Encrypts session token, admin phone, unlock state, and a salted PBKDF2 password verifier
  *   (NEVER stores plaintext passwords).
- * - Survives SMS bursts, notifications, process pauses, and full offline/airplane mode so an
- *   already-authenticated user can sign back in using password or device PIN/biometric.
+ * - Fully thread-safe and guarded against Keystore/OEM/JSON/PBKDF2 throwables so startup or
+ *   login can NEVER crash with "keeps stopping" on any Android version or HyperOS device.
  */
 object SessionVault {
+    private const val TAG = "SessionVault"
     private const val PREFS_NAME = "sze_secure_session_vault"
     private const val KEY_ALIAS = "sze_session_aes_key"
     private const val KEY_CIPHERTEXT = "session_ct"
     private const val KEY_IV = "session_iv"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val PBKDF2_ITERATIONS = 100_000
+    private const val PBKDF2_ITERATIONS = 50_000
     private const val PBKDF2_KEY_BITS = 256
+
+    private val lock = Any()
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = try {
+            ks.getKey(KEY_ALIAS, null) as? SecretKey
+        } catch (t: Throwable) {
+            Log.w(TAG, "Existing keystore key unreadable; recreating: ${t.message}")
+            try { ks.deleteEntry(KEY_ALIAS) } catch (_: Throwable) {}
+            null
+        }
         if (existing != null) return existing
+
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -55,12 +66,17 @@ object SessionVault {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val ctB64 = prefs.getString(KEY_CIPHERTEXT, null) ?: return null
             val ivB64 = prefs.getString(KEY_IV, null) ?: return null
+            if (ctB64.isBlank() || ivB64.isBlank()) return null
             val ct = Base64.decode(ctB64, Base64.NO_WRAP)
             val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            if (ct.isEmpty() || iv.isEmpty()) return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            JSONObject(String(cipher.doFinal(ct), Charsets.UTF_8))
-        } catch (_: Exception) {
+            val text = String(cipher.doFinal(ct), Charsets.UTF_8)
+            if (text.isBlank()) return null
+            JSONObject(text)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Vault read skipped safely: ${t.message}")
             null
         }
     }
@@ -71,7 +87,7 @@ object SessionVault {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             val ct = cipher.doFinal(payload)
-            val iv = cipher.iv
+            val iv = cipher.iv ?: return false
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -79,18 +95,23 @@ object SessionVault {
                 .putString(KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
                 .apply()
             true
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Vault write failed safely: ${t.message}")
             false
         }
     }
 
     private fun pbkdf2(password: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
-    private fun normalizePhoneKey(raw: String): String {
-        val digits = raw.replace(Regex("""\D"""), "")
+    private fun normalizePhoneKey(raw: String?): String {
+        val digits = (raw ?: "").replace(Regex("""\D"""), "")
         return when {
             digits.startsWith("254") && digits.length == 12 -> "0${digits.substring(3)}"
             (digits.startsWith("7") || digits.startsWith("1")) && digits.length == 9 -> "0$digits"
@@ -98,103 +119,146 @@ object SessionVault {
         }
     }
 
-    fun save(context: Context, token: String, phone: String): Boolean {
-        val cleanToken = token.trim()
-        if (cleanToken.isBlank()) return false
-        val existing = loadRawBlob(context) ?: JSONObject()
-        existing.put("token", cleanToken)
-        existing.put("phone", phone.trim())
-        existing.put("unlocked", true)
-        existing.put("saved_at", System.currentTimeMillis())
-        return saveRawBlob(context, existing)
+    private fun safeStr(json: JSONObject, key: String): String {
+        if (json.isNull(key)) return ""
+        val v = json.optString(key, "").trim()
+        return if (v.equals("null", ignoreCase = true)) "" else v
+    }
+
+    fun save(context: Context, token: String?, phone: String?): Boolean = synchronized(lock) {
+        return try {
+            val cleanToken = (token ?: "").trim()
+            if (cleanToken.isBlank()) return false
+            val existing = loadRawBlob(context) ?: JSONObject()
+            existing.put("token", cleanToken)
+            existing.put("phone", (phone ?: "").trim())
+            existing.put("unlocked", true)
+            existing.put("saved_at", System.currentTimeMillis())
+            saveRawBlob(context, existing)
+        } catch (t: Throwable) {
+            Log.w(TAG, "save failed safely: ${t.message}")
+            false
+        }
     }
 
     /** Stores a salted PBKDF2 password hash inside the Keystore-encrypted vault for offline unlock. */
-    fun saveOfflineCredential(context: Context, phone: String, password: String): Boolean {
-        if (password.isBlank()) return false
+    fun saveOfflineCredential(context: Context, phone: String?, password: String?): Boolean = synchronized(lock) {
         return try {
+            val cleanPhone = (phone ?: "").trim()
+            val cleanPassword = password ?: ""
+            if (cleanPassword.isBlank()) return false
             val existing = loadRawBlob(context) ?: JSONObject()
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-            val hash = pbkdf2(password, salt)
-            existing.put("phone", phone.trim())
-            existing.put("phone_norm", normalizePhoneKey(phone))
+            val hash = pbkdf2(cleanPassword, salt)
+            if (cleanPhone.isNotBlank()) {
+                existing.put("phone", cleanPhone)
+                existing.put("phone_norm", normalizePhoneKey(cleanPhone))
+            }
             existing.put("pw_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
             existing.put("pw_hash", Base64.encodeToString(hash, Base64.NO_WRAP))
             saveRawBlob(context, existing)
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "saveOfflineCredential failed safely: ${t.message}")
             false
         }
     }
 
     /** Verifies phone + password offline against the encrypted PBKDF2 verifier and unlocks the session. */
-    fun verifyOfflineCredential(context: Context, phone: String, password: String): JSONObject? {
-        val blob = loadRawBlob(context) ?: return null
-        val token = blob.optString("token").trim()
-        val saltB64 = blob.optString("pw_salt").trim()
-        val hashB64 = blob.optString("pw_hash").trim()
-        if (token.isBlank() || saltB64.isBlank() || hashB64.isBlank()) return null
-        val storedNorm = blob.optString("phone_norm", normalizePhoneKey(blob.optString("phone")))
-        if (storedNorm.isNotBlank() && normalizePhoneKey(phone) != storedNorm) return null
+    fun verifyOfflineCredential(context: Context, phone: String?, password: String?): JSONObject? = synchronized(lock) {
         return try {
+            val cleanPassword = password ?: ""
+            if (cleanPassword.isBlank()) return null
+            val blob = loadRawBlob(context) ?: return null
+            val token = safeStr(blob, "token")
+            val saltB64 = safeStr(blob, "pw_salt")
+            val hashB64 = safeStr(blob, "pw_hash")
+            if (token.isBlank() || saltB64.isBlank() || hashB64.isBlank()) return null
+            val storedNorm = safeStr(blob, "phone_norm").ifBlank { normalizePhoneKey(safeStr(blob, "phone")) }
+            if (storedNorm.isNotBlank() && normalizePhoneKey(phone) != storedNorm) return null
             val salt = Base64.decode(saltB64, Base64.NO_WRAP)
             val expected = Base64.decode(hashB64, Base64.NO_WRAP)
-            val actual = pbkdf2(password, salt)
+            val actual = pbkdf2(cleanPassword, salt)
             if (!MessageDigest.isEqual(actual, expected)) return null
             blob.put("unlocked", true)
             saveRawBlob(context, blob)
             JSONObject().apply {
                 put("token", token)
-                put("phone", blob.optString("phone"))
+                put("phone", safeStr(blob, "phone"))
                 put("offline", true)
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "verifyOfflineCredential failed safely: ${t.message}")
             null
         }
     }
 
     /** Marks the cached encrypted session unlocked after device PIN/pattern/biometric confirmation. */
-    fun markUnlocked(context: Context): JSONObject? {
-        val blob = loadRawBlob(context) ?: return null
-        val token = blob.optString("token").trim()
-        if (token.isBlank()) return null
-        blob.put("unlocked", true)
-        saveRawBlob(context, blob)
-        return JSONObject().apply {
-            put("token", token)
-            put("phone", blob.optString("phone"))
-            put("offline", true)
+    fun markUnlocked(context: Context): JSONObject? = synchronized(lock) {
+        return try {
+            val blob = loadRawBlob(context) ?: return null
+            val token = safeStr(blob, "token")
+            if (token.isBlank()) return null
+            blob.put("unlocked", true)
+            saveRawBlob(context, blob)
+            JSONObject().apply {
+                put("token", token)
+                put("phone", safeStr(blob, "phone"))
+                put("offline", true)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "markUnlocked failed safely: ${t.message}")
+            null
         }
     }
 
     /** Locks active access while retaining the encrypted session & verifier for offline re-entry. */
-    fun lock(context: Context) {
-        val blob = loadRawBlob(context) ?: return
-        blob.put("unlocked", false)
-        saveRawBlob(context, blob)
-    }
-
-    fun hasCachedSession(context: Context): Boolean {
-        val blob = loadRawBlob(context) ?: return false
-        return blob.optString("token").isNotBlank()
-    }
-
-    fun load(context: Context): JSONObject? {
-        val blob = loadRawBlob(context) ?: return null
-        if (blob.optString("token").isBlank()) return null
-        if (!blob.optBoolean("unlocked", true)) return null
-        return JSONObject().apply {
-            put("token", blob.optString("token"))
-            put("phone", blob.optString("phone"))
-            put("saved_at", blob.optLong("saved_at", 0L))
+    fun lock(context: Context) = synchronized(lock) {
+        try {
+            val blob = loadRawBlob(context) ?: return
+            blob.put("unlocked", false)
+            saveRawBlob(context, blob)
+        } catch (t: Throwable) {
+            Log.w(TAG, "lock failed safely: ${t.message}")
         }
     }
 
-    fun clear(context: Context) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(KEY_CIPHERTEXT)
-            .remove(KEY_IV)
-            .apply()
+    fun hasCachedSession(context: Context): Boolean = synchronized(lock) {
+        return try {
+            val blob = loadRawBlob(context) ?: return false
+            safeStr(blob, "token").isNotBlank()
+        } catch (t: Throwable) {
+            Log.w(TAG, "hasCachedSession failed safely: ${t.message}")
+            false
+        }
+    }
+
+    fun load(context: Context): JSONObject? = synchronized(lock) {
+        return try {
+            val blob = loadRawBlob(context) ?: return null
+            val token = safeStr(blob, "token")
+            if (token.isBlank()) return null
+            if (!blob.optBoolean("unlocked", true)) return null
+            JSONObject().apply {
+                put("token", token)
+                put("phone", safeStr(blob, "phone"))
+                put("saved_at", blob.optLong("saved_at", 0L))
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "load failed safely: ${t.message}")
+            null
+        }
+    }
+
+    fun clear(context: Context) = synchronized(lock) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_CIPHERTEXT)
+                .remove(KEY_IV)
+                .apply()
+        } catch (t: Throwable) {
+            Log.w(TAG, "clear failed safely: ${t.message}")
+        }
     }
 }

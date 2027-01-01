@@ -1511,15 +1511,76 @@
     }
   }
 
+  function sanitizeOffer(raw, fallbackId = 1) {
+    if (!raw || typeof raw !== "object") return null;
+    const pickStr = (...keys) => {
+      for (const k of keys) {
+        const v = raw[k];
+        if (v !== null && v !== undefined) {
+          const s = String(v).trim();
+          if (s && s.toLowerCase() !== "null") return s;
+        }
+      }
+      return "";
+    };
+    const pickNum = (...keys) => {
+      for (const k of keys) {
+        const v = raw[k];
+        if (v === null || v === undefined || v === "") continue;
+        const n = Number(String(v).replace(/,/g, "").trim());
+        if (Number.isFinite(n)) return n;
+      }
+      return null;
+    };
+    const ussd = pickStr("ussd_code", "ussd_template", "ussd");
+    if (!ussd) return null;
+    const price = pickNum("price", "bingwa_price_kes", "agent");
+    if (price === null || price <= 0) return null;
+    const safaricom = Math.max(0, pickNum("safaricom_price_kes", "agent_kes", "safaricom") ?? 0);
+    const category = pickStr("category").toLowerCase() || "data";
+    const name = pickStr("name") || ("Offer " + fallbackId);
+    const idNum = pickNum("id");
+    const activeRaw = raw.active;
+    const active = activeRaw === undefined || activeRaw === null
+      ? true
+      : (activeRaw === true || activeRaw === 1 || String(activeRaw).toLowerCase() === "true" || String(activeRaw) === "1");
+    return {
+      ...raw,
+      id: idNum && idNum > 0 ? Math.floor(idNum) : fallbackId,
+      code: pickStr("code"),
+      name,
+      category,
+      price,
+      bingwa_price_kes: price,
+      agent_kes: safaricom,
+      safaricom_price_kes: safaricom,
+      ussd_code: ussd,
+      time_window: pickStr("time_window") || "all_day",
+      sim_slot: Number(raw.sim_slot) === 2 ? 2 : 1,
+      validity: pickStr("validity"),
+      active
+    };
+  }
+
+  function sanitizeOffersList(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const clean = sanitizeOffer(list[i], i + 1);
+      if (clean) out.push(clean);
+    }
+    return out;
+  }
+
   function loadCachedNativeOffers() {
     if (window.AndroidBridge && typeof window.AndroidBridge.getCachedOffersJson === "function") {
       try {
         const raw = window.AndroidBridge.getCachedOffersJson();
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed)) return sanitizeOffersList(parsed);
         }
-      } catch { /* ignore */ }
+      } catch { /* ignore corrupt cache */ }
     }
     return null;
   }
@@ -2134,7 +2195,9 @@
   function updateCategoryCounts() {
     const counts = { all: state.offers.length, data: 0, tunukiwa: 0, sms: 0, minutes: 0 };
     state.offers.forEach((o) => {
-      if (counts[o.category] !== undefined) counts[o.category] += 1;
+      if (!o || typeof o !== "object") return;
+      const cat = String(o.category || "data").toLowerCase();
+      if (counts[cat] !== undefined) counts[cat] += 1;
     });
     document.getElementById("catTabAll").textContent = `All (${counts.all})`;
     document.getElementById("catTabData").textContent = `Data (${counts.data})`;
@@ -2144,8 +2207,10 @@
   }
 
   function renderOffers() {
-    updateCategoryCounts();
-    syncExecutionLineUi();
+    try {
+      state.offers = sanitizeOffersList(state.offers);
+      updateCategoryCounts();
+      syncExecutionLineUi();
 
     const total = state.offers.length;
     const activeCount = state.offers.filter((o) => Boolean(o.active)).length;
@@ -2239,6 +2304,12 @@
         </article>
       `;
     }).join("");
+    } catch (err) {
+      const listEl = document.getElementById("offersCardList");
+      if (listEl) {
+        listEl.innerHTML = `<div class="glass panel"><div class="empty-state"><strong>Unable to display offers</strong>${esc(err?.message || "Sync again when online.")}</div></div>`;
+      }
+    }
   }
 
   function renderStats() {
@@ -2383,7 +2454,7 @@
     }
     try {
       const data = await api("/api/offers");
-      state.offers = data.offers || [];
+      state.offers = sanitizeOffersList(data.offers || []);
       renderOffers();
       renderQuickOfferSelect();
     } catch (err) {
@@ -2547,6 +2618,10 @@
 
     try {
       const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+      if (!data || !data.token) {
+        setAuthBanner("Server returned an invalid login session. Please try again.", true);
+        return;
+      }
       persistNativeSession(data.token, data.phone || phone);
       if (window.AndroidBridge && typeof window.AndroidBridge.saveOfflineUnlock === "function") {
         try { window.AndroidBridge.saveOfflineUnlock(data.phone || phone, password); } catch { /* ignore */ }
@@ -2632,31 +2707,36 @@
   });
 
   async function restoreSessionAndBoot() {
-    refreshOfflineUnlockButton();
-    // Restore hardware-encrypted native session first so SMS/notification bursts and offline restarts never force a dead login screen.
-    const saved = loadNativeSession();
-    if (saved && saved.token) {
-      authToken = saved.token;
-      authPhone = saved.phone || "";
-      await enterDashboard(authPhone);
-      return;
-    }
-    if (!navigator.onLine) {
-      checkBootstrap();
-      return;
-    }
-    // Otherwise check HttpOnly SameSite=None session cookie silently without clearing state on transient failure.
     try {
-      const me = await api("/api/admin/me");
-      if (me && me.status === "OK") {
-        authPhone = me.phone || "";
+      refreshOfflineUnlockButton();
+      // Restore hardware-encrypted native session first so SMS/notification bursts and offline restarts never force a dead login screen.
+      const saved = loadNativeSession();
+      if (saved && saved.token) {
+        authToken = saved.token;
+        authPhone = saved.phone || "";
         await enterDashboard(authPhone);
         return;
       }
-    } catch {
-      // No active cookie session or offline — fall through to login screen.
+      if (!navigator.onLine) {
+        checkBootstrap();
+        return;
+      }
+      // Otherwise check HttpOnly SameSite=None session cookie silently without clearing state on transient failure.
+      try {
+        const me = await api("/api/admin/me");
+        if (me && me.status === "OK") {
+          authPhone = me.phone || "";
+          await enterDashboard(authPhone);
+          return;
+        }
+      } catch {
+        // No active cookie session or offline — fall through to login screen.
+      }
+      checkBootstrap();
+    } catch (err) {
+      setAuthBanner(navigator.onLine ? ("Startup issue: " + (err?.message || "Please sign in.")) : "Offline mode — sign in with saved credentials.", true);
+      try { checkBootstrap(); } catch { /* ignore */ }
     }
-    checkBootstrap();
   }
 
   document.getElementById("dockRefreshBtn").addEventListener("click", async () => {

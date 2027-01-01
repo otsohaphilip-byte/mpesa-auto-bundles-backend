@@ -18,20 +18,21 @@ import android.util.Log
 class MpesaSmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
-        val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase().orEmpty()
-        val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
-        val isMpesaSender = sender.contains("MPESA")
-        val hasReceiptPattern = TRANS_ID_REGEX.containsMatchIn(body.trim())
-        if (!isMpesaSender && !hasReceiptPattern) return
-
-        val appCtx = context.applicationContext
-        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
-            setReferenceCounted(false)
-        }
+        var handoffWakeLock: PowerManager.WakeLock? = null
         try {
+            if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+            val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase().orEmpty()
+            val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
+            val isMpesaSender = sender.contains("MPESA")
+            val hasReceiptPattern = TRANS_ID_REGEX.containsMatchIn(body.trim())
+            if (!isMpesaSender && !hasReceiptPattern) return
+
+            val appCtx = context.applicationContext
+            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
+                setReferenceCounted(false)
+            }
             handoffWakeLock?.acquire(SMS_HANDOFF_WAKELOCK_MS)
             AutomationState.recordSmsHeartbeat(appCtx)
 
@@ -74,13 +75,17 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             }
             try {
                 appCtx.startForegroundService(svcIntent)
-            } catch (ex: Exception) {
+            } catch (ex: Throwable) {
                 Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
             }
+        } catch (t: Throwable) {
+            Log.w("MpesaSmsReceiver", "SMS receive handled safely: ${t.message}")
         } finally {
-            if (handoffWakeLock?.isHeld == true) {
-                handoffWakeLock.release()
-            }
+            try {
+                if (handoffWakeLock?.isHeld == true) {
+                    handoffWakeLock.release()
+                }
+            } catch (_: Throwable) {}
         }
     }
 

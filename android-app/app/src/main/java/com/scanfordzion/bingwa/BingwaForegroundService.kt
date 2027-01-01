@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -54,29 +55,56 @@ class BingwaForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         db = OrderDatabaseHelper(applicationContext)
-        if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
-            inFlightTransIds.clear()
-            BingwaAccessibilityService.clearFallbackQueue()
-            db.clearAllCaches()
-            AutomationState.clearTestLog(applicationContext)
-            AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
-            Log.i("BingwaFgService", "One-time cache wipe complete for epoch ${AutomationState.APP_CACHE_EPOCH}")
-        }
         dispatcher = UssdDispatcher(applicationContext)
+
+        try {
+            if (AutomationState.getAppCacheEpoch(applicationContext) != AutomationState.APP_CACHE_EPOCH) {
+                inFlightTransIds.clear()
+                BingwaAccessibilityService.clearFallbackQueue()
+                val wiped = db.clearAllCaches()
+                AutomationState.clearTestLog(applicationContext)
+                if (wiped) {
+                    AutomationState.setAppCacheEpoch(applicationContext, AutomationState.APP_CACHE_EPOCH)
+                    Log.i("BingwaFgService", "One-time cache wipe complete for epoch ${AutomationState.APP_CACHE_EPOCH}")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w("BingwaFgService", "Startup cache wipe deferred safely: ${t.message}")
+        }
+
         ensureChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(currentStatusText()))
+        startForegroundSafely()
         registerBackupSmsReceiver()
+
         // Fast Path A C2B queue poll (every 10s) + Path B sync loop while running
         scheduler.scheduleWithFixedDelay({
-            if (AutomationState.isRunning(applicationContext) && isNetworkAvailable()) {
-                pollCloudQueueAndRecoverPathB()
-                drainQueuedOrdersIfRunning()
-                syncPendingQueueToCloudflareD1()
+            try {
+                if (AutomationState.isRunning(applicationContext) && isNetworkAvailable()) {
+                    pollCloudQueueAndRecoverPathB()
+                    drainQueuedOrdersIfRunning()
+                    syncPendingQueueToCloudflareD1()
+                }
+            } catch (t: Throwable) {
+                Log.w("BingwaFgService", "Scheduled poll tick skipped safely: ${t.message}")
             }
         }, 3L, 10L, TimeUnit.SECONDS)
     }
 
+    private fun startForegroundSafely() {
+        try {
+            val notification = buildNotification(currentStatusText())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (t: Throwable) {
+            Log.w("BingwaFgService", "startForeground deferred safely: ${t.message}")
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundSafely()
         updateNotification()
         val preferredSim = AutomationState.getPreferredSimSlot(applicationContext)
         when (intent?.action) {
@@ -306,8 +334,9 @@ class BingwaForegroundService : Service() {
     }
 
     private fun syncOffersCatalogFromD1(baseUrl: String, token: String) {
+        var conn: HttpURLConnection? = null
         try {
-            val conn = (URL("$baseUrl/api/device/offers").openConnection() as HttpURLConnection).apply {
+            conn = (URL("$baseUrl/api/device/offers").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 10000
@@ -322,9 +351,10 @@ class BingwaForegroundService : Service() {
                     db.replaceCachedOffers(offers.toString(), allowEmpty = true)
                 }
             }
-            conn.disconnect()
-        } catch (ex: Exception) {
-            Log.w("BingwaFgService", "Offers sync deferred: ${ex.message}")
+        } catch (t: Throwable) {
+            Log.w("BingwaFgService", "Offers sync deferred: ${t.message}")
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
         }
     }
 
@@ -424,7 +454,11 @@ class BingwaForegroundService : Service() {
     }
 
     private fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
-        val offer = db.findCachedOfferById(offerId) ?: BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
+        val offer = db.findCachedOfferById(offerId) ?: BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.firstOrNull()
+        if (offer == null) {
+            AutomationState.recordTestLog(applicationContext, "TEST FAIL · No offer available for ID $offerId")
+            return
+        }
         val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, phone)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::TestUssdWakeLock")
@@ -684,14 +718,22 @@ class BingwaForegroundService : Service() {
     }
 
     private fun updateNotification() {
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(NOTIFICATION_ID, buildNotification(currentStatusText()))
+        try {
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            mgr.notify(NOTIFICATION_ID, buildNotification(currentStatusText()))
+        } catch (t: Throwable) {
+            Log.w("BingwaFgService", "updateNotification skipped safely: ${t.message}")
+        }
     }
 
     private fun ensureChannel() {
-        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(CHANNEL_ID, "Bingwa Auto Dispatch", NotificationManager.IMPORTANCE_LOW)
-        mgr.createNotificationChannel(channel)
+        try {
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channel = NotificationChannel(CHANNEL_ID, "Bingwa Auto Dispatch", NotificationManager.IMPORTANCE_LOW)
+            mgr.createNotificationChannel(channel)
+        } catch (t: Throwable) {
+            Log.w("BingwaFgService", "ensureChannel skipped safely: ${t.message}")
+        }
     }
 
     private fun buildNotification(text: String): Notification {
