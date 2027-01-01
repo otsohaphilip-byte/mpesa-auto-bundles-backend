@@ -1,0 +1,201 @@
+name: Inspect D1 (Read-Only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-inspect-readonly
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_VERSION: "3.114.17"
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+      D1_DATABASE_NAME: "scanfordzion_db"
+      D1_DATABASE_ID: "b69f24a9-4379-46df-9499-b4cc8e02353a"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Wrangler config and secrets (read-only)
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "ERROR: Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret." >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+            const db = (cfg.d1_databases || [])[0];
+            if (!db || db.database_name !== process.env.D1_DATABASE_NAME || db.database_id !== process.env.D1_DATABASE_ID) {
+              console.error("ERROR: wrangler.jsonc d1_databases entry does not match expected database name/ID.");
+              process.exit(1);
+            }
+            console.log("Target verified:", { binding: db.binding, database_name: db.database_name, database_id: db.database_id });
+          '
+
+      - name: Run strictly read-only D1 inspection queries
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const { spawnSync } = require("child_process");
+          const fs = require("fs");
+
+          const WRANGLER_VERSION = process.env.WRANGLER_VERSION || "3.114.17";
+          const DB_NAME = process.env.D1_DATABASE_NAME || "scanfordzion_db";
+          const SUMMARY_FILE = process.env.GITHUB_STEP_SUMMARY;
+
+          // Strictly read-only SQL queries. No customer phone numbers, M-Pesa TransIDs, or credentials.
+          const QUERIES = [
+            {
+              title: "1. Complete d1_migrations History",
+              sql: "SELECT id, name, applied_at FROM d1_migrations ORDER BY id;"
+            },
+            {
+              title: "2a. PRAGMA table_info(offers)",
+              sql: "PRAGMA table_info(offers);"
+            },
+            {
+              title: "2b. PRAGMA table_info(orders)",
+              sql: "PRAGMA table_info(orders);"
+            },
+            {
+              title: "3. PRAGMA index_list(offers)",
+              sql: "PRAGMA index_list(offers);"
+            },
+            {
+              title: "4a. Row Count: offers",
+              sql: "SELECT 'offers' AS table_name, COUNT(*) AS row_count FROM offers;"
+            },
+            {
+              title: "4b. Row Count: orders",
+              sql: "SELECT 'orders' AS table_name, COUNT(*) AS row_count FROM orders;"
+            },
+            {
+              title: "4c. Row Count: sync_logs",
+              sql: "SELECT 'sync_logs' AS table_name, COUNT(*) AS row_count FROM sync_logs;"
+            },
+            {
+              title: "4d. Row Count: c2b_confirmations",
+              sql: "SELECT 'c2b_confirmations' AS table_name, COUNT(*) AS row_count FROM c2b_confirmations;"
+            },
+            {
+              title: "4e. Row Count: dedup_keys",
+              sql: "SELECT 'dedup_keys' AS table_name, COUNT(*) AS row_count FROM dedup_keys;"
+            },
+            {
+              title: "5. history_reset_epoch Setting",
+              sql: "SELECT key, value, updated_at FROM admin_settings WHERE key = 'history_reset_epoch';"
+            },
+            {
+              title: "6. Current Offers (ID, code, name, category, USSD code)",
+              sql: "SELECT id, code, name, category, ussd_code FROM offers ORDER BY category, id;"
+            }
+          ];
+
+          const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|TRUNCATE|ATTACH|DETACH|VACUUM|REINDEX)\b/i;
+
+          function redact(text) {
+            return String(text || "")
+              .replace(/(Bearer\s+)[^\s"']+/gi, "$1[REDACTED]")
+              .replace(/("authorization"\s*:\s*")[^"]+"/gi, '$1[REDACTED]"')
+              .replace(/(CLOUDFLARE_API_TOKEN=)[^\s]+/g, "$1[REDACTED]");
+          }
+
+          function escCell(val) {
+            if (val === null || val === undefined) return "_null_";
+            return String(val).replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+          }
+
+          function toMarkdownTable(rows) {
+            if (!Array.isArray(rows) || rows.length === 0) {
+              return "_No rows returned._\n";
+            }
+            const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r || {}))));
+            const header = `| ${cols.map(escCell).join(" | ")} |`;
+            const sep = `| ${cols.map(() => "---").join(" | ")} |`;
+            const body = rows.map((r) => `| ${cols.map((c) => escCell(r[c])).join(" | ")} |`).join("\n");
+            return `${header}\n${sep}\n${body}\n`;
+          }
+
+          const out = [
+            "# Read-Only Production D1 Inspection",
+            `- **Database:** \`${DB_NAME}\` (\`${process.env.D1_DATABASE_ID}\`)`,
+            `- **Wrangler:** \`${WRANGLER_VERSION}\``,
+            `- **Mode:** Strictly read-only (\`SELECT\` / \`PRAGMA\` only; no migrations applied; no deploy)`,
+            ""
+          ];
+
+          // Also list pending migrations (read-only) for side-by-side comparison with d1_migrations.
+          const listRes = spawnSync(
+            "npx",
+            ["--yes", `wrangler@${WRANGLER_VERSION}`, "d1", "migrations", "list", DB_NAME, "--remote", "--config", "wrangler.jsonc"],
+            { encoding: "utf8", env: process.env }
+          );
+          out.push("## Pending Migrations Check (`wrangler d1 migrations list`, read-only)");
+          out.push("```text");
+          out.push(redact((listRes.stdout || "") + (listRes.stderr || "")).trim() || "(no output)");
+          out.push("```");
+          out.push("");
+
+          for (const q of QUERIES) {
+            if (!/^\s*(SELECT|PRAGMA)\b/i.test(q.sql) || FORBIDDEN.test(q.sql)) {
+              throw new Error(`Refusing non-read-only SQL statement for "${q.title}"`);
+            }
+            console.log(`Running read-only query: ${q.title}`);
+            const res = spawnSync(
+              "npx",
+              ["--yes", `wrangler@${WRANGLER_VERSION}`, "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", q.sql],
+              { encoding: "utf8", env: process.env }
+            );
+            out.push(`## ${q.title}`);
+            out.push(`\`${q.sql}\``);
+            out.push("");
+            if (res.status !== 0) {
+              const errMsg = redact((res.stderr || "") + "\n" + (res.stdout || "")).trim();
+              out.push(`**Query error (exit ${res.status}):**`);
+              out.push("```text");
+              out.push(errMsg || "(no error output)");
+              out.push("```");
+              out.push("");
+              continue;
+            }
+            try {
+              const parsed = JSON.parse(res.stdout);
+              const first = Array.isArray(parsed) ? parsed[0] : parsed;
+              const rows = (first && Array.isArray(first.results)) ? first.results : [];
+              out.push(toMarkdownTable(rows));
+              if (rows.length > 0) {
+                console.log(q.title, "-> rows:", rows.length);
+              }
+            } catch (parseErr) {
+              out.push("```text");
+              out.push(redact(res.stdout || String(parseErr)).trim());
+              out.push("```");
+            }
+            out.push("");
+          }
+
+          const summary = out.join("\n");
+          if (SUMMARY_FILE) {
+            fs.appendFileSync(SUMMARY_FILE, summary + "\n", "utf8");
+          }
+          console.log(summary);
+          EOF
