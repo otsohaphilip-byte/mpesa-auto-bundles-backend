@@ -28,6 +28,8 @@ const {
   OFFER_COMPARISON_FIELDS,
   assertReadOnlyCliArgs,
   assertReadOnlySql,
+  buildQuietWranglerEnv,
+  parseWranglerJsonOutput,
   loadExpectedOffers,
   compareOffersCatalogue,
   verifyRowCounts,
@@ -454,6 +456,87 @@ function test9ArchiveAndVerifiedLiveOffersNonBlocking() {
   console.log("PASS 9: Active/archived migrations separated and verified live offers never blocked by historical 0010 codes");
 }
 
+function test10WranglerJsonParsingAndQuietEnv() {
+  // 1. Quiet env suppresses WRANGLER_LOG=debug and WRANGLER_LOG_PATH inheritance.
+  const quiet = buildQuietWranglerEnv({
+    CLOUDFLARE_API_TOKEN: "tok",
+    WRANGLER_LOG: "debug",
+    WRANGLER_LOG_PATH: "/tmp/wrangler-logs",
+    WRANGLER_SEND_METRICS: "true"
+  });
+  assert.strictEqual(quiet.WRANGLER_LOG, "none");
+  assert.strictEqual(quiet.WRANGLER_LOG_PATH, undefined);
+  assert.strictEqual(quiet.WRANGLER_SEND_METRICS, "false");
+  assert.strictEqual(quiet.NO_COLOR, "1");
+  assert.strictEqual(quiet.CLOUDFLARE_API_TOKEN, "tok");
+
+  // 2. Clean JSON array & single-object envelopes.
+  assert.deepStrictEqual(
+    parseWranglerJsonOutput('[{"results":[{"cnt":31}],"success":true,"meta":{}}]'),
+    [{ cnt: 31 }]
+  );
+  assert.deepStrictEqual(
+    parseWranglerJsonOutput('{"results":[{"name":"offers"}],"success":true}'),
+    [{ name: "offers" }]
+  );
+
+  // 3. Realistic Wrangler 3.114.17 stdout with `🪵  Writing logs...`, banner, ANSI, and trailing text.
+  const noisyStdout = [
+    "\u001b[33m⛅️ wrangler 3.114.17\u001b[0m",
+    "-------------------",
+    "🪵  Writing logs to \"/home/runner/work/_temp/wrangler-logs/wrangler-2027-01-01_18-09-00.log\"",
+    "[INFO] Executing remote SQL on scanfordzion_db",
+    "[",
+    "  {",
+    "    \"results\": [",
+    "      { \"name\": \"offers\", \"note\": \"has [brackets] and {braces} and \\\"quotes\\\"\" }",
+    "    ],",
+    "    \"success\": true,",
+    "    \"meta\": { \"changes\": 0 }",
+    "  }",
+    "]",
+    "✨ Done."
+  ].join("\n");
+  assert.deepStrictEqual(parseWranglerJsonOutput(noisyStdout), [
+    { name: "offers", note: 'has [brackets] and {braces} and "quotes"' }
+  ]);
+
+  // 4. Fail closed on empty / missing / malformed JSON.
+  for (const bad of [
+    "",
+    "   \n  ",
+    "🪵  Writing logs to \"/tmp/w.log\"\nNo JSON here",
+    "🪵  Writing logs to \"/tmp/w.log\"\n[{\"results\":[",
+    "{\"not_an_envelope\": true}",
+    "[]",
+    "null",
+    "\"string\""
+  ]) {
+    assert.throws(() => parseWranglerJsonOutput(bad), /ABORTED/, `Must fail closed on: ${JSON.stringify(bad)}`);
+  }
+
+  // 5. Fail closed on ambiguous stdout (multiple JSON payloads or multi-statement array).
+  assert.throws(
+    () => parseWranglerJsonOutput('[{"results":[{"a":1}],"success":true}]\n[{"results":[{"b":2}],"success":true}]'),
+    /Ambiguous/
+  );
+  assert.throws(
+    () => parseWranglerJsonOutput('[{"results":[{"a":1}],"success":true},{"results":[{"b":2}],"success":true}]'),
+    /Ambiguous/
+  );
+
+  // 6. Fail closed on query failure (`success: false` or `error` field).
+  assert.throws(
+    () => parseWranglerJsonOutput('🪵  Writing logs to "/tmp/w.log"\n[{"results":[],"success":false,"error":"no such table: foo"}]'),
+    /query failed/i
+  );
+  assert.throws(
+    () => parseWranglerJsonOutput('[{"results":[],"error":"SQLITE_ERROR"}]'),
+    /query error/i
+  );
+  console.log("PASS 10: Wrangler log-banner JSON extraction succeeds and fails closed on invalid/ambiguous/failed output");
+}
+
 test1NeverRecords0008To0010OrAnyMigration();
 test2NoDestructiveSqlAndWriteFlagsRejected();
 test3OfferCatalogueExactFieldByFieldComparison();
@@ -463,4 +546,5 @@ test6DryRunPerformsZeroWrites();
 test7DeploymentWorkflowSafetyGateIntact();
 test8AdditivePlanInAuditReportIsReadOnly();
 test9ArchiveAndVerifiedLiveOffersNonBlocking();
-console.log("ALL 9 TEST SUITES PASSED");
+test10WranglerJsonParsingAndQuietEnv();
+console.log("ALL 10 TEST SUITES PASSED");

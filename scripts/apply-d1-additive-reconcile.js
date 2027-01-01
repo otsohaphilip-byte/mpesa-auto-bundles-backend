@@ -39,7 +39,9 @@ const {
   verifyRowCounts,
   buildReconciliationReport,
   loadExpectedOffers,
-  assertReadOnlySql
+  assertReadOnlySql,
+  buildQuietWranglerEnv,
+  parseWranglerJsonOutput
 } = require("./reconcile-d1-baseline.js");
 
 const NEVER_RECORD_SET = new Set(NEVER_RECORD_MIGRATIONS);
@@ -240,7 +242,7 @@ function runWrangler(args) {
   const res = spawnSync(
     "npx",
     ["--yes", `wrangler@${WRANGLER_VERSION}`, ...args],
-    { encoding: "utf8", env: process.env }
+    { encoding: "utf8", env: buildQuietWranglerEnv(process.env) }
   );
   if (res.status !== 0) {
     throw new Error(
@@ -256,23 +258,23 @@ function createWranglerExecutors() {
     const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
-    const parsed = JSON.parse(res.stdout);
-    const first = Array.isArray(parsed) ? parsed[0] : parsed;
-    return first && Array.isArray(first.results) ? first.results : [];
+    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute (${safeSql.slice(0, 80)})`);
   };
 
   const execAdditiveD1 = (sql) => {
     const safeSql = assertSafeAdditiveSql(sql);
-    return runWrangler([
+    const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
+    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute additive (${safeSql.slice(0, 80)})`);
   };
 
   const execHistoryInsertD1 = (migrationName) => {
     const safeSql = buildVerifiedHistoryInsertSql(migrationName);
-    return runWrangler([
+    const res = runWrangler([
       "d1", "execute", DB_NAME, "--remote", "--config", "wrangler.jsonc", "--json", "--command", safeSql
     ]);
+    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute history (${migrationName})`);
   };
 
   return { queryD1, execAdditiveD1, execHistoryInsertD1 };

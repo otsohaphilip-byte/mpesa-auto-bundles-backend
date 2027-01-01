@@ -271,11 +271,159 @@ function assertConfigAndEnv() {
   }
 }
 
+function stripAnsi(text) {
+  return String(text || "").replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+}
+
+function buildQuietWranglerEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  // Suppress Wrangler 3.x stdout banners such as `🪵  Writing logs to "..."` during --json queries.
+  env.WRANGLER_LOG = "none";
+  delete env.WRANGLER_LOG_PATH;
+  env.WRANGLER_SEND_METRICS = "false";
+  env.NO_COLOR = "1";
+  return env;
+}
+
+function findMatchingJsonEnd(text, startIdx) {
+  const stack = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "\"") {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+    } else if (ch === "{" || ch === "[") {
+      stack.push(ch === "{" ? "}" : "]");
+    } else if (ch === "}" || ch === "]") {
+      if (stack.length === 0 || stack[stack.length - 1] !== ch) {
+        return -1;
+      }
+      stack.pop();
+      if (stack.length === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function extractWranglerResultsEnvelope(parsed, context = "wrangler d1 execute") {
+  let entry = null;
+  if (Array.isArray(parsed)) {
+    if (parsed.length !== 1) {
+      throw new Error(
+        `ABORTED: Ambiguous or empty Wrangler JSON result array (length=${parsed.length}) from ${context}.`
+      );
+    }
+    entry = parsed[0];
+  } else if (parsed && typeof parsed === "object") {
+    entry = parsed;
+  } else {
+    throw new Error(`ABORTED: Unexpected Wrangler JSON payload type from ${context}.`);
+  }
+
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    throw new Error(`ABORTED: Unexpected Wrangler D1 result entry from ${context}.`);
+  }
+  if (entry.success === false) {
+    const detail = redact(entry.error || entry.message || "query returned success=false");
+    throw new Error(`ABORTED: Wrangler D1 query failed (${context}): ${detail}`);
+  }
+  if (entry.error) {
+    throw new Error(`ABORTED: Wrangler D1 query error (${context}): ${redact(String(entry.error))}`);
+  }
+  if (!Array.isArray(entry.results)) {
+    throw new Error(`ABORTED: Wrangler D1 JSON result is missing a valid results array (${context}).`);
+  }
+  return entry.results;
+}
+
+/**
+ * Safely extracts and validates a single Wrangler D1 `--json` result payload from stdout.
+ * Handles leading/trailing Wrangler log banners (e.g. `🪵  Writing logs to "..."`),
+ * and fails closed on missing, malformed, ambiguous, or failed query results.
+ */
+function parseWranglerJsonOutput(rawStdout, context = "wrangler d1 execute") {
+  if (typeof rawStdout !== "string") {
+    throw new Error(`ABORTED: Wrangler stdout is not a string (${context}).`);
+  }
+  const cleaned = stripAnsi(rawStdout).replace(/^\uFEFF/, "");
+  const trimmed = cleaned.trim();
+  if (!trimmed) {
+    throw new Error(`ABORTED: Empty stdout received from ${context}.`);
+  }
+
+  try {
+    const direct = JSON.parse(trimmed);
+    return extractWranglerResultsEnvelope(direct, context);
+  } catch (directErr) {
+    if (directErr && String(directErr.message || "").startsWith("ABORTED:")) {
+      throw directErr;
+    }
+    // Fall through to line-anchored top-level JSON extraction when non-JSON log banners are present.
+  }
+
+  const candidates = [];
+  let lineStart = 0;
+  while (lineStart < cleaned.length) {
+    const nextNewline = cleaned.indexOf("\n", lineStart);
+    const lineEnd = nextNewline === -1 ? cleaned.length : nextNewline;
+    const line = cleaned.slice(lineStart, lineEnd);
+    const leadMatch = line.match(/^[\t ]*([\[{])/);
+    if (leadMatch) {
+      const jsonStart = lineStart + leadMatch[0].length - 1;
+      const jsonEnd = findMatchingJsonEnd(cleaned, jsonStart);
+      if (jsonEnd !== -1) {
+        const candidateStr = cleaned.slice(jsonStart, jsonEnd + 1);
+        let parsed = null;
+        let ok = false;
+        try {
+          parsed = JSON.parse(candidateStr);
+          ok = true;
+        } catch {
+          ok = false;
+        }
+        if (ok) {
+          candidates.push(parsed);
+          const afterJsonNl = cleaned.indexOf("\n", jsonEnd + 1);
+          lineStart = afterJsonNl === -1 ? cleaned.length : afterJsonNl + 1;
+          continue;
+        }
+      }
+    }
+    lineStart = nextNewline === -1 ? cleaned.length : nextNewline + 1;
+  }
+
+  if (candidates.length === 0) {
+    const snippet = redact(trimmed).slice(0, 240);
+    throw new Error(
+      `ABORTED: Unable to extract valid JSON result from ${context}. Output snippet: ${JSON.stringify(snippet)}`
+    );
+  }
+  if (candidates.length > 1) {
+    throw new Error(
+      `ABORTED: Ambiguous Wrangler JSON output (${candidates.length} valid JSON payloads found) from ${context}.`
+    );
+  }
+  return extractWranglerResultsEnvelope(candidates[0], context);
+}
+
 function runWranglerReadOnly(args) {
   const res = spawnSync(
     "npx",
     ["--yes", `wrangler@${WRANGLER_VERSION}`, ...args],
-    { encoding: "utf8", env: process.env }
+    { encoding: "utf8", env: buildQuietWranglerEnv(process.env) }
   );
   if (res.status !== 0) {
     throw new Error(
@@ -299,9 +447,7 @@ function createWranglerQueryExecutor() {
       "--command",
       safeSql
     ]);
-    const parsed = JSON.parse(res.stdout);
-    const first = Array.isArray(parsed) ? parsed[0] : parsed;
-    return first && Array.isArray(first.results) ? first.results : [];
+    return parseWranglerJsonOutput(res.stdout, `wrangler d1 execute (${safeSql.slice(0, 80)})`);
   };
 }
 
@@ -1364,6 +1510,8 @@ module.exports = {
   FORBIDDEN_SQL,
   assertReadOnlyCliArgs,
   assertReadOnlySql,
+  buildQuietWranglerEnv,
+  parseWranglerJsonOutput,
   parseSqlTupleValues,
   parseExpectedOffersFromSqlText,
   loadExpectedOffers,
