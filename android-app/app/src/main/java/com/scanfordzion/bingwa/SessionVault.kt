@@ -34,7 +34,49 @@ object SessionVault {
     private const val PBKDF2_ITERATIONS = 50_000
     private const val PBKDF2_KEY_BITS = 256
 
+    data class SessionSnapshot(
+        val isAuthenticated: Boolean,
+        val token: String,
+        val phone: String,
+        val savedAtMs: Long = 0L
+    )
+
     private val lock = Any()
+
+    @Volatile
+    private var activeSnapshot: SessionSnapshot = SessionSnapshot(
+        isAuthenticated = false,
+        token = "",
+        phone = "",
+        savedAtMs = 0L
+    )
+
+    fun currentSnapshot(): SessionSnapshot = activeSnapshot
+
+    fun getOrRestore(context: Context): SessionSnapshot {
+        val current = activeSnapshot
+        if (current.isAuthenticated && current.token.isNotBlank()) return current
+        return synchronized(lock) {
+            val recheck = activeSnapshot
+            if (recheck.isAuthenticated && recheck.token.isNotBlank()) return@synchronized recheck
+            try {
+                val blob = loadRawBlob(context) ?: return@synchronized recheck
+                val token = safeStr(blob, "token")
+                if (token.isBlank()) return@synchronized recheck
+                val restored = SessionSnapshot(
+                    isAuthenticated = true,
+                    token = token,
+                    phone = safeStr(blob, "phone"),
+                    savedAtMs = blob.optLong("saved_at", 0L)
+                )
+                activeSnapshot = restored
+                restored
+            } catch (t: Throwable) {
+                Log.w(TAG, "getOrRestore failed safely: ${t.message}")
+                recheck
+            }
+        }
+    }
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -130,12 +172,24 @@ object SessionVault {
             try {
                 val cleanToken = (token ?: "").trim()
                 if (cleanToken.isBlank()) return@synchronized false
+                val cleanPhone = (phone ?: "").trim()
+                val nowMs = System.currentTimeMillis()
                 val existing = loadRawBlob(context) ?: JSONObject()
                 existing.put("token", cleanToken)
-                existing.put("phone", (phone ?: "").trim())
+                existing.put("phone", cleanPhone)
                 existing.put("unlocked", true)
-                existing.put("saved_at", System.currentTimeMillis())
-                saveRawBlob(context, existing)
+                existing.put("saved_at", nowMs)
+                activeSnapshot = SessionSnapshot(
+                    isAuthenticated = true,
+                    token = cleanToken,
+                    phone = cleanPhone,
+                    savedAtMs = nowMs
+                )
+                val persisted = saveRawBlob(context, existing)
+                if (!persisted) {
+                    Log.w(TAG, "Keystore write unavailable; retaining active session in singleton memory")
+                }
+                true
             } catch (t: Throwable) {
                 Log.w(TAG, "save failed safely: ${t.message}")
                 false
@@ -184,9 +238,11 @@ object SessionVault {
                 if (!MessageDigest.isEqual(actual, expected)) return@synchronized null
                 blob.put("unlocked", true)
                 saveRawBlob(context, blob)
+                val resolvedPhone = safeStr(blob, "phone")
+                activeSnapshot = SessionSnapshot(true, token, resolvedPhone, blob.optLong("saved_at", 0L))
                 JSONObject().apply {
                     put("token", token)
-                    put("phone", safeStr(blob, "phone"))
+                    put("phone", resolvedPhone)
                     put("offline", true)
                 }
             } catch (t: Throwable) {
@@ -204,9 +260,11 @@ object SessionVault {
                 if (token.isBlank()) return@synchronized null
                 blob.put("unlocked", true)
                 saveRawBlob(context, blob)
+                val resolvedPhone = safeStr(blob, "phone")
+                activeSnapshot = SessionSnapshot(true, token, resolvedPhone, blob.optLong("saved_at", 0L))
                 JSONObject().apply {
                     put("token", token)
-                    put("phone", safeStr(blob, "phone"))
+                    put("phone", resolvedPhone)
                     put("offline", true)
                 }
             } catch (t: Throwable) {
@@ -219,6 +277,8 @@ object SessionVault {
     fun lock(context: Context) {
         synchronized<Unit>(lock) {
             try {
+                // Keep activeSnapshot alive so background SMS/events never log the operator out;
+                // only explicit clear() from Settings Sign out terminates a session.
                 val blob = loadRawBlob(context) ?: return@synchronized
                 blob.put("unlocked", false)
                 saveRawBlob(context, blob)
@@ -229,6 +289,7 @@ object SessionVault {
     }
 
     fun hasCachedSession(context: Context): Boolean {
+        if (activeSnapshot.isAuthenticated && activeSnapshot.token.isNotBlank()) return true
         return synchronized(lock) {
             try {
                 val blob = loadRawBlob(context) ?: return@synchronized false
@@ -241,16 +302,26 @@ object SessionVault {
     }
 
     fun load(context: Context): JSONObject? {
+        val mem = activeSnapshot
+        if (mem.isAuthenticated && mem.token.isNotBlank()) {
+            return JSONObject().apply {
+                put("token", mem.token)
+                put("phone", mem.phone)
+                put("saved_at", mem.savedAtMs)
+            }
+        }
         return synchronized(lock) {
             try {
                 val blob = loadRawBlob(context) ?: return@synchronized null
                 val token = safeStr(blob, "token")
                 if (token.isBlank()) return@synchronized null
-                if (!blob.optBoolean("unlocked", true)) return@synchronized null
+                val phone = safeStr(blob, "phone")
+                val savedAt = blob.optLong("saved_at", 0L)
+                activeSnapshot = SessionSnapshot(true, token, phone, savedAt)
                 JSONObject().apply {
                     put("token", token)
-                    put("phone", safeStr(blob, "phone"))
-                    put("saved_at", blob.optLong("saved_at", 0L))
+                    put("phone", phone)
+                    put("saved_at", savedAt)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "load failed safely: ${t.message}")
@@ -259,8 +330,10 @@ object SessionVault {
         }
     }
 
+    /** Called ONLY on explicit user Sign out action from Settings. */
     fun clear(context: Context) {
         synchronized<Unit>(lock) {
+            activeSnapshot = SessionSnapshot(false, "", "", 0L)
             try {
                 context.applicationContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

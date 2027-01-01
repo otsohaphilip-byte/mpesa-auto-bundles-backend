@@ -785,13 +785,23 @@ async function matchOfferByAmount(env, amount) {
     .bind(Number(amount), activeWindow, activeWindow)
     .first();
   if (row) return mapOfferRow(row);
-  // Fallback ignoring window if exact unique amount matches an active offer
+  // Fallback ignoring window if exact unique amount matches an active offer (primary agent_price)
   const anyRow = await env.DB.prepare(
     `SELECT * FROM offers WHERE ${activeCond} ${approvalCond} AND ABS(${s.priceCol} - ?) < 0.01 LIMIT 1`
   )
     .bind(Number(amount))
     .first();
-  return anyRow ? mapOfferRow(anyRow) : null;
+  if (anyRow) return mapOfferRow(anyRow);
+  // Secondary match against safaricom_price when > 0 and no primary agent_price match exists
+  const secRow = await env.DB.prepare(
+    `SELECT * FROM offers
+     WHERE ${activeCond} ${approvalCond} AND COALESCE(${s.safaricomCol}, 0) > 0 AND ABS(${s.safaricomCol} - ?) < 0.01
+     ORDER BY CASE WHEN time_window = ? THEN 0 WHEN time_window = 'all_day' THEN 1 ELSE 2 END
+     LIMIT 1`
+  )
+    .bind(Number(amount), activeWindow)
+    .first();
+  return secRow ? mapOfferRow(secRow) : null;
 }
 
 async function handleApi(request, env, url) {

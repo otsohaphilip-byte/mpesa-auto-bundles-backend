@@ -35,16 +35,70 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             handoffWakeLock?.acquire(SMS_HANDOFF_WAKELOCK_MS)
             AutomationState.recordSmsHeartbeat(appCtx)
 
+            // Save raw M-Pesa SMS to local SQLite FIRST before any parse/network/auth/dial call.
+            val db = OrderDatabaseHelper(appCtx)
+            val trimmedBody = body.trim()
+            val rawTid = TRANS_ID_REGEX.find(trimmedBody)?.groupValues?.get(1)?.uppercase()
+            val rawAmount = AMOUNT_REGEX.find(trimmedBody)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+            val rawPhone = PHONE_REGEX.find(trimmedBody)?.groupValues?.get(1)
+                ?.let { BingwaOffersCatalog.normalizeKenyanPhoneStrict(it) }
+                ?.let { "254${it.substring(1)}" }
+            val smsRowId = db.insertRawSms(
+                sender = sender,
+                rawBody = body,
+                transId = rawTid,
+                amountKes = rawAmount,
+                customerMsisdn = rawPhone,
+                receivedAtMs = System.currentTimeMillis(),
+                matchStatus = "received",
+                orderStatus = "pending"
+            )
+            if (smsRowId == -1L && !rawTid.isNullOrBlank()) {
+                Log.i("MpesaSmsReceiver", "Duplicate TransID already saved in sms_inbox_history: $rawTid")
+                return
+            }
+
             val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
             val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
-            val parsed = parseMpesaSms(body, preferredSim, executionLine, appCtx) ?: return
+            val parsed = parseMpesaSms(body, preferredSim, executionLine, appCtx)
+            if (parsed == null) {
+                db.updateSmsHistoryById(
+                    id = smsRowId,
+                    transId = rawTid,
+                    amountKes = rawAmount,
+                    customerMsisdn = rawPhone,
+                    matchStatus = "unparsed",
+                    orderStatus = "manual_review",
+                    lastError = "Could not extract valid TransID, amount, or Kenyan MSISDN"
+                )
+                return
+            }
 
-            val db = OrderDatabaseHelper(appCtx)
             val rowId = db.insertIfNew(parsed)
             if (rowId == -1L) {
+                db.updateSmsHistoryById(
+                    id = smsRowId,
+                    transId = parsed.transId,
+                    amountKes = parsed.amount,
+                    customerMsisdn = parsed.customerPhone,
+                    matchStatus = "duplicate",
+                    orderStatus = "skipped",
+                    lastError = "Duplicate TransID skipped (Path A/B dedupe)"
+                )
                 Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
                 return
             }
+
+            val matched = !parsed.ussdCode.isNullOrBlank()
+            db.updateSmsHistoryById(
+                id = smsRowId,
+                transId = parsed.transId,
+                amountKes = parsed.amount,
+                customerMsisdn = parsed.customerPhone,
+                matchStatus = if (matched) "matched" else "unmatched",
+                orderStatus = parsed.status,
+                lastError = if (matched) null else "No matching offer for KSh ${parsed.amount}"
+            )
 
             val isRunning = AutomationState.isRunning(appCtx)
             AutomationState.notifyUi(appCtx, isRunning)

@@ -46,13 +46,27 @@ data class QueueSummary(
     val dailyAirtimeUsedKes: Double
 )
 
+data class SmsInboxRecord(
+    val id: Long,
+    val transId: String?,
+    val sender: String,
+    val rawBody: String,
+    val amountKes: Double?,
+    val customerMsisdn: String?,
+    val receivedAtMs: Long,
+    val matchStatus: String,
+    val orderStatus: String,
+    val lastError: String?
+)
+
 /**
- * Local SQLite ledger (schema v4) with strict UNIQUE constraint on M-Pesa TransID, dual-price
+ * Local SQLite ledger (schema v5) with strict UNIQUE constraint on M-Pesa TransID, dual-price
  * tracking (bingwa_price_kes / agent_price vs safaricom_price_kes / safaricom_price),
- * D1-mirrored `cached_offers` table (never seeded locally), MMI response logging, and additive migrations.
+ * D1-mirrored `cached_offers` table (never seeded locally), raw `sms_inbox_history` archive,
+ * MMI response logging, and strictly additive migrations.
  */
 class OrderDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 4) {
+    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -94,6 +108,7 @@ class OrderDatabaseHelper(context: Context) :
             """.trimIndent()
         )
         createCachedOffersTable(db)
+        createSmsInboxHistoryTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -122,6 +137,9 @@ class OrderDatabaseHelper(context: Context) :
         if (oldVersion < 4) {
             createCachedOffersTable(db)
         }
+        if (oldVersion < 5) {
+            createSmsInboxHistoryTable(db)
+        }
     }
 
     private fun createCachedOffersTable(db: SQLiteDatabase) {
@@ -144,6 +162,139 @@ class OrderDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+    }
+
+    private fun createSmsInboxHistoryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sms_inbox_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trans_id TEXT UNIQUE,
+                sender TEXT NOT NULL DEFAULT '',
+                raw_body TEXT NOT NULL,
+                amount_kes REAL,
+                customer_msisdn TEXT,
+                received_at INTEGER NOT NULL,
+                match_status TEXT NOT NULL DEFAULT 'received',
+                order_status TEXT NOT NULL DEFAULT 'pending',
+                last_error TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sms_inbox_received_at ON sms_inbox_history(received_at DESC)")
+    }
+
+    /**
+     * Immediately persists an incoming raw M-Pesa SMS before any network/auth/dial call.
+     * Returns newly inserted row id > 0, or -1L if a row with the same non-null trans_id exists.
+     */
+    fun insertRawSms(
+        sender: String,
+        rawBody: String,
+        transId: String? = null,
+        amountKes: Double? = null,
+        customerMsisdn: String? = null,
+        receivedAtMs: Long = System.currentTimeMillis(),
+        matchStatus: String = "received",
+        orderStatus: String = "pending",
+        lastError: String? = null
+    ): Long {
+        val values = ContentValues().apply {
+            val cleanTid = transId?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+            if (cleanTid != null) put("trans_id", cleanTid) else putNull("trans_id")
+            put("sender", sender.take(80))
+            put("raw_body", rawBody.take(1600))
+            if (amountKes != null && amountKes.isFinite()) put("amount_kes", amountKes) else putNull("amount_kes")
+            if (!customerMsisdn.isNullOrBlank()) put("customer_msisdn", customerMsisdn.take(32)) else putNull("customer_msisdn")
+            put("received_at", receivedAtMs)
+            put("match_status", matchStatus.take(40))
+            put("order_status", orderStatus.take(40))
+            if (!lastError.isNullOrBlank()) put("last_error", lastError.take(500)) else putNull("last_error")
+        }
+        return writableDatabase.insertWithOnConflict(
+            "sms_inbox_history",
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
+    }
+
+    fun updateSmsHistoryById(
+        id: Long,
+        transId: String? = null,
+        amountKes: Double? = null,
+        customerMsisdn: String? = null,
+        matchStatus: String,
+        orderStatus: String,
+        lastError: String? = null
+    ) {
+        if (id <= 0L) return
+        val values = ContentValues().apply {
+            val cleanTid = transId?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+            if (cleanTid != null) put("trans_id", cleanTid)
+            if (amountKes != null && amountKes.isFinite()) put("amount_kes", amountKes)
+            if (!customerMsisdn.isNullOrBlank()) put("customer_msisdn", customerMsisdn.take(32))
+            put("match_status", matchStatus.take(40))
+            put("order_status", orderStatus.take(40))
+            if (!lastError.isNullOrBlank()) put("last_error", lastError.take(500)) else putNull("last_error")
+        }
+        try {
+            writableDatabase.update("sms_inbox_history", values, "id = ?", arrayOf(id.toString()))
+        } catch (_: Exception) {
+            // If trans_id uniqueness collides on update, update status fields only without touching trans_id.
+            values.remove("trans_id")
+            try {
+                writableDatabase.update("sms_inbox_history", values, "id = ?", arrayOf(id.toString()))
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun updateSmsHistoryByTransId(
+        transId: String,
+        matchStatus: String? = null,
+        orderStatus: String,
+        lastError: String? = null
+    ) {
+        val cleanTid = transId.trim().uppercase()
+        if (cleanTid.isBlank()) return
+        val values = ContentValues().apply {
+            if (!matchStatus.isNullOrBlank()) put("match_status", matchStatus.take(40))
+            put("order_status", orderStatus.take(40))
+            if (!lastError.isNullOrBlank()) put("last_error", lastError.take(500)) else putNull("last_error")
+        }
+        writableDatabase.update("sms_inbox_history", values, "trans_id = ?", arrayOf(cleanTid))
+    }
+
+    fun getSmsInboxHistory(limit: Int = 100): List<SmsInboxRecord> {
+        val list = mutableListOf<SmsInboxRecord>()
+        val safeLimit = limit.coerceIn(1, 300)
+        val cursor = readableDatabase.rawQuery(
+            "SELECT id, trans_id, sender, raw_body, amount_kes, customer_msisdn, received_at, match_status, order_status, last_error FROM sms_inbox_history ORDER BY received_at DESC, id DESC LIMIT ?",
+            arrayOf(safeLimit.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    SmsInboxRecord(
+                        id = c.getLong(0),
+                        transId = if (c.isNull(1)) null else c.getString(1),
+                        sender = c.getString(2) ?: "",
+                        rawBody = c.getString(3) ?: "",
+                        amountKes = if (c.isNull(4)) null else c.getDouble(4),
+                        customerMsisdn = if (c.isNull(5)) null else c.getString(5),
+                        receivedAtMs = c.getLong(6),
+                        matchStatus = c.getString(7) ?: "received",
+                        orderStatus = c.getString(8) ?: "pending",
+                        lastError = if (c.isNull(9)) null else c.getString(9)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun clearSmsInboxHistory(): Int {
+        return writableDatabase.delete("sms_inbox_history", null, null)
     }
 
     /** Atomically mirrors verified D1 offers into SQLite cache (never called with empty/error lists). */

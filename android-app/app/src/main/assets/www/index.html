@@ -1146,6 +1146,37 @@
           </div>
         </div>
 
+        <div class="glass panel panel-flush" style="margin-bottom:16px;">
+          <div class="panel-head" style="padding:16px 18px 0;">
+            <div>
+              <h3 class="panel-title">Raw M-Pesa SMS History</h3>
+              <div class="panel-meta">Every incoming SMS persisted locally before matching or dialing</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" id="refreshSmsHistoryBtn">Refresh</button>
+              <button type="button" class="btn btn-danger btn-sm" id="clearSmsHistoryBtn">Clear History</button>
+              <button type="button" class="btn btn-danger btn-sm" id="settingsLogoutBtn">Sign out</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:10px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>TransID</th>
+                  <th>Sender</th>
+                  <th class="right">KSh</th>
+                  <th>Customer</th>
+                  <th>Match</th>
+                  <th>Status</th>
+                  <th>Raw SMS / Error</th>
+                </tr>
+              </thead>
+              <tbody id="smsHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="glass panel panel-flush">
           <div class="panel-head" style="padding:16px 18px 0;">
             <h3 class="panel-title">Sync Audit Logs</h3>
@@ -1719,6 +1750,11 @@
     try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = {}; }
     if (!res.ok) {
       const detail = data.message || data.error || rawText.slice(0, 180) || res.statusText || "Request failed";
+      if (res.status === 401 && authToken) {
+        const msg = "Auth refresh needed (HTTP 401) — staying signed in locally. Use Sign out in Settings to re-authenticate.";
+        setApiBanner(msg, true);
+        throw new Error(msg);
+      }
       const msg = `HTTP ${res.status} — ${detail}`;
       setApiBanner(msg, true);
       throw new Error(msg);
@@ -2336,14 +2372,58 @@
     renderStats();
   }
 
+  function renderSmsInboxHistory() {
+    const tbody = document.getElementById("smsHistoryBody");
+    if (!tbody) return;
+    if (!window.AndroidBridge || typeof window.AndroidBridge.getSmsInboxHistoryJson !== "function") {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">Raw M-Pesa SMS history is stored locally on the Android device.</td></tr>';
+      return;
+    }
+    let rows = [];
+    try {
+      rows = JSON.parse(window.AndroidBridge.getSmsInboxHistoryJson(100) || "[]");
+    } catch {
+      rows = [];
+    }
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">No raw M-Pesa SMS records saved yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map((r) => {
+      const ts = r.received_at ? new Date(Number(r.received_at)).toISOString().replace("T", " ").slice(0, 19) : "—";
+      const amt = r.amount_kes !== null && r.amount_kes !== undefined && Number.isFinite(Number(r.amount_kes))
+        ? Number(r.amount_kes).toFixed(0)
+        : "—";
+      const ordStatus = String(r.order_status || "pending");
+      const statusCls = ordStatus === "fulfilled" ? "st-ok" : (["failed"].includes(ordStatus) ? "st-danger" : "st-warn");
+      const detail = [r.raw_body || "", r.last_error ? ("Err: " + r.last_error) : ""].filter(Boolean).join(" · ");
+      return `<tr>
+        <td class="mono">${esc(ts)}</td>
+        <td class="mono">${esc(r.trans_id || "—")}</td>
+        <td>${esc(r.sender || "—")}</td>
+        <td class="right mono">${esc(amt)}</td>
+        <td class="mono">${esc(r.customer_msisdn || "—")}</td>
+        <td><span class="status-text">${esc(r.match_status || "received")}</span></td>
+        <td><span class="status-text ${statusCls}">${esc(statusLabel(ordStatus))}</span></td>
+        <td style="max-width:260px; white-space:normal; word-break:break-word; font-size:11.5px;">${esc(detail || "—")}</td>
+      </tr>`;
+    }).join("");
+  }
+
   async function loadSettingsAndLogs() {
-    const [settingsData, logsData] = await Promise.all([
-      api("/api/admin/settings"),
-      api("/api/admin/sync-logs")
-    ]);
-    state.settings = settingsData.settings || {};
-    state.syncLogs = logsData.logs || [];
-    renderSettings();
+    renderSmsInboxHistory();
+    try {
+      const [settingsData, logsData] = await Promise.all([
+        api("/api/admin/settings"),
+        api("/api/admin/sync-logs")
+      ]);
+      state.settings = settingsData.settings || {};
+      state.syncLogs = logsData.logs || [];
+      renderSettings();
+    } catch (err) {
+      renderSettings();
+      toast(err.message, "error");
+    }
   }
 
   async function refreshAll() {
@@ -2368,53 +2448,28 @@
     await refreshAll();
   }
 
-  async function checkBootstrap() {
-    try {
-      const info = await api("/api/admin/bootstrap-status");
-      if (info.needs_bootstrap) {
-        document.getElementById("loginForm").classList.add("hidden");
-        document.getElementById("bootstrapForm").classList.remove("hidden");
-      } else {
-        document.getElementById("loginForm").classList.remove("hidden");
-        document.getElementById("bootstrapForm").classList.add("hidden");
-      }
-    } catch (err) {
-      setAuthBanner("Unable to reach server status: " + err.message, true);
+  function persistSession(token, phone) {
+    authToken = String(token || "").trim();
+    if (authToken && window.AndroidBridge && typeof window.AndroidBridge.saveSession === "function") {
+      try { window.AndroidBridge.saveSession(authToken, String(phone || "").trim()); } catch {}
     }
   }
 
-  // Event bindings
-  document.getElementById("loginForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setAuthBanner("");
-    const phone = document.getElementById("loginPhone").value.trim();
-    const password = document.getElementById("loginPassword").value;
-    try {
-      const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
-      authToken = data.token;
-      await enterDashboard(data.phone || phone);
-    } catch (err) {
-      setAuthBanner(err.message, true);
+  function readSavedSession() {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getSavedSessionJson === "function") {
+      try {
+        const snap = JSON.parse(window.AndroidBridge.getSavedSessionJson() || "{}");
+        if (snap && snap.authenticated && snap.token) return snap;
+      } catch {}
     }
-  });
+    return null;
+  }
 
-  document.getElementById("bootstrapForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setAuthBanner("");
-    const phone = document.getElementById("bootPhone").value.trim();
-    const password = document.getElementById("bootPassword").value;
-    try {
-      const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
-      authToken = data.token;
-      toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
-      await enterDashboard(data.phone || phone);
-    } catch (err) {
-      setAuthBanner(err.message, true);
-    }
-  });
-
-  document.getElementById("logoutBtn").addEventListener("click", () => {
+  function performExplicitSignOut() {
     authToken = "";
+    if (window.AndroidBridge && typeof window.AndroidBridge.clearSession === "function") {
+      try { window.AndroidBridge.clearSession(); } catch {}
+    }
     if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
       try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
     }
@@ -2450,7 +2505,106 @@
     _qfSubmit.parentElement.appendChild(_tb);
   }
     checkBootstrap();
+  }
+
+  window.onSessionRestored = (snap) => {
+    try {
+      const data = typeof snap === "string" ? JSON.parse(snap) : snap;
+      if (data && data.authenticated && data.token && !authToken) {
+        authToken = data.token;
+        enterDashboard(data.phone || "");
+      }
+    } catch {}
+  };
+
+  async function checkBootstrap() {
+    // Restore active saved session first so incoming SMS / WebView reload never logs the user out.
+    const saved = readSavedSession();
+    if (saved && saved.token) {
+      authToken = saved.token;
+      await enterDashboard(saved.phone || "");
+      return;
+    }
+    try {
+      const info = await api("/api/admin/bootstrap-status");
+      if (info.needs_bootstrap) {
+        document.getElementById("loginForm").classList.add("hidden");
+        document.getElementById("bootstrapForm").classList.remove("hidden");
+      } else {
+        document.getElementById("loginForm").classList.remove("hidden");
+        document.getElementById("bootstrapForm").classList.add("hidden");
+      }
+    } catch (err) {
+      setAuthBanner("Unable to reach server status: " + err.message, true);
+    }
+  }
+
+  // Event bindings
+  document.getElementById("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setAuthBanner("");
+    const phone = document.getElementById("loginPhone").value.trim();
+    const password = document.getElementById("loginPassword").value;
+    try {
+      const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+      persistSession(data.token, data.phone || phone);
+      await enterDashboard(data.phone || phone);
+    } catch (err) {
+      setAuthBanner(err.message, true);
+    }
   });
+
+  document.getElementById("bootstrapForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setAuthBanner("");
+    const phone = document.getElementById("bootPhone").value.trim();
+    const password = document.getElementById("bootPassword").value;
+    try {
+      const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
+      persistSession(data.token, data.phone || phone);
+      toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
+      await enterDashboard(data.phone || phone);
+    } catch (err) {
+      setAuthBanner(err.message, true);
+    }
+  });
+
+  document.getElementById("logoutBtn").addEventListener("click", performExplicitSignOut);
+  const _settingsLogoutBtn = document.getElementById("settingsLogoutBtn");
+  if (_settingsLogoutBtn) _settingsLogoutBtn.addEventListener("click", performExplicitSignOut);
+
+  const _refreshSmsBtn = document.getElementById("refreshSmsHistoryBtn");
+  if (_refreshSmsBtn) {
+    _refreshSmsBtn.addEventListener("click", () => {
+      renderSmsInboxHistory();
+      toast("SMS history refreshed", "ok");
+    });
+  }
+
+  const _clearSmsBtn = document.getElementById("clearSmsHistoryBtn");
+  let clearSmsConfirmUntil = 0;
+  if (_clearSmsBtn) {
+    _clearSmsBtn.addEventListener("click", () => {
+      if (!window.AndroidBridge || typeof window.AndroidBridge.clearSmsInboxHistory !== "function") {
+        toast("SMS history clearing runs inside the Android APK.", "ok");
+        return;
+      }
+      const now = Date.now();
+      if (now > clearSmsConfirmUntil) {
+        clearSmsConfirmUntil = now + 4000;
+        _clearSmsBtn.textContent = "Tap again to clear";
+        setTimeout(() => {
+          if (Date.now() >= clearSmsConfirmUntil) _clearSmsBtn.textContent = "Clear History";
+        }, 4100);
+        return;
+      }
+      clearSmsConfirmUntil = 0;
+      _clearSmsBtn.textContent = "Clear History";
+      const removed = window.AndroidBridge.clearSmsInboxHistory();
+      renderSmsInboxHistory();
+      toast(`Cleared ${removed} raw SMS record(s).`, "ok");
+    });
+  }
 
   document.getElementById("refreshBtn").addEventListener("click", async () => {
     if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
@@ -3251,8 +3405,9 @@
     });
   }
 
-  // Keep native RUNNING/Stop bar hidden on initial login screen
-  if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+  // Only report unauthenticated when no active saved session exists in SessionVault
+  const _initialSession = readSavedSession();
+  if (!_initialSession && window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
     try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
   }
 

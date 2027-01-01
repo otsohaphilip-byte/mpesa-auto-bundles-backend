@@ -27,9 +27,11 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Persistent foreground service hardened for Redmi 14C / HyperOS (Android 14):
@@ -50,6 +52,7 @@ class BingwaForegroundService : Service() {
         Thread(r, "SzeC2bPoller").apply { priority = Thread.NORM_PRIORITY + 1 }
     }
     private val inFlightTransIds = ConcurrentHashMap.newKeySet<String>()
+    private val simLocks = arrayOf(Any(), Any())
     private lateinit var db: OrderDatabaseHelper
     private lateinit var dispatcher: UssdDispatcher
     private var backupSmsReceiver: MpesaSmsReceiver? = null
@@ -462,6 +465,11 @@ class BingwaForegroundService : Service() {
         }
     }
 
+    private fun isNonRetryableError(message: String?): Boolean {
+        val lower = message?.trim()?.lowercase(Locale.US).orEmpty()
+        return NON_RETRYABLE_PATTERNS.any { lower.contains(it) }
+    }
+
     private fun processOrderWithShortWakeLock(
         transId: String,
         phone: String,
@@ -489,78 +497,153 @@ class BingwaForegroundService : Service() {
                 inFlightTransIds.remove(cleanTransId)
                 val reason = if (matched == null) "No matching D1 offer for KSh $amount" else "Invalid customer phone for BF expansion ($phone)"
                 db.updateStatus(cleanTransId, "manual_review", "ussd_single_shot", reason)
+                db.updateSmsHistoryByTransId(cleanTransId, if (matched == null) "unmatched" else "invalid_phone", "manual_review", reason)
                 AutomationState.notifyUi(applicationContext)
                 return
             }
         }
         val effectiveSim = simSlot.coerceIn(1, 2)
+        val maxAttempts = (matched?.retryLimit ?: 2).coerceIn(1, MAX_RETRY_ATTEMPTS)
+        val simLock = simLocks[effectiveSim - 1]
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = acquireTimedUssdWakeLock(pm, "ScanfordZion::OrderWakeLock")
-        var dispatchedAsync = false
         try {
-            val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
-            val routeB = AggregatorAdapter.fulfillWithAggregator(
-                LocalOrder(
-                    transId = cleanTransId,
-                    customerPhone = phone,
-                    customerName = null,
-                    amount = amount,
-                    offerName = matched?.name ?: "Amount KSh $amount",
-                    ussdCode = ussd,
-                    simSlot = effectiveSim,
-                    status = "queued",
-                    channel = "ussd_single_shot",
-                    syncState = "pending_sync",
-                    executionLine = executionLine,
-                    bingwaPriceKes = matched?.agentPrice ?: amount,
-                    safaricomPriceKes = matched?.safaricomPrice ?: 0.0
+            synchronized(simLock) {
+                val executionLine = dispatcher.resolveExecutionLineLabel(effectiveSim)
+                val routeB = AggregatorAdapter.fulfillWithAggregator(
+                    LocalOrder(
+                        transId = cleanTransId,
+                        customerPhone = phone,
+                        customerName = null,
+                        amount = amount,
+                        offerName = matched?.name ?: "Amount KSh $amount",
+                        ussdCode = ussd,
+                        simSlot = effectiveSim,
+                        status = "queued",
+                        channel = "ussd_single_shot",
+                        syncState = "pending_sync",
+                        executionLine = executionLine,
+                        bingwaPriceKes = matched?.agentPrice ?: amount,
+                        safaricomPriceKes = matched?.safaricomPrice ?: 0.0
+                    )
                 )
-            )
-            if (routeB.ok) {
-                db.updateStatus(cleanTransId, "fulfilled", "aggregator_route_b", null, executionLine, routeB.reference)
-                AutomationState.notifyUi(applicationContext)
-                syncPendingQueueToCloudflareD1()
-                return
-            }
+                if (routeB.ok) {
+                    db.updateStatus(cleanTransId, "fulfilled", "aggregator_route_b", null, executionLine, routeB.reference)
+                    db.updateSmsHistoryByTransId(cleanTransId, "matched", "fulfilled", null)
+                    AutomationState.notifyUi(applicationContext)
+                    syncPendingQueueToCloudflareD1()
+                    return
+                }
 
-            dispatchedAsync = true
-            dispatcher.sendSingleShot(
-                transId = cleanTransId,
-                ussdCode = ussd,
-                simSlot = effectiveSim,
-                allowAccessibilityFallback = true,
-                allowCallFallback = true,
-                callback = object : UssdDispatcher.Callback {
-                    override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        inFlightTransIds.remove(cleanTransId)
-                        db.updateStatus(transId, "fulfilled", channel, null, executionLine, responseText)
-                        AutomationState.notifyUi(applicationContext)
-                        executor.execute { syncPendingQueueToCloudflareD1() }
+                var finalStatus = "manual_review"
+                var finalChannel = "ussd_single_shot"
+                var finalMessage = "Unconfirmed USSD response"
+                var finalError: String? = finalMessage
+
+                for (attempt in 1..maxAttempts) {
+                    if (!AutomationState.isRunning(applicationContext)) {
+                        finalStatus = "queued"
+                        finalError = "Paused before attempt $attempt/$maxAttempts"
+                        finalMessage = finalError
+                        break
+                    }
+                    db.updateStatus(cleanTransId, "dialing", "ussd_single_shot", "Attempt $attempt/$maxAttempts", executionLine)
+                    db.updateSmsHistoryByTransId(cleanTransId, "matched", "dialing", "Attempt $attempt/$maxAttempts")
+                    AutomationState.notifyUi(applicationContext)
+
+                    val latch = CountDownLatch(1)
+                    val outcomeRef = AtomicReference<String>("timeout")
+                    val textRef = AtomicReference<String>("USSD timed out after ${USSD_ATTEMPT_TIMEOUT_MS / 1000}s")
+                    val chanRef = AtomicReference<String>("ussd_single_shot")
+
+                    dispatcher.sendSingleShot(
+                        transId = cleanTransId,
+                        ussdCode = ussd,
+                        simSlot = effectiveSim,
+                        allowAccessibilityFallback = (attempt == maxAttempts),
+                        allowCallFallback = false,
+                        callback = object : UssdDispatcher.Callback {
+                            override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
+                                chanRef.set(channel)
+                                textRef.set(responseText.ifBlank { "Confirmed" })
+                                outcomeRef.set("fulfilled")
+                                latch.countDown()
+                            }
+
+                            override fun onNeedsReview(transId: String, reason: String, channel: String, executionLine: String) {
+                                chanRef.set(channel)
+                                textRef.set(reason.ifBlank { "Unconfirmed carrier response" })
+                                outcomeRef.set("manual_review")
+                                latch.countDown()
+                            }
+
+                            override fun onFailure(
+                                transId: String,
+                                error: String,
+                                triggerAccessibilityFallback: Boolean,
+                                executionLine: String
+                            ) {
+                                chanRef.set(if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot")
+                                textRef.set(error.ifBlank { "Carrier rejected USSD" })
+                                outcomeRef.set("failed")
+                                latch.countDown()
+                            }
+                        }
+                    )
+
+                    val completed = try {
+                        latch.await(USSD_ATTEMPT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        false
+                    }
+                    val outcome = if (completed) outcomeRef.get() else "manual_review"
+                    val carrierText = textRef.get().trim().ifBlank { "Unconfirmed carrier response" }
+                    finalChannel = chanRef.get()
+                    finalMessage = carrierText
+
+                    if (outcome == "fulfilled") {
+                        finalStatus = "fulfilled"
+                        finalError = null
+                        break
+                    }
+                    if (outcome == "failed" && isNonRetryableError(carrierText)) {
+                        finalStatus = "failed"
+                        finalError = carrierText
+                        break
                     }
 
-                    override fun onNeedsReview(transId: String, reason: String, channel: String, executionLine: String) {
-                        inFlightTransIds.remove(cleanTransId)
-                        db.updateStatus(transId, "manual_review", channel, reason, executionLine, reason)
-                        AutomationState.notifyUi(applicationContext)
-                        executor.execute { syncPendingQueueToCloudflareD1() }
-                    }
+                    finalStatus = if (outcome == "failed") "failed" else "manual_review"
+                    finalError = carrierText
 
-                    override fun onFailure(
-                        transId: String,
-                        error: String,
-                        triggerAccessibilityFallback: Boolean,
-                        executionLine: String
-                    ) {
-                        inFlightTransIds.remove(cleanTransId)
-                        val channel = if (triggerAccessibilityFallback) "accessibility_fallback" else "ussd_single_shot"
-                        db.updateStatus(transId, "failed", channel, error, executionLine, error)
-                        AutomationState.notifyUi(applicationContext)
-                        executor.execute { syncPendingQueueToCloudflareD1() }
+                    if (attempt < maxAttempts) {
+                        db.updateSmsHistoryByTransId(
+                            cleanTransId,
+                            "matched",
+                            "retrying",
+                            "Attempt $attempt/$maxAttempts: $carrierText"
+                        )
+                        try {
+                            Thread.sleep(RETRY_COOLDOWN_MS * attempt)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
                     }
                 }
-            )
+
+                db.updateStatus(cleanTransId, finalStatus, finalChannel, finalError, executionLine, finalMessage)
+                db.updateSmsHistoryByTransId(cleanTransId, "matched", finalStatus, finalError)
+                AutomationState.notifyUi(applicationContext)
+                syncPendingQueueToCloudflareD1()
+
+                // Brief inter-dial gap before releasing per-SIM lock so consecutive dials never overlap.
+                try {
+                    Thread.sleep(INTER_DIAL_GAP_MS)
+                } catch (_: InterruptedException) {
+                    // ignore
+                }
+            }
         } finally {
-            if (!dispatchedAsync) inFlightTransIds.remove(cleanTransId)
+            inFlightTransIds.remove(cleanTransId)
             releaseWakeLockSafely(wakeLock)
         }
     }
@@ -804,6 +887,20 @@ class BingwaForegroundService : Service() {
         const val SHORT_WAKELOCK_MS = 20_000L
         const val LOCKED_SCREEN_WAKELOCK_MS = 10_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
+        const val USSD_ATTEMPT_TIMEOUT_MS = 18_000L
+        const val RETRY_COOLDOWN_MS = 3_000L
+        const val INTER_DIAL_GAP_MS = 1_500L
+        const val MAX_RETRY_ATTEMPTS = 3
+        private val NON_RETRYABLE_PATTERNS = listOf(
+            "invalid choice",
+            "invalid input",
+            "invalid selection",
+            "invalid mmi",
+            "invalid code",
+            "insufficient",
+            "not enough airtime",
+            "wrong option"
+        )
         private val AIRTIME_BAL_REGEX = Regex("""Airtime\s*Bal[:\s]*([0-9]+(?:\.[0-9]+)?)\s*KSH""", RegexOption.IGNORE_CASE)
         private val BALANCE_KES_REGEX = Regex("""(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         private val BALANCE_SUFFIX_REGEX = Regex("""([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Ksh\.?)""", RegexOption.IGNORE_CASE)

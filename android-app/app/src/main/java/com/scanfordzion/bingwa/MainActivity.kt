@@ -100,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         db = OrderDatabaseHelper(applicationContext)
+        isWebAuthenticated = SessionVault.getOrRestore(applicationContext).isAuthenticated
         apiBaseUrl = resolveWorkerBaseUrl()
         allowedHost = Uri.parse(apiBaseUrl).host.orEmpty()
 
@@ -173,6 +174,15 @@ class MainActivity : AppCompatActivity() {
                 pushJsCallback("onAutomationStateChanged", running.toString())
                 pushJsCallback("onAirtimeBalanceUpdated", JSONObject.quote(AutomationState.getAirtimeBalance(applicationContext)))
                 pushJsCallback("onRecoveryAlert", JSONObject.quote(AutomationState.getRecoveryReason(applicationContext)))
+                val saved = SessionVault.getOrRestore(applicationContext)
+                if (saved.isAuthenticated && saved.token.isNotBlank()) {
+                    val sessionJson = JSONObject().apply {
+                        put("authenticated", true)
+                        put("token", saved.token)
+                        put("phone", saved.phone)
+                    }.toString()
+                    pushJsCallback("onSessionRestored", sessionJson)
+                }
             }
         }
 
@@ -747,6 +757,61 @@ class MainActivity : AppCompatActivity() {
                 put("mpesa_shortcode", BuildConfig.MPESA_SHORTCODE)
             }.toString()
         }
+
+        @JavascriptInterface
+        fun saveSession(token: String, phone: String): Boolean {
+            val saved = SessionVault.save(applicationContext, token, phone)
+            if (saved) {
+                isWebAuthenticated = true
+            }
+            return saved
+        }
+
+        @JavascriptInterface
+        fun getSavedSessionJson(): String {
+            val snap = SessionVault.getOrRestore(applicationContext)
+            return JSONObject().apply {
+                put("authenticated", snap.isAuthenticated)
+                put("token", snap.token)
+                put("phone", snap.phone)
+            }.toString()
+        }
+
+        /** Called strictly on explicit user Sign out from Settings. */
+        @JavascriptInterface
+        fun clearSession(): Boolean {
+            SessionVault.clear(applicationContext)
+            isWebAuthenticated = false
+            activeWebScreen = "login"
+            return true
+        }
+
+        @JavascriptInterface
+        fun getSmsInboxHistoryJson(limit: Int): String {
+            val rows = db.getSmsInboxHistory(limit)
+            val arr = org.json.JSONArray()
+            rows.forEach { r ->
+                arr.put(JSONObject().apply {
+                    put("id", r.id)
+                    put("trans_id", r.transId ?: "")
+                    put("sender", r.sender)
+                    put("raw_body", r.rawBody)
+                    if (r.amountKes != null) put("amount_kes", r.amountKes) else put("amount_kes", JSONObject.NULL)
+                    put("customer_msisdn", r.customerMsisdn ?: "")
+                    put("received_at", r.receivedAtMs)
+                    put("match_status", r.matchStatus)
+                    put("order_status", r.orderStatus)
+                    put("last_error", r.lastError ?: "")
+                })
+            }
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun getSmsInboxHistoryJson(): String = getSmsInboxHistoryJson(100)
+
+        @JavascriptInterface
+        fun clearSmsInboxHistory(): Int = db.clearSmsInboxHistory()
     }
 
     companion object {

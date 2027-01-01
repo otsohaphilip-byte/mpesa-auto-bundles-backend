@@ -239,11 +239,18 @@ function logSync(transId, deviceId, direction, syncState, message, executionLine
 function matchOfferByAmount(amount) {
   const win = getCurrentEatWindow();
   const num = Number(amount);
-  const active = store.offers.filter((o) => o.active && o.approval_status === "approved" && Math.abs(o.price - num) < 0.01);
+  const activePrimary = store.offers.filter((o) => o.active && o.approval_status === "approved" && Math.abs(Number(o.agent_price ?? o.price) - num) < 0.01);
+  const primary =
+    activePrimary.find((o) => o.time_window === win) ||
+    activePrimary.find((o) => o.time_window === "all_day") ||
+    activePrimary[0] ||
+    null;
+  if (primary) return primary;
+  const activeSecondary = store.offers.filter((o) => o.active && o.approval_status === "approved" && Number(o.safaricom_price ?? o.agent_kes) > 0 && Math.abs(Number(o.safaricom_price ?? o.agent_kes) - num) < 0.01);
   return (
-    active.find((o) => o.time_window === win) ||
-    active.find((o) => o.time_window === "all_day") ||
-    active[0] ||
+    activeSecondary.find((o) => o.time_window === win) ||
+    activeSecondary.find((o) => o.time_window === "all_day") ||
+    activeSecondary[0] ||
     null
   );
 }

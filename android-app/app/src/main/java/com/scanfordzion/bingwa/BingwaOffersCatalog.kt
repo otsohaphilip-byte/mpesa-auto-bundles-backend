@@ -46,12 +46,18 @@ object BingwaOffersCatalog {
 
     fun matchByAmount(context: Context, amountKes: Double): CatalogOffer? {
         val win = currentEatWindow()
-        val matches = getAll(context).filter {
-            it.active && kotlin.math.abs(it.agentPrice - amountKes) < 0.01
+        val activeOffers = getAll(context).filter { it.active }
+        val primaryMatches = activeOffers.filter { kotlin.math.abs(it.agentPrice - amountKes) < 0.01 }
+        val primary = primaryMatches.firstOrNull { it.timeWindow == win }
+            ?: primaryMatches.firstOrNull { it.timeWindow == "all_day" }
+            ?: primaryMatches.firstOrNull()
+        if (primary != null) return primary
+        val secondaryMatches = activeOffers.filter {
+            it.safaricomPrice > 0.0 && kotlin.math.abs(it.safaricomPrice - amountKes) < 0.01
         }
-        return matches.firstOrNull { it.timeWindow == win }
-            ?: matches.firstOrNull { it.timeWindow == "all_day" }
-            ?: matches.firstOrNull()
+        return secondaryMatches.firstOrNull { it.timeWindow == win }
+            ?: secondaryMatches.firstOrNull { it.timeWindow == "all_day" }
+            ?: secondaryMatches.firstOrNull()
     }
 
     fun findById(context: Context, id: Int): CatalogOffer? =
