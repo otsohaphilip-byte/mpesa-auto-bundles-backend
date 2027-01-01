@@ -27,6 +27,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
         if (!isMpesaSender && !hasReceiptPattern) return
 
         val appCtx = context.applicationContext
+        val pendingResult = goAsync()
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
             setReferenceCounted(false)
@@ -125,6 +126,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             if (handoffWakeLock?.isHeld == true) {
                 handoffWakeLock.release()
             }
+            pendingResult.finish()
         }
     }
 
@@ -172,7 +174,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             // Strictly match against D1-mirrored SQLite cached_offers (never hardcoded seeds)
             val matchedOffer = context?.let { BingwaOffersCatalog.matchByAmount(it, amount) }
             val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, localUssdPhone) }
-            val lockedSim = preferredSimSlot.coerceIn(1, 2)
+            val lockedSim = 1
 
             return LocalOrder(
                 transId = transId,

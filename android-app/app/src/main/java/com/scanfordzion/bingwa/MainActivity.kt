@@ -536,7 +536,7 @@ class MainActivity : AppCompatActivity() {
         fun dialUssd(ussdCode: String, simSlot: Int) {
             val clean = ussdCode.trim()
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
-            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val slot = 1
             val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
@@ -582,7 +582,7 @@ class MainActivity : AppCompatActivity() {
         fun refreshAirtimeBalance(ussdCode: String, simSlot: Int) {
             val clean = ussdCode.trim().ifBlank { "*144#" }
             if (clean.length !in 3..40 || !Regex("""^[*0-9#]+$""").matches(clean)) return
-            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val slot = 1
             runOnUiThread {
                 if (!isTrustedAssetPage()) return@runOnUiThread
                 startServiceSafely(Intent(this@MainActivity, BingwaForegroundService::class.java).apply {
@@ -641,7 +641,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun runTestUssd(offerId: Int, customerPhone: String, simSlot: Int) {
-            val slot = if (simSlot in 1..2) simSlot else AutomationState.getPreferredSimSlot(applicationContext)
+            val slot = 1
             val msisdn = AutomationState.getDialingMsisdn(applicationContext)
             val validPhone = BingwaOffersCatalog.normalizeKenyanPhoneStrict(customerPhone)
             runOnUiThread {

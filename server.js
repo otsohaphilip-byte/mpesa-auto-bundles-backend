@@ -158,7 +158,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const agentPrice = Number(raw?.agent_price ?? raw?.bingwa_price_kes ?? raw?.price);
   const safaricomPrice = Number(raw?.safaricom_price ?? raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = Number(raw?.sim ?? raw?.sim_slot) === 2 ? 2 : 1;
+  const simSlot = 1;
   const validity = String(raw?.validity || "").trim().slice(0, 80);
   const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
@@ -215,7 +215,7 @@ function sendError(res, status, message) {
 }
 
 function formatExecutionLine(overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.preferred_sim_slot || store.settings.ussd_execution_line_sim || 1);
+  const sim = 1;
   const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
   const dialingMsisdn = String(store.settings.dialing_msisdn || "0181678731").trim();
   const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
@@ -521,7 +521,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
         : matchOfferByAmount(amount);
-      const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
+      const itemSim = 1;
       const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
       const rawStatus = ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued";
       const rawChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "action_call_fallback", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot";
@@ -707,7 +707,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   if (!offer) return sendError(res, 404, "Selected offer not found.");
   const transId = String(req.body?.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
   const expanded = expandUssd(offer.ussd_code, msisdn);
-  const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
+  const execSim = 1;
   const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
   const order = {
     id: store.nextOrderId++,
@@ -806,7 +806,7 @@ app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
 });
 
 app.post("/api/admin/offers/transfer", authenticate, requireAdmin, (req, res) => {
-  const targetSim = Number(req.body?.target_sim) === 2 ? 2 : 1;
+  const targetSim = 1;
   const category = String(req.body?.category || "all").toLowerCase();
   let updated = 0;
   for (const o of store.offers) {

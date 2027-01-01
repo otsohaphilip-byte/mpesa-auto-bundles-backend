@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS = {
   dialing_msisdn: "0181678731",
   preferred_sim_slot: 1,
   active_sim_data: 1,
-  active_sim_tunukiwa: 2,
+  active_sim_tunukiwa: 1,
   ussd_execution_line_sim: 1,
   ussd_execution_line_sub_id: "sub-1",
   ussd_execution_line_label: "Safaricom KE · 0181678731 (SIM 1)",

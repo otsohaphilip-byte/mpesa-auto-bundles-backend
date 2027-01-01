@@ -41,7 +41,7 @@ class UssdDispatcher(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun resolveExecutionLineLabel(simSlot: Int): String {
-        val safeSlot = simSlot.coerceIn(1, 2)
+        val safeSlot = 1
         val dialingMsisdn = AutomationState.getDialingMsisdn(context)
         return try {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
@@ -164,7 +164,7 @@ class UssdDispatcher(private val context: Context) {
             PackageManager.PERMISSION_GRANTED
         if (!granted) return false
         return try {
-            val safeSlot = simSlot.coerceIn(1, 2)
+            val safeSlot = 1
             val encoded = cleanCode.replace("#", Uri.encode("#"))
             val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$encoded")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

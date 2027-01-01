@@ -67,13 +67,17 @@ class BingwaForegroundService : Service() {
         registerBackupSmsReceiver()
         // Fast Path A C2B queue poll (every 10s) + Path B sync loop while running
         scheduler.scheduleWithFixedDelay({
-            if (AutomationState.isRunning(applicationContext) && isNetworkAvailable()) {
-                syncOffersFromD1()
-                pollCloudQueueAndRecoverPathB()
+            if (AutomationState.isRunning(applicationContext)) {
+                // Always drain local queued SMS orders over SIM 1 GSM/USSD even when offline.
                 drainQueuedOrdersIfRunning()
-                syncPendingQueueToCloudflareD1()
+                if (isNetworkAvailable()) {
+                    syncOffersFromD1()
+                    pollCloudQueueAndRecoverPathB()
+                    drainQueuedOrdersIfRunning()
+                    syncPendingQueueToCloudflareD1()
+                }
             }
-        }, 3L, 10L, TimeUnit.SECONDS)
+        }, 2L, 8L, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,7 +88,7 @@ class BingwaForegroundService : Service() {
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: return START_STICKY
                 val phone = intent.getStringExtra(EXTRA_PHONE) ?: return START_STICKY
                 val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
+                val simSlot = 1
                 val ussdOverride = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
                 if (AutomationState.isRunning(applicationContext)) {
                     executor.execute { processOrderWithShortWakeLock(transId, phone, amount, simSlot, ussdOverride) }
@@ -98,7 +102,7 @@ class BingwaForegroundService : Service() {
             }
             ACTION_DIAL_USSD -> {
                 val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim()
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
+                val simSlot = 1
                 val transId = intent.getStringExtra(EXTRA_TRANS_ID) ?: "MANUAL_${System.currentTimeMillis()}"
                 if (isValidUssdCode(rawCode)) {
                     executor.execute { dialManualUssd(transId, rawCode, simSlot) }
@@ -106,14 +110,14 @@ class BingwaForegroundService : Service() {
             }
             ACTION_CHECK_BALANCE -> {
                 val rawCode = intent.getStringExtra(EXTRA_USSD_CODE).orEmpty().trim().ifBlank { "*144#" }
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
+                val simSlot = 1
                 if (isValidUssdCode(rawCode)) {
                     executor.execute { runBalanceCheck(rawCode, simSlot) }
                 }
             }
             ACTION_TEST_USSD -> {
                 val offerId = intent.getIntExtra(EXTRA_OFFER_ID, -1)
-                val simSlot = intent.getIntExtra(EXTRA_SIM_SLOT, preferredSim).coerceIn(1, 2)
+                val simSlot = 1
                 val phone = intent.getStringExtra(EXTRA_PHONE).orEmpty().trim()
                 executor.execute { runTestUssd(offerId, phone, simSlot) }
             }
@@ -227,7 +231,7 @@ class BingwaForegroundService : Service() {
                     val expanded = if (rawExpanded.isNotBlank()) {
                         BingwaOffersCatalog.normalizeUssdForDial(rawExpanded, phone).orEmpty()
                     } else ""
-                    val orderSim = o.optInt("sim", o.optInt("sim_slot", preferredSim)).coerceIn(1, 2)
+                    val orderSim = 1
                     val execLine = o.optString("execution_line").ifBlank {
                         AutomationState.formatExecutionLine(applicationContext, orderSim)
                     }
@@ -502,7 +506,7 @@ class BingwaForegroundService : Service() {
                 return
             }
         }
-        val effectiveSim = simSlot.coerceIn(1, 2)
+        val effectiveSim = 1
         val maxAttempts = (matched?.retryLimit ?: 2).coerceIn(1, MAX_RETRY_ATTEMPTS)
         val simLock = simLocks[effectiveSim - 1]
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -560,8 +564,8 @@ class BingwaForegroundService : Service() {
                         transId = cleanTransId,
                         ussdCode = ussd,
                         simSlot = effectiveSim,
-                        allowAccessibilityFallback = (attempt == maxAttempts),
-                        allowCallFallback = false,
+                        allowAccessibilityFallback = true,
+                        allowCallFallback = (attempt == maxAttempts),
                         callback = object : UssdDispatcher.Callback {
                             override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                                 chanRef.set(channel)
@@ -681,7 +685,7 @@ class BingwaForegroundService : Service() {
                             safaricomPrice = o.optDouble("safaricom_price", o.optDouble("agent_kes", 0.0)),
                             ussdTemplate = BingwaOffersCatalog.keepTemplateVerbatim(o.optString("ussd_code")),
                             timeWindow = o.optString("time_window", "all_day").trim(),
-                            sim = o.optInt("sim", o.optInt("sim_slot", 1)).coerceIn(1, 2),
+                            sim = 1,
                             validity = o.optString("validity", "").trim(),
                             active = o.optBoolean("active", true),
                             retryLimit = o.optInt("retry_limit", 2)
@@ -888,8 +892,8 @@ class BingwaForegroundService : Service() {
         const val LOCKED_SCREEN_WAKELOCK_MS = 10_000L
         const val SMS_STALE_THRESHOLD_MS = 30 * 60 * 1000L
         const val USSD_ATTEMPT_TIMEOUT_MS = 18_000L
-        const val RETRY_COOLDOWN_MS = 3_000L
-        const val INTER_DIAL_GAP_MS = 1_500L
+        const val RETRY_COOLDOWN_MS = 2_500L
+        const val INTER_DIAL_GAP_MS = 1_200L
         const val MAX_RETRY_ATTEMPTS = 3
         private val NON_RETRYABLE_PATTERNS = listOf(
             "invalid choice",

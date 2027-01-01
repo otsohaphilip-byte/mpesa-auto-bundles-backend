@@ -398,7 +398,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const agentPrice = Number(raw?.agent_price ?? raw?.bingwa_price_kes ?? raw?.price);
   const safaricomPrice = Number(raw?.safaricom_price ?? raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = Number(raw?.sim ?? raw?.sim_slot) === 2 ? 2 : 1;
+  const simSlot = 1;
   const validity = String(raw?.validity || "").trim().slice(0, 80);
   const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
@@ -650,7 +650,7 @@ async function setSetting(env, key, value) {
 }
 
 function formatExecutionLine(settings, overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.preferred_sim_slot || settings?.ussd_execution_line_sim || 1);
+  const sim = 1;
   const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
   const dialingMsisdn = String(settings?.dialing_msisdn || "0181678731").trim();
   const label = String(settings?.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
@@ -745,7 +745,7 @@ function mapOfferRow(row) {
   if (!row) return null;
   const agentPrice = Number(row.agent_price ?? row.bingwa_price_kes ?? row.price ?? 0);
   const safaricomPrice = Number(row.safaricom_price ?? row.safaricom_price_kes ?? row.agent_kes ?? 0);
-  const simVal = Number(row.sim ?? row.sim_slot ?? 1) === 2 ? 2 : 1;
+  const simVal = 1;
   const activeVal = row.active === undefined ? true : (row.active === 1 || row.active === true || row.active === "1");
   return {
     id: row.id,
@@ -1210,7 +1210,7 @@ async function handleApi(request, env, url) {
         const validStatus = enforceStrictFulfillmentStatus(item.status, validChannel, ussdResponse, rawError);
         const dbChannel = validChannel === "action_call_fallback" ? "ussd_single_shot" : validChannel;
 
-        const itemSim = Number(item.sim ?? item.sim_slot ?? (matched ? matched.sim : 1)) === 2 ? 2 : 1;
+        const itemSim = 1;
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
 
@@ -1326,7 +1326,7 @@ async function handleApi(request, env, url) {
     }
     const matched = await matchOfferByAmount(env, parsed.amount);
     const settingsMap = await loadSettingsMap(env);
-    const execSim = Number(body.sim_slot || (matched ? matched.sim_slot : settingsMap.preferred_sim_slot)) === 2 ? 2 : 1;
+    const execSim = 1;
     const execLine = formatExecutionLine(settingsMap, execSim);
     const ussdExpanded = matched ? expandUssd(matched.ussd_code, parsed.ussd_phone) : null;
     await env.DB.prepare(
@@ -1587,7 +1587,7 @@ async function handleApi(request, env, url) {
       return sendError(request, env, 400, "Could not expand BF USSD code with customer MSISDN.");
     }
     const settings = await loadSettingsMap(env);
-    const execSim = Number(body.execution_sim || settings.ussd_execution_line_sim || offer.sim) === 2 ? 2 : 1;
+    const execSim = 1;
     const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
     const res = await env.DB.prepare(
       `INSERT INTO orders
@@ -1755,7 +1755,7 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const s = await getOfferSchema(env);
     const body = await readJson(request);
-    const targetSim = Number(body.target_sim) === 2 ? 2 : 1;
+    const targetSim = 1;
     const category = String(body.category || "all").toLowerCase();
     const res = category !== "all" && ["data", "tunukiwa", "sms", "minutes"].includes(category)
       ? await env.DB.prepare(`UPDATE offers SET ${s.simCol} = ?, updated_at = datetime('now') WHERE category = ?`).bind(targetSim, category).run()
