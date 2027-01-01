@@ -27,6 +27,7 @@ object AutomationState {
     private const val KEY_RECOVERY_REASON = "sms_recovery_reason"
     private const val KEY_DIALING_MSISDN = "dialing_msisdn"
     private const val KEY_PREFERRED_SIM_SLOT = "preferred_sim_slot"
+    private const val KEY_LAST_RESET_EPOCH = "last_history_reset_epoch"
 
     const val ACTION_STATE_CHANGED = "com.scanfordzion.bingwa.AUTOMATION_STATE_CHANGED"
     const val ACTION_BALANCE_UPDATED = "com.scanfordzion.bingwa.AIRTIME_BALANCE_UPDATED"
@@ -196,6 +197,17 @@ object AutomationState {
             putExtra(EXTRA_TEST_LOG, clean)
         }
         context.sendBroadcast(intent)
+    }
+
+    fun clearTestLog(context: Context) {
+        prefs(context).edit().remove(KEY_LAST_TEST_LOG).apply()
+    }
+
+    fun getLastResetEpoch(context: Context): String =
+        prefs(context).getString(KEY_LAST_RESET_EPOCH, "") ?: ""
+
+    fun setLastResetEpoch(context: Context, epoch: String) {
+        prefs(context).edit().putString(KEY_LAST_RESET_EPOCH, epoch.trim()).apply()
     }
 
     fun notifyUi(context: Context, running: Boolean = isRunning(context)) {

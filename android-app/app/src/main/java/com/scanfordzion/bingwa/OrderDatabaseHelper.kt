@@ -237,28 +237,120 @@ class OrderDatabaseHelper(context: Context) :
         return arr.toString()
     }
 
-    /** Resolves USSD template for an exact amount match from locally cached D1 offers. */
-    fun findCachedOfferTemplateByAmount(amount: Double): Pair<String, Int>? {
-        val cursor = readableDatabase.rawQuery("SELECT json FROM cached_offers", null)
+    /** Atomically replaces cached_offers with the latest D1 catalog so deleted/old offers never linger. */
+    fun replaceCachedOffers(offersJson: String) {
+        val trimmed = offersJson.trim()
+        if (trimmed.isEmpty()) return
+        val arr = try {
+            JSONArray(trimmed)
+        } catch (_: Exception) {
+            return
+        }
+        if (arr.length() == 0) return
+
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.delete("cached_offers", null, null)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optInt("id", i + 1)
+                val values = ContentValues().apply {
+                    put("id", id)
+                    put("json", obj.toString())
+                    put("updated_at", now)
+                }
+                db.insertWithOnConflict(
+                    "cached_offers",
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Clears all local dispatch history, deduplication keys, and test logs for a clean slate. */
+    fun clearDispatchHistory() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("local_orders", null, null)
+            db.delete("dedup_transids", null, null)
+            db.delete("test_ussd_logs", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Resolves an active offer strictly from D1-synced cached_offers by exact amount match. */
+    fun findCachedOfferByAmount(amount: Double): CatalogOffer? {
+        val cursor = readableDatabase.rawQuery("SELECT json FROM cached_offers ORDER BY id ASC", null)
+        val win = BingwaOffersCatalog.currentEatWindow()
+        var fallback: CatalogOffer? = null
         cursor.use { c ->
             while (c.moveToNext()) {
                 val raw = c.getString(0) ?: continue
-                try {
-                    val obj = org.json.JSONObject(raw)
-                    val active = obj.optInt("active", 1) == 1 || obj.optBoolean("active", true)
-                    if (!active) continue
-                    val price = obj.optDouble("price", -1.0)
-                    if (kotlin.math.abs(price - amount) < 0.01) {
-                        val ussd = obj.optString("ussd_code", "").trim()
-                        val sim = 1
-                        if (ussd.isNotEmpty()) return Pair(ussd, sim)
+                val offer = parseCachedOfferJson(raw) ?: continue
+                if (kotlin.math.abs(offer.bingwaPriceKes - amount) < 0.01) {
+                    if (offer.timeWindow == win) return offer
+                    if (fallback == null || (fallback!!.timeWindow != "all_day" && offer.timeWindow == "all_day")) {
+                        fallback = offer
                     }
-                } catch (_: Exception) {
-                    // skip
                 }
             }
         }
-        return null
+        return fallback
+    }
+
+    /** Resolves an offer strictly from D1-synced cached_offers by ID. */
+    fun findCachedOfferById(offerId: Int): CatalogOffer? {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT json FROM cached_offers WHERE id = ? LIMIT 1",
+            arrayOf(offerId.toString())
+        )
+        cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            val raw = c.getString(0) ?: return null
+            return parseCachedOfferJson(raw, includeInactive = true)
+        }
+    }
+
+    private fun parseCachedOfferJson(raw: String, includeInactive: Boolean = false): CatalogOffer? {
+        return try {
+            val obj = org.json.JSONObject(raw)
+            val active = obj.optInt("active", 1) == 1 || obj.optBoolean("active", true)
+            if (!includeInactive && !active) return null
+            val ussd = obj.optString("ussd_code", "").trim()
+            if (ussd.isEmpty()) return null
+            val price = obj.optDouble("price", obj.optDouble("bingwa_price_kes", -1.0))
+            if (price <= 0.0) return null
+            CatalogOffer(
+                id = obj.optInt("id", 0),
+                code = obj.optString("code", ""),
+                name = obj.optString("name", ""),
+                category = obj.optString("category", "data").lowercase(),
+                bingwaPriceKes = price,
+                safaricomPriceKes = obj.optDouble("safaricom_price_kes", obj.optDouble("agent_kes", 0.0)),
+                ussdTemplate = ussd,
+                timeWindow = obj.optString("time_window", "all_day"),
+                simSlot = obj.optInt("sim_slot", 1).coerceIn(1, 2),
+                validity = obj.optString("validity", "")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Resolves USSD template for an exact amount match from locally cached D1 offers. */
+    fun findCachedOfferTemplateByAmount(amount: Double): Pair<String, Int>? {
+        val offer = findCachedOfferByAmount(amount) ?: return null
+        return Pair(offer.ussdTemplate, offer.simSlot)
     }
 
     /**

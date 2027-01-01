@@ -45,11 +45,11 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 return
             }
 
+            val db = OrderDatabaseHelper(appCtx)
             val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
             val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
-            val parsed = parseMpesaSms(body, preferredSim, executionLine) ?: return
+            val parsed = parseMpesaSms(body, preferredSim, executionLine, db) ?: return
 
-            val db = OrderDatabaseHelper(appCtx)
             val rowId = db.insertIfNew(parsed)
             if (rowId == -1L) {
                 Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
@@ -105,7 +105,8 @@ class MpesaSmsReceiver : BroadcastReceiver() {
         fun parseMpesaSms(
             body: String,
             preferredSimSlot: Int = BuildConfig.PREFERRED_SIM_SLOT,
-            executionLine: String = "SIM ${preferredSimSlot.coerceIn(1, 2)} · ${BuildConfig.DIALING_MSISDN}"
+            executionLine: String = "SIM ${preferredSimSlot.coerceIn(1, 2)} · ${BuildConfig.DIALING_MSISDN}",
+            db: OrderDatabaseHelper? = null
         ): LocalOrder? {
             val trimmed = body.trim()
             val transMatch = TRANS_ID_REGEX.find(trimmed) ?: return null
@@ -124,8 +125,8 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
 
-            // Dual-price matching: bingwa_price_kes (customer payment) vs safaricom_price_kes (deduction)
-            val matchedOffer = BingwaOffersCatalog.matchByAmount(amount)
+            // Dual-price matching: prefer D1-synced cached_offers over static offline catalog.
+            val matchedOffer = db?.findCachedOfferByAmount(amount) ?: BingwaOffersCatalog.matchByAmount(amount)
             val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, localUssdPhone) }
             val lockedSim = preferredSimSlot.coerceIn(1, 2)
 

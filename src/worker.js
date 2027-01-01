@@ -510,9 +510,8 @@ async function ensureSchema(env) {
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active_price_window
-          ON offers(price, time_window)
-          WHERE active = 1 AND approval_status = 'approved'`,
+        `DROP INDEX IF EXISTS idx_offers_active_price_window`,
+        `CREATE INDEX IF NOT EXISTS idx_offers_price_window_lookup ON offers(price, time_window)`,
         `CREATE TABLE IF NOT EXISTS c2b_confirmations (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           trans_id TEXT NOT NULL UNIQUE,
@@ -1094,11 +1093,28 @@ async function handleApi(request, env, url) {
   // Device sync queue routes (Android Kotlin app -> Cloudflare D1)
   if (path === "/api/device/orders" && method === "GET") {
     if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
-    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", orders: [] });
-    const { results } = await env.DB.prepare(
-      "SELECT * FROM orders WHERE status = 'queued' ORDER BY created_at ASC LIMIT 50"
-    ).all();
-    return jsonResponse(request, env, { status: "OK", orders: results || [] });
+    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", orders: [], history_reset_epoch: null });
+    const [{ results }, resetEpoch] = await Promise.all([
+      env.DB.prepare("SELECT * FROM orders WHERE status = 'queued' ORDER BY created_at ASC LIMIT 50").all(),
+      getSetting(env, "history_reset_epoch")
+    ]);
+    return jsonResponse(request, env, { status: "OK", orders: results || [], history_reset_epoch: resetEpoch || null });
+  }
+
+  if (path === "/api/device/offers" && method === "GET") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", offers: BINGWA_OFFERS, history_reset_epoch: null });
+    const [{ results }, resetEpoch] = await Promise.all([
+      env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC, id ASC").all(),
+      getSetting(env, "history_reset_epoch")
+    ]);
+    const offers = (results || []).map((row) => ({
+      ...row,
+      bingwa_price_kes: Number(row.price),
+      safaricom_price_kes: Number(row.agent_kes || 0),
+      active: row.active === 1 || row.active === true
+    }));
+    return jsonResponse(request, env, { status: "OK", offers, history_reset_epoch: resetEpoch || null });
   }
 
   if (path === "/api/device/sync" && method === "POST") {
@@ -1228,13 +1244,15 @@ async function handleApi(request, env, url) {
       }
     }
 
+    const resetEpoch = await getSetting(env, "history_reset_epoch");
     return jsonResponse(request, env, {
       status: "OK",
       synced,
       duplicates,
       failed,
       device_id: deviceId,
-      airtime_balance_kes: syncedBalanceKes
+      airtime_balance_kes: syncedBalanceKes,
+      history_reset_epoch: resetEpoch || null
     });
   }
 
@@ -1447,6 +1465,26 @@ async function handleApi(request, env, url) {
     });
   }
 
+  // Clean slate dispatch history & counter reset
+  if (path === "/api/admin/history/reset" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const resetEpoch = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM orders"),
+      env.DB.prepare("DELETE FROM sync_logs"),
+      env.DB.prepare("DELETE FROM c2b_confirmations"),
+      env.DB.prepare("DELETE FROM dedup_keys"),
+      env.DB.prepare(
+        "INSERT INTO admin_settings (key, value, updated_at) VALUES ('history_reset_epoch', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
+      ).bind(resetEpoch)
+    ]);
+    return jsonResponse(request, env, {
+      status: "OK",
+      history_reset_epoch: resetEpoch,
+      cleared: true
+    });
+  }
+
   // Orders ledger
   if (path === "/api/orders" && method === "GET") {
     if (!hasD1(env)) return jsonResponse(request, env, { status: "OK", orders: [] });
@@ -1604,9 +1642,9 @@ async function handleApi(request, env, url) {
         return sendError(request, env, 400, err.message);
       }
       if (item.active) {
-        const key = `${item.price}|${item.time_window}`;
+        const key = `${item.category}|${item.price}|${item.time_window}`;
         if (activeKeys.has(key)) {
-          return sendError(request, env, 409, `Duplicate active price/window (${item.price} KES · ${item.time_window}) in import.`);
+          return sendError(request, env, 409, `Duplicate active ${item.category} price/window (${item.price} KES · ${item.time_window}) in import.`);
         }
         activeKeys.add(key);
       }
@@ -1658,36 +1696,28 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/admin/offers/reset-seed" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const statements = BINGWA_OFFERS.map((item) =>
-      env.DB.prepare(
-        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
-         ON CONFLICT(code) DO UPDATE SET
-           name = excluded.name,
-           category = excluded.category,
-           price = excluded.price,
-           agent_kes = excluded.agent_kes,
-           ussd_code = excluded.ussd_code,
-           time_window = excluded.time_window,
-           sim_slot = excluded.sim_slot,
-           validity = excluded.validity,
-           active = excluded.active,
-           updated_at = datetime('now')`
-      ).bind(
-        item.code,
-        item.name,
-        item.category,
-        item.price,
-        item.agent_kes,
-        item.ussd_code,
-        item.time_window,
-        item.sim_slot,
-        item.validity,
-        item.active ? 1 : 0
+    const statements = [
+      env.DB.prepare("DELETE FROM offers"),
+      ...BINGWA_OFFERS.map((item) =>
+        env.DB.prepare(
+          `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))`
+        ).bind(
+          item.code,
+          item.name,
+          item.category,
+          item.price,
+          item.agent_kes,
+          item.ussd_code,
+          item.time_window,
+          item.sim_slot,
+          item.validity,
+          item.active ? 1 : 0
+        )
       )
-    );
+    ];
     await env.DB.batch(statements);
-    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC, id ASC").all();
     return jsonResponse(request, env, {
       status: "OK",
       offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))

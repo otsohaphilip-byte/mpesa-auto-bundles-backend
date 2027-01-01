@@ -290,9 +290,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun clearLocalHistory(): Boolean {
+            return try {
+                db.clearDispatchHistory()
+                AutomationState.clearTestLog(applicationContext)
+                BingwaAccessibilityService.clearFallbackQueue()
+                val svcIntent = Intent(applicationContext, BingwaForegroundService::class.java).apply {
+                    action = BingwaForegroundService.ACTION_RESET_HISTORY
+                }
+                ContextCompat.startForegroundService(applicationContext, svcIntent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
         fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
             val safeSim = simSlot.coerceIn(1, 2)
-            val offer = BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
+            val offer = db.findCachedOfferById(offerId) ?: BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
             val normalizedPhone = BingwaOffersCatalog.normalizeKenyanPhone(phone.ifBlank { "0700000000" })
             val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, normalizedPhone)
             val transId = "TEST_${offer.id}_${System.currentTimeMillis()}"

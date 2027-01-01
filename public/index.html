@@ -749,15 +749,6 @@
   </aside>
 
   <div class="main-col">
-    <header class="topbar">
-      <div class="topbar-crumb">
-        <span class="root">SCANFORDZION ENTERPRISE</span>
-      </div>
-      <div class="topbar-actions">
-        <span class="sync-readout warn" id="syncBadge">Online · Worker (No D1)</span>
-      </div>
-    </header>
-
     <main class="content">
       <!-- SCREEN 1: HOME (AIRTIME BALANCE + GROUPED LEDGER SUMMARY + QUICK BF + MON-SUN EAT GRAPH) -->
       <section id="screen-home">
@@ -993,10 +984,10 @@
           <div class="toolbar">
             <div class="segmented" id="offerCatTabs">
               <button class="seg-btn active" data-cat="all" id="catTabAll">All (31)</button>
-              <button class="seg-btn" data-cat="data" id="catTabData">Data (10)</button>
-              <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (8)</button>
-              <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (6)</button>
-              <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (7)</button>
+              <button class="seg-btn" data-cat="data" id="catTabData">Data (13)</button>
+              <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (0)</button>
+              <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (8)</button>
+              <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (10)</button>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <span class="panel-meta mono" id="offersCountLabel">31 of 31</span>
@@ -1113,7 +1104,7 @@
           <div class="glass panel">
             <div class="panel-head">
               <h3 class="panel-title">Appearance & Automation</h3>
-              <span class="panel-meta">Synced to D1</span>
+              <span class="sync-readout warn" id="syncBadge">Online · Worker (No D1)</span>
             </div>
 
             <div class="setting-row">
@@ -1242,6 +1233,13 @@
           </div>
         </div>
         <div class="glass panel" style="margin-top:16px;">
+          <div class="setting-row" style="padding:0 0 14px; border-bottom:1px solid var(--border); margin-bottom:14px;">
+            <div>
+              <div class="setting-title">Reset Dispatch History</div>
+              <div class="setting-desc">Clears historical orders, sync logs, and resets Done / Failed / Pending counters to 0 on D1 and Android.</div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="resetHistoryBtn">Reset history</button>
+          </div>
           <div class="setting-row" style="padding:0;">
             <div>
               <div class="setting-title">Admin Session</div>
@@ -1708,16 +1706,22 @@
     const badge = document.getElementById("syncBadge");
     const line = document.getElementById("liveNetD1Status");
     if (!isOnline) {
-      badge.textContent = "Offline · Queuing Local";
-      badge.className = "sync-readout danger";
+      if (badge) {
+        badge.textContent = "Offline · Queuing Local";
+        badge.className = "sync-readout danger";
+      }
       if (line) line.textContent = "Offline mode — SMS orders queue locally until reconnect";
     } else if (d1Connected) {
-      badge.textContent = "Online · D1 Synced";
-      badge.className = "sync-readout";
+      if (badge) {
+        badge.textContent = "Online · D1 Synced";
+        badge.className = "sync-readout";
+      }
       if (line) line.textContent = "Network Online · Cloudflare D1 connected";
     } else {
-      badge.textContent = "Online · Worker (No D1)";
-      badge.className = "sync-readout warn";
+      if (badge) {
+        badge.textContent = "Online · Worker (No D1)";
+        badge.className = "sync-readout warn";
+      }
       if (line) line.textContent = "Network Online · Worker active (no D1 binding yet)";
     }
   }
@@ -2976,7 +2980,44 @@
       state.offers = res.offers || [];
       renderOffers();
       renderQuickOfferSelect();
-      toast("Restored canonical 31 Bingwa Sokoni offers.", "ok");
+      toast("Replaced catalog with the exact 31 offers.", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  let resetHistoryArmed = false;
+  let resetHistoryTimer = null;
+  document.getElementById("resetHistoryBtn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!resetHistoryArmed) {
+      resetHistoryArmed = true;
+      btn.textContent = "Confirm reset";
+      btn.classList.add("btn-danger");
+      btn.classList.remove("btn-secondary");
+      if (resetHistoryTimer) clearTimeout(resetHistoryTimer);
+      resetHistoryTimer = setTimeout(() => {
+        resetHistoryArmed = false;
+        btn.textContent = "Reset history";
+        btn.classList.remove("btn-danger");
+        btn.classList.add("btn-secondary");
+      }, 6000);
+      return;
+    }
+    resetHistoryArmed = false;
+    if (resetHistoryTimer) clearTimeout(resetHistoryTimer);
+    btn.textContent = "Reset history";
+    btn.classList.remove("btn-danger");
+    btn.classList.add("btn-secondary");
+    try {
+      await api("/api/admin/history/reset", { method: "POST" });
+      if (window.AndroidBridge && typeof window.AndroidBridge.clearLocalHistory === "function") {
+        window.AndroidBridge.clearLocalHistory();
+      }
+      state.orders = [];
+      state.syncLogs = [];
+      await refreshAll();
+      toast("Dispatch history and counters reset to 0.", "ok");
     } catch (err) {
       toast(err.message, "error");
     }

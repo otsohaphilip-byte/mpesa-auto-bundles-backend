@@ -1,46 +1,44 @@
-// Canonical 31 Bingwa Sokoni offers for SCANFORDZION ENTERPRISE (Till 1731432, Shortcode 1260696)
-// Every selling price is distinct for unambiguous M-Pesa Till amount auto-matching.
+// Exact 31 Bingwa Sokoni offers for SCANFORDZION ENTERPRISE (Till 1731432, Shortcode 1260696)
+// price = agent_price_kes (customer M-Pesa payment), agent_kes = safaricom_price_kes (airtime deduction).
 // USSD templates standardize on the `BF` placeholder (`{PHONE}` is also accepted as an alias).
 
 export const BINGWA_OFFERS = [
-  // DATA (10)
-  { id: 1, code: "BF_DATA_1GB_1H", name: "1GB 1 Hour Express", category: "data", price: 19, agent_kes: 15, ussd_code: "*180*1*1*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "1 Hour", active: true, approval_status: "approved" },
-  { id: 2, code: "BF_DATA_250MB_24H", name: "250MB 24 Hours", category: "data", price: 20, agent_kes: 16, ussd_code: "*180*1*2*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 3, code: "BF_DATA_1GB_24H", name: "1GB 24 Hours", category: "data", price: 99, agent_kes: 82, ussd_code: "*180*1*3*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 4, code: "BF_DATA_1_5GB_3H", name: "1.5GB 3 Hours", category: "data", price: 49, agent_kes: 39, ussd_code: "*180*1*4*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "3 Hours", active: true, approval_status: "approved" },
-  { id: 5, code: "BF_DATA_1_25GB_MID", name: "1.25GB Till Midnight", category: "data", price: 55, agent_kes: 44, ussd_code: "*180*1*5*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
-  { id: 6, code: "BF_DATA_2GB_24H", name: "2GB 24 Hours", category: "data", price: 110, agent_kes: 92, ussd_code: "*180*1*6*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 7, code: "BF_DATA_2_5GB_7D", name: "2.5GB 7 Days", category: "data", price: 300, agent_kes: 255, ussd_code: "*180*1*7*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 8, code: "BF_DATA_6GB_7D", name: "6GB 7 Days", category: "data", price: 700, agent_kes: 595, ussd_code: "*180*1*8*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 9, code: "BF_DATA_1GB_NIGHT", name: "1GB Night Surge", category: "data", price: 29, agent_kes: 22, ussd_code: "*180*1*9*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, approval_status: "approved" },
-  { id: 10, code: "BF_DATA_3GB_EVE", name: "3GB Evening Bundle", category: "data", price: 79, agent_kes: 64, ussd_code: "*180*1*10*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, approval_status: "approved" },
+  // DATA (13)
+  { id: 1, code: "DATA_1_5GB_3HRS", name: "1.5GB_3hrs", category: "data", price: 52, agent_kes: 50, ussd_code: "*180*5*2*BF*7*1#", time_window: "all_day", sim_slot: 1, validity: "3 Hours", active: true, approval_status: "approved" },
+  { id: 2, code: "DATA_8GB_400MINS_30D", name: "8GB + 400 mins 30 days", category: "data", price: 1004, agent_kes: 1000, ussd_code: "*180*5*2*BF*0*6*1#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 3, code: "DATA_7GB_30D", name: "7GB 30 days", category: "data", price: 509, agent_kes: 500, ussd_code: "*180*5*2*BF*0*3*1#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 4, code: "DATA_750MBS_50SMS_24H", name: "750MBs_50SMS - 24Hrs", category: "data", price: 50, agent_kes: 50, ussd_code: "*180*5*2*BF*3*1#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
+  { id: 5, code: "DATA_400MB_7D", name: "400MB - 7Days", category: "data", price: 49, agent_kes: 50, ussd_code: "*180*5*2*BF*4*1#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
+  { id: 6, code: "DATA_250MB_24H", name: "250MB - 24Hrs", category: "data", price: 20, agent_kes: 20, ussd_code: "*180*5*2*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
+  { id: 7, code: "DATA_21GB_3D", name: "21 GB 3days", category: "data", price: 1005, agent_kes: 1000, ussd_code: "*180*5*2*BF*0*5*1#", time_window: "all_day", sim_slot: 1, validity: "3 Days", active: true, approval_status: "approved" },
+  { id: 8, code: "DATA_2_5GB_30D", name: "2.5 GB 30days", category: "data", price: 254, agent_kes: 255, ussd_code: "*180*5*2*BF*0*1*1#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 9, code: "DATA_1GB_MIDNIGHT", name: "1GB - Till Midnight", category: "data", price: 55, agent_kes: 55, ussd_code: "*180*5*2*BF*6*1#", time_window: "all_day", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
+  { id: 10, code: "DATA_1GB_1HR", name: "1GB - 1Hr", category: "data", price: 19, agent_kes: 20, ussd_code: "*180*5*2*BF*1*1#", time_window: "all_day", sim_slot: 1, validity: "1 Hour", active: true, approval_status: "approved" },
+  { id: 11, code: "DATA_1GB_1HR_TUNUKIWA", name: "1GB - 1Hr Tunukiwa", category: "data", price: 21, agent_kes: 20, ussd_code: "*544*12*1*BF*1#", time_window: "all_day", sim_slot: 1, validity: "1 Hour", active: true, approval_status: "approved" },
+  { id: 12, code: "DATA_2GB_24HR_TUNUKIWA", name: "2GB - 24Hr Tunukiwa", category: "data", price: 104, agent_kes: 100, ussd_code: "*544*12*0*BF*1*1#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
+  { id: 13, code: "DATA_1_5GB_24HRS", name: "1.5GB - 24Hrs", category: "data", price: 99, agent_kes: 99, ussd_code: "*180*5*2*BF*5*1#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
 
-  // TUNUKIWA (8)
-  { id: 11, code: "BF_TUN_1GB_DAY", name: "Tunukiwa 1GB Daily", category: "tunukiwa", price: 50, agent_kes: 40, ussd_code: "*180*2*1*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 12, code: "BF_TUN_2GB_DAY", name: "Tunukiwa 2GB Daily", category: "tunukiwa", price: 95, agent_kes: 78, ussd_code: "*180*2*2*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 13, code: "BF_TUN_500MB_SMS", name: "Tunukiwa 500MB + 25 SMS", category: "tunukiwa", price: 35, agent_kes: 28, ussd_code: "*180*2*3*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 14, code: "BF_TUN_1_5GB_MIN", name: "Tunukiwa 1.5GB + 50 Min", category: "tunukiwa", price: 150, agent_kes: 124, ussd_code: "*180*2*4*BF#", time_window: "all_day", sim_slot: 1, validity: "48 Hours", active: true, approval_status: "approved" },
-  { id: 15, code: "BF_TUN_3_5GB_WK", name: "Tunukiwa 3.5GB Weekly", category: "tunukiwa", price: 250, agent_kes: 210, ussd_code: "*180*2*5*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 16, code: "BF_TUN_2GB_NIGHT", name: "Tunukiwa Night 2GB", category: "tunukiwa", price: 45, agent_kes: 35, ussd_code: "*180*2*6*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, approval_status: "approved" },
-  { id: 17, code: "BF_TUN_5GB_WKND", name: "Tunukiwa Weekend 5GB", category: "tunukiwa", price: 199, agent_kes: 165, ussd_code: "*180*2*7*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "72 Hours", active: true, approval_status: "approved" },
-  { id: 18, code: "BF_TUN_10GB_MO", name: "Tunukiwa Monthly 10GB", category: "tunukiwa", price: 999, agent_kes: 860, ussd_code: "*180*2*8*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  // SMS (8)
+  { id: 14, code: "SMS_UNLIMITED_DAILY", name: "Unlimited SMS daily", category: "sms", price: 25, agent_kes: 20, ussd_code: "*188*8*1*3*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
+  { id: 15, code: "SMS_UNLIMITED_7D", name: "Unlimited SMS 7days", category: "sms", price: 54, agent_kes: 50, ussd_code: "*188*8*2*3*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
+  { id: 16, code: "SMS_3500_1MONTH", name: "3500 SMS 1 MONTH", category: "sms", price: 205, agent_kes: 200, ussd_code: "*188*8*3*2*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 17, code: "SMS_200_24HRS", name: "200SMS - 24Hrs", category: "sms", price: 10, agent_kes: 10, ussd_code: "*188*8*1*2*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
+  { id: 18, code: "SMS_1500_1MONTH", name: "1500SMS - 1Month", category: "sms", price: 101, agent_kes: 100, ussd_code: "*188*8*3*1*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 19, code: "SMS_1000_7DAYS", name: "1000SMS - 7Days", category: "sms", price: 30, agent_kes: 30, ussd_code: "*188*8*2*2*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
+  { id: 20, code: "SMS_100_7DAYS", name: "100 SMS 7days", category: "sms", price: 24, agent_kes: 20, ussd_code: "*188*8*2*1*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
+  { id: 21, code: "SMS_20_24HRS", name: "20SMS - 24Hrs", category: "sms", price: 5, agent_kes: 5, ussd_code: "*188*8*1*1*BF*1*2#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
 
-  // SMS (6)
-  { id: 19, code: "BF_SMS_20_DAY", name: "20 SMS Daily", category: "sms", price: 5, agent_kes: 4, ussd_code: "*180*3*1*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 20, code: "BF_SMS_200_DAY", name: "200 SMS Daily", category: "sms", price: 10, agent_kes: 8, ussd_code: "*180*3*2*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 21, code: "BF_SMS_100_WK", name: "100 SMS Weekly", category: "sms", price: 21, agent_kes: 17, ussd_code: "*180*3*3*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 22, code: "BF_SMS_1000_WK", name: "1000 SMS Weekly", category: "sms", price: 30, agent_kes: 24, ussd_code: "*180*3*4*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 23, code: "BF_SMS_1500_MO", name: "1500 SMS Monthly", category: "sms", price: 100, agent_kes: 82, ussd_code: "*180*3*5*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
-  { id: 24, code: "BF_SMS_3500_MO", name: "3500 SMS Monthly", category: "sms", price: 200, agent_kes: 165, ussd_code: "*180*3*6*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
-
-  // MINUTES (7)
-  { id: 25, code: "BF_MIN_45_3H", name: "45 Min 3 Hours", category: "minutes", price: 22, agent_kes: 18, ussd_code: "*180*4*1*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "3 Hours", active: true, approval_status: "approved" },
-  { id: 26, code: "BF_MIN_50_MID", name: "50 Min Till Midnight", category: "minutes", price: 51, agent_kes: 41, ussd_code: "*180*4*2*BF#", time_window: "12am-7pm", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
-  { id: 27, code: "BF_MIN_150_DAY", name: "150 Min Daily", category: "minutes", price: 102, agent_kes: 85, ussd_code: "*180*4*3*BF#", time_window: "all_day", sim_slot: 1, validity: "24 Hours", active: true, approval_status: "approved" },
-  { id: 28, code: "BF_MIN_300_WK", name: "300 Min Weekly", category: "minutes", price: 252, agent_kes: 212, ussd_code: "*180*4*4*BF#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
-  { id: 29, code: "BF_MIN_800_MO", name: "800 Min Monthly", category: "minutes", price: 500, agent_kes: 425, ussd_code: "*180*4*5*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
-  { id: 30, code: "BF_MIN_100_EVE", name: "100 Min Evening Talk", category: "minutes", price: 60, agent_kes: 48, ussd_code: "*180*4*6*BF#", time_window: "7pm-11pm", sim_slot: 1, validity: "7pm-11pm", active: true, approval_status: "approved" },
-  { id: 31, code: "BF_MIN_1500_MO", name: "1500 Min Monthly All-Net", category: "minutes", price: 998, agent_kes: 850, ussd_code: "*180*4*7*BF#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" }
+  // MINUTES (10)
+  { id: 22, code: "MIN_50_MIDNYUT", name: "50mins_Midnyut", category: "minutes", price: 52, agent_kes: 50, ussd_code: "*444*7*9*9*BF*6*2*1#", time_window: "all_day", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
+  { id: 23, code: "MIN_45_3HRS", name: "45mins_3hrs", category: "minutes", price: 23, agent_kes: 20, ussd_code: "*444*#*3*1*BF*1*2*1#", time_window: "all_day", sim_slot: 1, validity: "3 Hours", active: true, approval_status: "approved" },
+  { id: 24, code: "MIN_9000_30D", name: "9000 mins 30 days", category: "minutes", price: 1010, agent_kes: 1000, ussd_code: "*444*5*9*8*7*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 25, code: "MIN_500_2HRS_SMS", name: "500 mins - 2hrs ( mins + SMS)", category: "minutes", price: 33, agent_kes: 30, ussd_code: "*444*5*2*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "2 Hours", active: true, approval_status: "approved" },
+  { id: 26, code: "MIN_350_2HRS_SMS", name: "350mins - 2 hrs (mins + SMS)", category: "minutes", price: 22, agent_kes: 20, ussd_code: "*444*5*1*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "2 Hours", active: true, approval_status: "approved" },
+  { id: 27, code: "MIN_3500_7D", name: "3500 mins 7days", category: "minutes", price: 505, agent_kes: 500, ussd_code: "*444*5*9*8*6*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" },
+  { id: 28, code: "MIN_350_MIDNYUT", name: "350 mins Midnyut", category: "minutes", price: 53, agent_kes: 50, ussd_code: "*444*5*3*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
+  { id: 29, code: "MIN_20000_30D", name: "20000 min 30days", category: "minutes", price: 2020, agent_kes: 2000, ussd_code: "*444*5*1*98*8*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "30 Days", active: true, approval_status: "approved" },
+  { id: 30, code: "MIN_1000_MIDNYUT", name: "1000 mins Midnyut", category: "minutes", price: 105, agent_kes: 100, ussd_code: "*444*5*4*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "Midnight", active: true, approval_status: "approved" },
+  { id: 31, code: "MIN_1500_7D", name: "1500 mins 7days", category: "minutes", price: 255, agent_kes: 250, ussd_code: "*444*5*5*3*BF*2*1#", time_window: "all_day", sim_slot: 1, validity: "7 Days", active: true, approval_status: "approved" }
 ];
 
 export const DEFAULT_SETTINGS = {

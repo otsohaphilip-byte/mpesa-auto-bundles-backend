@@ -766,9 +766,9 @@ app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
       return sendError(res, 400, err.message);
     }
     if (item.active) {
-      const key = `${item.price}|${item.time_window}`;
+      const key = `${item.category}|${item.price}|${item.time_window}`;
       if (activeKeys.has(key)) {
-        return sendError(res, 409, `Duplicate active price/window (${item.price} KES · ${item.time_window}) in import.`);
+        return sendError(res, 409, `Duplicate active ${item.category} price/window (${item.price} KES · ${item.time_window}) in import.`);
       }
       activeKeys.add(key);
     }
@@ -795,6 +795,13 @@ app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, async (_req
   res.json({ status: "OK", offers: store.offers });
 });
 
+app.post("/api/admin/history/reset", authenticate, requireAdmin, (_req, res) => {
+  store.orders = [];
+  store.syncLogs = [];
+  const resetEpoch = new Date().toISOString();
+  res.json({ status: "OK", history_reset_epoch: resetEpoch, cleared: true });
+});
+
 app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
   let item;
   try {
@@ -803,8 +810,8 @@ app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
     return sendError(res, 400, err.message);
   }
   const retryLimit = Math.max(0, Math.min(5, Number(req.body?.retry_limit ?? 2) || 2));
-  const dup = store.offers.some((o) => o.active && item.active && o.price === item.price && o.time_window === item.time_window);
-  if (dup) return sendError(res, 409, "Another active offer already uses this price and time window.");
+  const dup = store.offers.some((o) => o.active && item.active && o.category === item.category && o.price === item.price && o.time_window === item.time_window);
+  if (dup) return sendError(res, 409, "Another active offer in this category already uses this price and time window.");
   const created = { id: store.nextOfferId++, ...item, retry_limit: retryLimit };
   store.offers.push(created);
   store.offers.sort((a, b) => a.category.localeCompare(b.category) || a.price - b.price);

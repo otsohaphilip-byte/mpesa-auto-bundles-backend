@@ -109,6 +109,16 @@ class BingwaForegroundService : Service() {
                 val phone = intent.getStringExtra(EXTRA_PHONE).orEmpty().trim().ifBlank { "0700000000" }
                 executor.execute { runTestUssd(offerId, phone, simSlot) }
             }
+            ACTION_RESET_HISTORY -> {
+                executor.execute {
+                    inFlightTransIds.clear()
+                    BingwaAccessibilityService.clearFallbackQueue()
+                    db.clearDispatchHistory()
+                    AutomationState.clearTestLog(applicationContext)
+                    AutomationState.notifyUi(applicationContext)
+                    Log.i("BingwaFgService", "Local dispatch history cleared for fresh start")
+                }
+            }
             ACTION_SYNC_NOW -> {
                 executor.execute {
                     if (AutomationState.isRunning(applicationContext)) {
@@ -201,6 +211,17 @@ class BingwaForegroundService : Service() {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 AutomationState.recordC2bPollTime(applicationContext)
                 val json = JSONObject(body)
+                val serverResetEpoch = json.optString("history_reset_epoch").trim()
+                if (serverResetEpoch.isNotBlank() && serverResetEpoch != AutomationState.getLastResetEpoch(applicationContext)) {
+                    inFlightTransIds.clear()
+                    BingwaAccessibilityService.clearFallbackQueue()
+                    db.clearDispatchHistory()
+                    AutomationState.clearTestLog(applicationContext)
+                    AutomationState.setLastResetEpoch(applicationContext, serverResetEpoch)
+                    AutomationState.notifyUi(applicationContext)
+                    Log.i("BingwaFgService", "Applied server history_reset_epoch=$serverResetEpoch; cleared local dispatch history")
+                }
+                syncOffersCatalogFromD1(baseUrl, token)
                 val orders = json.optJSONArray("orders") ?: JSONArray()
                 val preferredSim = AutomationState.getPreferredSimSlot(applicationContext)
                 var sawNewC2bOrder = false
@@ -211,7 +232,7 @@ class BingwaForegroundService : Service() {
                     if (transId.isBlank()) continue
                     val phone = o.optString("customer_phone").trim()
                     val amount = o.optDouble("amount", 0.0)
-                    val matched = BingwaOffersCatalog.matchByAmount(amount)
+                    val matched = db.findCachedOfferByAmount(amount) ?: BingwaOffersCatalog.matchByAmount(amount)
                     val rawExpanded = o.optString("ussd_code").trim().ifBlank {
                         matched?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, phone) } ?: ""
                     }
@@ -273,6 +294,28 @@ class BingwaForegroundService : Service() {
             conn.disconnect()
         } catch (ex: Exception) {
             Log.w("BingwaFgService", "C2B cloud poll deferred: ${ex.message}")
+        }
+    }
+
+    private fun syncOffersCatalogFromD1(baseUrl: String, token: String) {
+        try {
+            val conn = (URL("$baseUrl/api/device/offers").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val offers = json.optJSONArray("offers")
+                if (offers != null && offers.length() > 0) {
+                    db.replaceCachedOffers(offers.toString())
+                }
+            }
+            conn.disconnect()
+        } catch (ex: Exception) {
+            Log.w("BingwaFgService", "Offers sync deferred: ${ex.message}")
         }
     }
 
@@ -372,7 +415,7 @@ class BingwaForegroundService : Service() {
     }
 
     private fun runTestUssd(offerId: Int, phone: String, simSlot: Int) {
-        val offer = BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
+        val offer = db.findCachedOfferById(offerId) ?: BingwaOffersCatalog.findById(offerId) ?: BingwaOffersCatalog.ALL.first()
         val dialed = BingwaOffersCatalog.expandUssd(offer.ussdTemplate, phone)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::TestUssdWakeLock")
@@ -429,7 +472,7 @@ class BingwaForegroundService : Service() {
             Log.i("BingwaFgService", "Order already in-flight; skipping duplicate dial: $cleanTransId")
             return
         }
-        val matched = BingwaOffersCatalog.matchByAmount(amount)
+        val matched = db.findCachedOfferByAmount(amount) ?: BingwaOffersCatalog.matchByAmount(amount)
         val normalizedOverride = if (ussdOverride.isNotBlank()) {
             BingwaOffersCatalog.normalizeUssdForDial(ussdOverride, phone)
         } else ""
@@ -692,6 +735,7 @@ class BingwaForegroundService : Service() {
         const val ACTION_CHECK_BALANCE = "com.scanfordzion.bingwa.CHECK_BALANCE"
         const val ACTION_TEST_USSD = "com.scanfordzion.bingwa.TEST_USSD"
         const val ACTION_RESET_SMS_LISTENER = "com.scanfordzion.bingwa.RESET_SMS_LISTENER"
+        const val ACTION_RESET_HISTORY = "com.scanfordzion.bingwa.RESET_HISTORY"
         const val ACTION_REFRESH_STATE = "com.scanfordzion.bingwa.REFRESH_STATE"
 
         const val EXTRA_TRANS_ID = "trans_id"
