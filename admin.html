@@ -2526,9 +2526,7 @@
       state.overview.settings.master_enabled = enabled;
     }
     const toggleBtn = document.getElementById("masterToggleBtn");
-    const stateLabel = document.getElementById("masterStateLabel");
     if (toggleBtn) toggleBtn.setAttribute("aria-checked", String(enabled));
-    if (stateLabel) stateLabel.textContent = enabled ? "Auto-Fulfillment Active" : "Auto-Fulfillment Paused";
     const pauseBtn = document.getElementById("bottomPauseResumeBtn");
     if (pauseBtn) {
       pauseBtn.textContent = enabled ? "Pause" : "Resume";
@@ -2576,8 +2574,14 @@
     const previewDial = document.getElementById("qfUssdPreview").textContent;
     try {
       const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone: normalizedPhone, offer_id, execution_sim }) });
-      const finalDial = data.ussd || previewDial;
-      toast(`Queued Quick BF: ${finalDial} (${data.execution_line || "SIM " + execution_sim})`, "ok");
+      const finalDial = String(data.ussd || previewDial || "").trim();
+      const canDial = /^\*[0-9*#]+#$/.test(finalDial) && !/\bBF\b/i.test(finalDial);
+      if (canDial && window.AndroidBridge && typeof window.AndroidBridge.dialUssd === "function") {
+        window.AndroidBridge.dialUssd(finalDial, execution_sim);
+        toast(`Dialing Quick BF: ${finalDial} (${data.execution_line || "SIM " + execution_sim})`, "ok");
+      } else {
+        toast(`Queued Quick BF: ${finalDial} (${data.execution_line || "SIM " + execution_sim})`, "ok");
+      }
       document.getElementById("qfPhone").value = "";
       updateUssdPreview();
       await loadOverview();

@@ -516,6 +516,13 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         : matchOfferByAmount(amount);
       const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
       const execLine = String(item.execution_line || formatExecutionLine(itemSim)).slice(0, 120);
+      const rawStatus = ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued";
+      const rawChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "action_call_fallback", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot";
+      const ussdResp = item.ussd_response ? String(item.ussd_response).slice(0, 500) : null;
+      const errText = `${item.last_error || ""} ${ussdResp || ""}`.toLowerCase();
+      const unconfirmed = rawChannel === "action_call_fallback" || errText.includes("code=-1") || errText.includes("invalid choice");
+      const validStatus = rawStatus === "fulfilled" && unconfirmed ? "manual_review" : rawStatus;
+      const syncState = validStatus === "failed" ? "failed" : validStatus === "manual_review" ? "pending_sync" : "synced";
       store.orders.unshift({
         id: store.nextOrderId++,
         order_reference: `DEV-${transId}`,
@@ -529,9 +536,10 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
         sim_slot: itemSim,
         ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
-        status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",
-        channel: ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel) ? item.channel : "ussd_single_shot",
-        sync_state: "synced",
+        ussd_response: ussdResp,
+        status: validStatus,
+        channel: rawChannel,
+        sync_state: validStatus === "failed" || validStatus === "manual_review" ? "pending_sync" : "synced",
         execution_line: execLine,
         retry_count: 0,
         last_error: item.last_error || null,
@@ -540,7 +548,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         updated_at: new Date().toISOString()
       });
       synced += 1;
-      logSync(transId, deviceId, "device_to_d1", "synced", `Synced offline SMS order ${transId}`, execLine);
+      logSync(transId, deviceId, "device_to_d1", syncState, `Synced offline SMS order ${transId} (${validStatus})`, execLine);
     } catch {
       failed += 1;
     }
@@ -619,9 +627,20 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
 });
 
 app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
-  const fulfilled = store.orders.filter((o) => o.status === "fulfilled");
+  const eatToday = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  const fulfilled = store.orders.filter((o) => {
+    if (o.status !== "fulfilled") return false;
+    const errText = `${o.last_error || ""} ${o.ussd_response || ""}`.toLowerCase();
+    return o.channel !== "action_call_fallback" && !errText.includes("code=-1") && !errText.includes("invalid choice");
+  });
   const revenue = fulfilled.reduce((acc, o) => acc + Number(o.amount || 0), 0);
   const cost = fulfilled.reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
+  const airtimeUsedToday = fulfilled
+    .filter((o) => {
+      const ts = Date.parse(o.updated_at || o.created_at || "");
+      return Number.isFinite(ts) && new Date(ts + 3 * 3600000).toISOString().slice(0, 10) === eatToday;
+    })
+    .reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
   res.json({
     status: "OK",
     enterprise: store.settings.enterprise_name,
@@ -645,6 +664,7 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
       manual_review: store.orders.filter((o) => o.status === "manual_review").length,
       revenue_kes: revenue,
       agent_cost_kes: cost,
+      airtime_used_today_kes: airtimeUsedToday,
       profit_kes: Math.max(0, revenue - cost),
       synced_count: store.orders.filter((o) => o.sync_state === "synced").length,
       local_pending: store.orders.filter((o) => ["local_only", "pending_sync"].includes(o.sync_state)).length
@@ -805,19 +825,27 @@ app.patch("/api/admin/offers/:id", authenticate, requireAdmin, (req, res) => {
   const offer = store.offers.find((o) => o.id === Number(req.params.id));
   if (!offer) return sendError(res, 404, "Offer not found.");
   const b = req.body || {};
-  const nextPrice = b.price !== undefined ? Number(b.price) : offer.price;
-  const nextAgent = b.agent_kes !== undefined ? Number(b.agent_kes) : offer.agent_kes;
+  const nextPrice = b.agent_price !== undefined ? Number(b.agent_price) : b.bingwa_price_kes !== undefined ? Number(b.bingwa_price_kes) : b.price !== undefined ? Number(b.price) : offer.price;
+  const nextAgent = b.safaricom_price !== undefined ? Number(b.safaricom_price) : b.safaricom_price_kes !== undefined ? Number(b.safaricom_price_kes) : b.agent_kes !== undefined ? Number(b.agent_kes) : offer.agent_kes;
   const nextWindow = ["12am-7pm", "7pm-11pm", "all_day"].includes(b.time_window) ? b.time_window : offer.time_window;
   if (!Number.isFinite(nextPrice) || nextPrice <= 0 || !Number.isFinite(nextAgent) || nextAgent < 0) {
-    return sendError(res, 400, "Invalid price or agent_kes value.");
+    return sendError(res, 400, "Invalid agent_price or safaricom_price value.");
   }
   const dup = store.offers.some((o) => o.id !== offer.id && o.active && o.price === nextPrice && o.time_window === nextWindow);
   if (dup) return sendError(res, 409, "Another active offer already uses this price and time window.");
   if (typeof b.name === "string" && b.name.trim()) offer.name = b.name.trim();
+  offer.agent_price = nextPrice;
+  offer.bingwa_price_kes = nextPrice;
   offer.price = nextPrice;
+  offer.safaricom_price = nextAgent;
+  offer.safaricom_price_kes = nextAgent;
   offer.agent_kes = nextAgent;
   offer.time_window = nextWindow;
-  if (Number(b.sim_slot) === 1 || Number(b.sim_slot) === 2) offer.sim_slot = Number(b.sim_slot);
+  const nextSim = Number(b.sim ?? b.sim_slot);
+  if (nextSim === 1 || nextSim === 2) {
+    offer.sim = nextSim;
+    offer.sim_slot = nextSim;
+  }
   if (typeof b.ussd_code === "string" && b.ussd_code.trim()) offer.ussd_code = normalizeUssdTemplate(b.ussd_code);
   if (typeof b.active === "boolean") offer.active = b.active;
   if (b.retry_limit !== undefined) offer.retry_limit = Math.max(0, Math.min(5, Number(b.retry_limit) || 0));
