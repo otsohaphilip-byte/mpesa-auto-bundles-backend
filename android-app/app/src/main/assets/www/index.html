@@ -335,9 +335,9 @@
     background: var(--glass-subtle); border: 1px solid var(--border-strong);
     font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 8px;
   }
+  .bf-counters-card { margin-bottom: 16px; }
   .bf-counters {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
-    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
   }
   .bf-counter-box {
     background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px;
@@ -345,7 +345,7 @@
   .bf-counter-label { font-size: 11px; color: var(--text-soft); font-weight: 600; }
   .bf-counter-val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .bf-status-actions {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 0;
   }
   .bf-sys-btn {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -695,7 +695,7 @@
       </div>
       <!-- SCREEN 1: HOME (15:14 LAYOUT) -->
       <section id="screen-home">
-        <!-- Top: AIRTIME BALANCE + 2x2 Grid (Done, Failed, Pending, Airtime Used Today) -->
+        <!-- Standalone Widget 1: AIRTIME BALANCE only -->
         <div class="glass panel bf-airtime-card" id="androidAirtimeCards">
           <div class="bf-airtime-top">
             <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; flex:1;">
@@ -708,7 +708,10 @@
               </button>
             </div>
           </div>
+        </div>
 
+        <!-- Standalone Widget 2: Done, Failed, Pending, Airtime Used Today -->
+        <div class="glass panel bf-counters-card" id="homeCountersWidget">
           <div class="bf-counters">
             <div class="bf-counter-box">
               <div class="bf-counter-label">Done</div>
@@ -726,21 +729,6 @@
               <div class="bf-counter-label">Airtime Used Today</div>
               <div class="bf-counter-val mono" style="color:var(--accent-2);" id="homeAirtimeUsedToday">KSh 0</div>
             </div>
-          </div>
-
-          <div class="bf-status-actions">
-            <button type="button" class="bf-sys-btn" id="permStatusBtn">
-              <span>SMS & Call Permissions</span>
-              <span class="bf-sys-state" id="permStatusText">Check</span>
-            </button>
-            <button type="button" class="bf-sys-btn" id="a11yStatusBtn">
-              <span>Accessibility Fallback</span>
-              <span class="bf-sys-state" id="a11yStatusText">Check</span>
-            </button>
-            <button type="button" class="bf-sys-btn" id="resetSmsPathBtn">
-              <span>SMS Listener (Path B)</span>
-              <span class="bf-sys-state" id="smsListenerText">Reset SMS</span>
-            </button>
           </div>
         </div>
 
@@ -932,6 +920,23 @@
             <p class="page-sub">Category margins, daily fulfillment totals, repeat MSISDNs, and reseller approvals.</p>
           </div>
           <span class="sync-readout" id="syncBadge">Online · D1 Synced</span>
+        </div>
+
+        <div class="glass panel" style="margin-bottom:16px;">
+          <div class="bf-status-actions">
+            <button type="button" class="bf-sys-btn" id="permStatusBtn">
+              <span>SMS & Call Permissions</span>
+              <span class="bf-sys-state" id="permStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="a11yStatusBtn">
+              <span>Accessibility Fallback</span>
+              <span class="bf-sys-state" id="a11yStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="resetSmsPathBtn">
+              <span>SMS Listener (Path B)</span>
+              <span class="bf-sys-state" id="smsListenerText">Reset SMS</span>
+            </button>
+          </div>
         </div>
 
         <div class="equal-2">
