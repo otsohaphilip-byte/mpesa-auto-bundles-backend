@@ -8,11 +8,13 @@
  *
  * Safety guarantees:
  * - Never executes migrations 0002, 0008, 0009, or 0010.
- * - Never executes DELETE, DROP TABLE, TRUNCATE, UPDATE offers, or sqlite_sequence resets.
+ * - Never executes DELETE, DROP TABLE, TRUNCATE, UPDATE, REPLACE INTO, or sqlite_sequence resets.
  * - Never writes or alters `history_reset_epoch`.
- * - Records 0001-0010 in `d1_migrations` ONLY AFTER live PRAGMA/table/index verification confirms
- *   every required non-destructive effect for 0001-0007 is present.
- * - Verifies pre-run and post-run row counts match identically across all business tables.
+ * - Never silently skips or mutates `offers.sim_slot` / `offers.sim` or overwrites existing `admin_settings`.
+ * - Records 0001-0010 in `d1_migrations` ONLY AFTER live verification confirms EVERY required
+ *   non-destructive baseline effect for 0001-0010 (including 0006 SIM 1 lock) is already satisfied.
+ * - Verifies pre-run and post-run row counts match identically across all business tables,
+ *   including `dedup_transids`.
  */
 
 const { spawnSync } = require("child_process");
@@ -25,28 +27,55 @@ const DB_NAME = "scanfordzion_db";
 const EXPECTED_DB_ID = "b69f24a9-4379-46df-9499-b4cc8e02353a";
 const APPLY = process.argv.includes("--apply");
 
-const FORBIDDEN_SQL = /\b(DELETE|DROP\s+TABLE|TRUNCATE|UPDATE\s+offers|sqlite_sequence|history_reset_epoch|REPLACE\s+INTO)\b/i;
+const FORBIDDEN_SQL = /\b(DELETE|DROP\s+TABLE|TRUNCATE|UPDATE|sqlite_sequence|history_reset_epoch|REPLACE\s+INTO)\b/i;
 
-const CORE_TABLES = [
-  "admin_settings",
-  "resellers",
-  "reseller_credentials",
+const BUSINESS_TABLES = [
   "offers",
-  "c2b_confirmations",
   "orders",
   "sync_logs",
+  "c2b_confirmations",
   "dedup_keys",
   "dedup_transids"
 ];
 
-const SIM_SETTINGS_DEFAULTS = [
+const CORE_TABLES = [
+  "d1_migrations",
+  "admin_settings",
+  "resellers",
+  "reseller_credentials",
+  ...BUSINESS_TABLES
+];
+
+// Required exact values from 0006_single_sim_lock.sql (SIM 1 / sub-1 / 0181678731).
+const SIM_0006_REQUIRED_SETTINGS = [
   ["active_sim_data", "1"],
   ["active_sim_tunukiwa", "1"],
   ["ussd_execution_line_sim", "1"],
   ["ussd_execution_line_sub_id", "sub-1"],
   ["ussd_execution_line_label", "SIM 1 (0181678731)"],
-  ["dialing_line_phone", "0181678731"],
+  ["dialing_line_phone", "0181678731"]
+];
+
+// Safe INSERT OR IGNORE defaults (never overwrites existing values).
+const SIM_SETTINGS_DEFAULTS = [
+  ...SIM_0006_REQUIRED_SETTINGS,
   ["dialing_msisdn", "0181678731"]
+];
+
+const DEDUP_KEYS_COLUMNS = [
+  "trans_id",
+  "source",
+  "amount",
+  "customer_phone",
+  "first_seen_at",
+  "last_seen_at",
+  "hit_count"
+];
+
+const DEDUP_TRANSIDS_COLUMNS = [
+  "trans_id",
+  "source",
+  "created_at"
 ];
 
 const BASELINE_MIGRATIONS_TO_RECORD = [
@@ -120,6 +149,8 @@ function inspectState() {
   const offersCols = getCols("offers");
   const ordersCols = getCols("orders");
   const syncLogsCols = getCols("sync_logs");
+  const dedupKeysCols = getCols("dedup_keys");
+  const dedupTransCols = getCols("dedup_transids");
   const offersIdxs = getIdxs("offers");
   const ordersIdxs = getIdxs("orders");
   const syncLogsIdxs = getIdxs("sync_logs");
@@ -127,7 +158,7 @@ function inspectState() {
   const dedupTransIdxs = getIdxs("dedup_transids");
 
   const counts = {};
-  for (const tbl of ["offers", "orders", "sync_logs", "c2b_confirmations", "dedup_keys", "dedup_transids"]) {
+  for (const tbl of BUSINESS_TABLES) {
     if (tables.has(tbl)) {
       const r = queryD1(`SELECT COUNT(*) AS cnt FROM ${tbl};`);
       counts[tbl] = Number(r[0]?.cnt ?? 0);
@@ -136,12 +167,25 @@ function inspectState() {
     }
   }
 
-  const resetEpochRows = tables.has("admin_settings")
-    ? queryD1("SELECT value FROM admin_settings WHERE key = 'history_reset_epoch';")
-    : [];
-  const settingKeys = tables.has("admin_settings")
-    ? new Set(queryD1("SELECT key FROM admin_settings;").map((r) => String(r.key || "")))
-    : new Set();
+  const offersSimCol = offersCols.has("sim_slot")
+    ? "sim_slot"
+    : (offersCols.has("sim") ? "sim" : null);
+  let offersNonSim1Count = null;
+  if (tables.has("offers") && offersSimCol) {
+    const r = queryD1(`SELECT COUNT(*) AS cnt FROM offers WHERE ${offersSimCol} != 1 OR ${offersSimCol} IS NULL;`);
+    offersNonSim1Count = Number(r[0]?.cnt ?? 0);
+  }
+
+  const settingsMap = new Map();
+  if (tables.has("admin_settings")) {
+    for (const r of queryD1("SELECT key, value FROM admin_settings;")) {
+      settingsMap.set(String(r.key || ""), String(r.value ?? ""));
+    }
+  }
+  const resetEpoch = settingsMap.has("history_reset_epoch")
+    ? settingsMap.get("history_reset_epoch")
+    : null;
+  const settingKeys = new Set(settingsMap.keys());
 
   const appliedMigrations = tables.has("d1_migrations")
     ? queryD1("SELECT name FROM d1_migrations ORDER BY id;").map((r) => String(r.name || ""))
@@ -152,13 +196,18 @@ function inspectState() {
     offersCols,
     ordersCols,
     syncLogsCols,
+    dedupKeysCols,
+    dedupTransCols,
     offersIdxs,
     ordersIdxs,
     syncLogsIdxs,
     dedupKeysIdxs,
     dedupTransIdxs,
+    offersSimCol,
+    offersNonSim1Count,
     counts,
-    resetEpoch: resetEpochRows.length ? String(resetEpochRows[0].value) : null,
+    resetEpoch,
+    settingsMap,
     settingKeys,
     appliedMigrations
   };
@@ -241,15 +290,51 @@ function buildPlan(s) {
   return { statements, missingChecks };
 }
 
+function findPreWrite0006Blockers(s) {
+  const blockers = [];
+  if (!s.tables.has("offers")) {
+    blockers.push("missing table offers (cannot verify 0006 SIM 1 lock)");
+  } else if (!s.offersSimCol) {
+    blockers.push("offers table has neither sim_slot nor sim column (cannot verify 0006 SIM 1 lock)");
+  } else if (s.offersNonSim1Count === null) {
+    blockers.push("unable to verify offers SIM 1 lock count");
+  } else if (s.offersNonSim1Count > 0) {
+    blockers.push(
+      `0006 SIM 1 lock NOT satisfied: ${s.offersNonSim1Count} offer row(s) have ${s.offersSimCol} != 1 or NULL (refusing to silently update offers or mark 0006 applied)`
+    );
+  }
+
+  // Never overwrite existing admin_settings values silently — fail safely if any existing value differs.
+  for (const [k, expectedVal] of SIM_0006_REQUIRED_SETTINGS) {
+    if (s.settingsMap && s.settingsMap.has(k) && s.settingsMap.get(k) !== expectedVal) {
+      blockers.push(
+        `0006 SIM 1 setting mismatch: admin_settings.${k} is "${s.settingsMap.get(k)}", expected "${expectedVal}" (refusing to overwrite existing setting or mark 0006 applied)`
+      );
+    }
+  }
+  return blockers;
+}
+
 function verifyAllRequiredEffects(s) {
   const failures = [];
   for (const tbl of CORE_TABLES) {
     if (!s.tables.has(tbl)) failures.push(`missing table ${tbl}`);
   }
+  if ((s.counts.offers ?? 0) <= 0) {
+    failures.push("offers table has 0 rows (expected existing production offers; refusing to mark 0002/0008/0009/0010 applied)");
+  }
   if (!s.offersCols.has("retry_limit")) failures.push("missing offers.retry_limit (0003)");
   if (!s.ordersCols.has("execution_line")) failures.push("missing orders.execution_line (0003)");
   if (!s.syncLogsCols.has("execution_line")) failures.push("missing sync_logs.execution_line (0003)");
   if (!s.ordersCols.has("ussd_response")) failures.push("missing orders.ussd_response (0007)");
+
+  for (const col of DEDUP_KEYS_COLUMNS) {
+    if (s.dedupKeysCols && !s.dedupKeysCols.has(col)) failures.push(`missing dedup_keys.${col} (0004)`);
+  }
+  for (const col of DEDUP_TRANSIDS_COLUMNS) {
+    if (s.dedupTransCols && !s.dedupTransCols.has(col)) failures.push(`missing dedup_transids.${col} (0005)`);
+  }
+
   if (!s.ordersIdxs.has("idx_orders_status")) failures.push("missing idx_orders_status (0001)");
   if (!s.ordersIdxs.has("idx_orders_msisdn")) failures.push("missing idx_orders_msisdn (0001)");
   if (!s.ordersIdxs.has("idx_orders_created_at")) failures.push("missing idx_orders_created_at (0001)");
@@ -257,12 +342,41 @@ function verifyAllRequiredEffects(s) {
   if (!s.syncLogsIdxs.has("idx_sync_logs_created_at")) failures.push("missing idx_sync_logs_created_at (0001)");
   if (!s.dedupKeysIdxs.has("idx_dedup_keys_first_seen")) failures.push("missing idx_dedup_keys_first_seen (0004)");
   if (!s.dedupTransIdxs.has("idx_dedup_transids_created_at")) failures.push("missing idx_dedup_transids_created_at (0005)");
-  if (s.offersIdxs.has("idx_offers_active_price_window")) failures.push("legacy unique index idx_offers_active_price_window still present");
-  if (!s.offersIdxs.has("idx_offers_price_window_lookup")) failures.push("missing idx_offers_price_window_lookup");
-  for (const [k] of SIM_SETTINGS_DEFAULTS) {
-    if (!s.settingKeys.has(k)) failures.push(`missing admin_settings.${k}`);
+  if (s.offersIdxs.has("idx_offers_active_price_window")) failures.push("legacy unique index idx_offers_active_price_window still present (0008-0010)");
+  if (!s.offersIdxs.has("idx_offers_price_window_lookup")) failures.push("missing idx_offers_price_window_lookup (0008-0010)");
+
+  // Strict 0006 verification: exact values on all 6 SIM 1 admin_settings + all offers locked to SIM 1.
+  for (const [k, expectedVal] of SIM_0006_REQUIRED_SETTINGS) {
+    if (!s.settingsMap || !s.settingsMap.has(k)) {
+      failures.push(`missing admin_settings.${k} (0006)`);
+    } else if (s.settingsMap.get(k) !== expectedVal) {
+      failures.push(`admin_settings.${k} is "${s.settingsMap.get(k)}", expected "${expectedVal}" (0006)`);
+    }
   }
+  if (!s.settingKeys.has("dialing_msisdn")) {
+    failures.push("missing admin_settings.dialing_msisdn");
+  }
+  if (!s.offersSimCol) {
+    failures.push("offers table missing sim_slot/sim column (0006)");
+  } else if (s.offersNonSim1Count === null || s.offersNonSim1Count > 0) {
+    failures.push(`offers has ${s.offersNonSim1Count} row(s) with ${s.offersSimCol} != 1 or NULL (0006)`);
+  }
+
   return failures;
+}
+
+function verifyRowCounts(beforeCounts, afterCounts) {
+  const mismatches = [];
+  for (const tbl of BUSINESS_TABLES) {
+    const beforeVal = beforeCounts[tbl];
+    const afterVal = afterCounts[tbl];
+    // If dedup_transids did not exist before, it must be created empty (0 rows).
+    const expected = (tbl === "dedup_transids" && beforeVal === null) ? 0 : beforeVal;
+    if (afterVal !== expected) {
+      mismatches.push(`${tbl}: before=${beforeVal}, expected=${expected}, after=${afterVal}`);
+    }
+  }
+  return mismatches;
 }
 
 function takeBackup() {
@@ -289,8 +403,14 @@ function main() {
 
   const before = inspectState();
   console.log("Pre-check row counts:", before.counts);
+  console.log("Pre-check offers SIM col:", before.offersSimCol, "non-SIM-1 count:", before.offersNonSim1Count);
   console.log("Pre-check d1_migrations:", before.appliedMigrations);
   console.log("Pre-check history_reset_epoch:", before.resetEpoch);
+
+  const blockers0006 = findPreWrite0006Blockers(before);
+  if (blockers0006.length > 0) {
+    console.error("0006 SIM 1 BLOCKERS DETECTED:\n- " + blockers0006.join("\n- "));
+  }
 
   const plan = buildPlan(before);
   console.log("Missing non-destructive effects:", plan.missingChecks);
@@ -298,8 +418,17 @@ function main() {
   for (const stmt of plan.statements) console.log("  SQL:", stmt);
 
   if (!APPLY) {
-    console.log("\nDry-run complete. No writes performed. Re-run with --apply after review.");
+    const preFailures = verifyAllRequiredEffects(before);
+    console.log("Dry-run baseline failures before apply:", preFailures.length);
+    for (const f of preFailures) console.log("  PENDING/BLOCKED:", f);
+    console.log("\nDry-run complete. No writes performed. Re-run with --apply only when no 0006 blockers remain.");
     return;
+  }
+
+  if (blockers0006.length > 0) {
+    throw new Error(
+      `ABORTED BEFORE ANY WRITE — 0006 SIM 1 requirements are not already satisfied:\n- ${blockers0006.join("\n- ")}`
+    );
   }
 
   takeBackup();
@@ -316,10 +445,11 @@ function main() {
     );
   }
 
-  for (const tbl of ["offers", "orders", "sync_logs", "c2b_confirmations", "dedup_keys"]) {
-    if (before.counts[tbl] !== afterSchema.counts[tbl]) {
-      throw new Error(`ABORTED: Row count changed on ${tbl}: before=${before.counts[tbl]}, after=${afterSchema.counts[tbl]}`);
-    }
+  const countMismatches = verifyRowCounts(before.counts, afterSchema.counts);
+  if (countMismatches.length > 0) {
+    throw new Error(
+      `ABORTED BEFORE RECORDING d1_migrations — row count changed:\n- ${countMismatches.join("\n- ")}`
+    );
   }
   if (before.resetEpoch !== afterSchema.resetEpoch) {
     throw new Error(`ABORTED: history_reset_epoch changed: before=${before.resetEpoch}, after=${afterSchema.resetEpoch}`);
@@ -336,4 +466,19 @@ function main() {
   console.log("=== Pending migrations check ===\n" + redact(list.stdout || list.stderr).trim());
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  FORBIDDEN_SQL,
+  BUSINESS_TABLES,
+  CORE_TABLES,
+  SIM_0006_REQUIRED_SETTINGS,
+  SIM_SETTINGS_DEFAULTS,
+  BASELINE_MIGRATIONS_TO_RECORD,
+  buildPlan,
+  findPreWrite0006Blockers,
+  verifyAllRequiredEffects,
+  verifyRowCounts
+};
