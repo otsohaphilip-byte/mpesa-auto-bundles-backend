@@ -501,7 +501,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         continue;
       }
       const msisdn = normalizePhone(item.customer_phone);
-      const amount = Number(item.amount || 0);
+      const amount = Number(item.amount || item.bingwa_price_kes || 0);
       if (!Number.isFinite(amount) || amount <= 0) { failed += 1; continue; }
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
@@ -518,7 +518,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         customer_phone: msisdn,
         customer_name: item.customer_name || null,
         amount,
-        agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
+        agent_kes: matched ? matched.agent_kes : Number(item.safaricom_price_kes ?? item.agent_kes ?? 0),
         sim_slot: itemSim,
         ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
         status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",

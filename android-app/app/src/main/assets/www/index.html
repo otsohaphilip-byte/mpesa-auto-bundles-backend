@@ -1318,11 +1318,11 @@
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label for="eoPrice">Customer / Safaricom price (KSh)</label>
+          <label for="eoPrice">Agent Price (KSh — SMS match)</label>
           <input id="eoPrice" class="input mono" type="number" min="1" step="0.01" required>
         </div>
         <div class="field">
-          <label for="eoAgent">Agent cost (agent_kes)</label>
+          <label for="eoAgent">Safaricom Price (KSh — buy cost)</label>
           <input id="eoAgent" class="input mono" type="number" min="0" step="0.01" required>
         </div>
         <div class="field">
@@ -2308,12 +2308,12 @@
 
           <div class="offer-strip">
             <div class="offer-cell">
-              <div class="offer-cell-label">Agent KES</div>
+              <div class="offer-cell-label">Safaricom Price</div>
               <div class="offer-cell-val mono">KSh ${fmtNum(o.agent_kes)}</div>
               <div class="offer-cell-sub">Buy cost</div>
             </div>
             <div class="offer-cell">
-              <div class="offer-cell-label">Customer Price</div>
+              <div class="offer-cell-label">Agent Price</div>
               <div class="offer-cell-val mono">KSh ${fmtNum(o.price)}</div>
               <div class="offer-cell-sub ${margin >= 0 ? "st-ok" : "st-danger"} mono">+${fmtNum(margin)} margin</div>
             </div>
@@ -3059,7 +3059,7 @@
   });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
-    const header = ["TransID", "CustomerMSISDN", "Offer", "ExecutionLine", "Amount_KES", "Agent_KES", "Channel", "Status", "SyncState"];
+    const header = ["TransID", "CustomerMSISDN", "Offer", "ExecutionLine", "Agent_Price_KES", "Safaricom_Price_KES", "Channel", "Status", "SyncState"];
     const lines = state.orders.map((o) =>
       [o.trans_id || o.order_reference, o.customer_phone, o.offer_name, o.execution_line || ("SIM " + (o.sim_slot || 1)), o.amount, o.agent_kes, o.channel, o.status, o.sync_state]
         .map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")

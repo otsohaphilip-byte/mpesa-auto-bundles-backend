@@ -709,6 +709,8 @@ async function getDarajaAccessToken(env) {
   return data.access_token;
 }
 
+// Matches incoming M-Pesa SMS/C2B payment against offers.price (AGENT PRICE).
+// offers.agent_kes stores SAFARICOM PRICE (buy cost / airtime deducted).
 async function matchOfferByAmount(env, amount) {
   const activeWindow = getCurrentEatWindow();
   const row = await env.DB.prepare(
@@ -1135,7 +1137,7 @@ async function handleApi(request, env, url) {
           continue;
         }
         const msisdn = normalizePhone(item.customer_phone);
-        const amount = Number(item.amount || 0);
+        const amount = Number(item.amount || item.bingwa_price_kes || 0);
         if (!Number.isFinite(amount) || amount <= 0) {
           failed += 1;
           continue;
@@ -1173,7 +1175,7 @@ async function handleApi(request, env, url) {
             msisdn,
             item.customer_name ? String(item.customer_name).slice(0, 120) : null,
             amount,
-            matched ? matched.agent_kes : Number(item.agent_kes || 0),
+            matched ? matched.agent_kes : Number(item.safaricom_price_kes ?? item.agent_kes ?? 0),
             itemSim,
             item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
             validStatus,
