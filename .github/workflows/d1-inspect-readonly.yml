@@ -48,7 +48,7 @@ jobs:
             console.log("Target verified:", { binding: db.binding, database_name: db.database_name, database_id: db.database_id });
           '
 
-      - name: Run strictly read-only D1 inspection queries
+      - name: Run strictly read-only D1 comparison against migrations 0001-0011
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -57,56 +57,84 @@ jobs:
           node <<'EOF'
           const { spawnSync } = require("child_process");
           const fs = require("fs");
+          const path = require("path");
 
           const WRANGLER_VERSION = process.env.WRANGLER_VERSION || "3.114.17";
           const DB_NAME = process.env.D1_DATABASE_NAME || "scanfordzion_db";
           const SUMMARY_FILE = process.env.GITHUB_STEP_SUMMARY;
 
-          // Strictly read-only SQL queries. No customer phone numbers, M-Pesa TransIDs, or credentials.
+          // Strictly read-only SQL queries.
+          // ZERO customer phone numbers, M-Pesa TransIDs, or credentials/secrets retrieved.
           const QUERIES = [
             {
-              title: "1. Complete d1_migrations History",
+              key: "d1_migrations",
+              title: "1. Actual Production d1_migrations History",
               sql: "SELECT id, name, applied_at FROM d1_migrations ORDER BY id;"
             },
             {
-              title: "2a. PRAGMA table_info(offers)",
+              key: "offers_schema",
+              title: "2. PRAGMA table_info(offers)",
               sql: "PRAGMA table_info(offers);"
             },
             {
-              title: "2b. PRAGMA table_info(orders)",
+              key: "orders_schema",
+              title: "3. PRAGMA table_info(orders)",
               sql: "PRAGMA table_info(orders);"
             },
             {
-              title: "3. PRAGMA index_list(offers)",
+              key: "offers_indexes",
+              title: "4a. PRAGMA index_list(offers)",
               sql: "PRAGMA index_list(offers);"
             },
             {
-              title: "4a. Row Count: offers",
+              key: "orders_indexes",
+              title: "4b. PRAGMA index_list(orders)",
+              sql: "PRAGMA index_list(orders);"
+            },
+            {
+              key: "index_ddl",
+              title: "4c. Index Definitions on offers & orders (sqlite_master)",
+              sql: "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('offers', 'orders') ORDER BY tbl_name, name;"
+            },
+            {
+              key: "offers_rows",
+              title: "5. All Existing Production Offers (IDs, codes, names, prices, USSD templates)",
+              sql: "SELECT * FROM offers ORDER BY category, id;"
+            },
+            {
+              key: "count_offers",
+              title: "6a. Row Count: offers",
               sql: "SELECT 'offers' AS table_name, COUNT(*) AS row_count FROM offers;"
             },
             {
-              title: "4b. Row Count: orders",
+              key: "count_orders",
+              title: "6b. Row Count: orders",
               sql: "SELECT 'orders' AS table_name, COUNT(*) AS row_count FROM orders;"
             },
             {
-              title: "4c. Row Count: sync_logs",
+              key: "count_sync_logs",
+              title: "6c. Row Count: sync_logs",
               sql: "SELECT 'sync_logs' AS table_name, COUNT(*) AS row_count FROM sync_logs;"
             },
             {
-              title: "4d. Row Count: c2b_confirmations",
+              key: "count_c2b",
+              title: "6d. Row Count: c2b_confirmations",
               sql: "SELECT 'c2b_confirmations' AS table_name, COUNT(*) AS row_count FROM c2b_confirmations;"
             },
             {
-              title: "4e. Row Count: dedup_keys",
+              key: "count_dedup_keys",
+              title: "6e. Row Count: dedup_keys",
               sql: "SELECT 'dedup_keys' AS table_name, COUNT(*) AS row_count FROM dedup_keys;"
             },
             {
-              title: "5. history_reset_epoch Setting",
-              sql: "SELECT key, value, updated_at FROM admin_settings WHERE key = 'history_reset_epoch';"
+              key: "count_dedup_transids",
+              title: "6f. Row Count: dedup_transids",
+              sql: "SELECT 'dedup_transids' AS table_name, COUNT(*) AS row_count FROM dedup_transids;"
             },
             {
-              title: "6. Current Offers (ID, code, name, category, USSD code)",
-              sql: "SELECT id, code, name, category, ussd_code FROM offers ORDER BY category, id;"
+              key: "history_reset_epoch",
+              title: "7. history_reset_epoch Setting",
+              sql: "SELECT key, value, updated_at FROM admin_settings WHERE key = 'history_reset_epoch';"
             }
           ];
 
@@ -135,15 +163,35 @@ jobs:
             return `${header}\n${sep}\n${body}\n`;
           }
 
+          function parseSqlOffers(sqlText) {
+            const re = /\('([^']+)',\s*'([^']+)',\s*'([^']+)',\s*([0-9.]+),\s*([0-9.]+),\s*'([^']+)',\s*'([^']+)',\s*(\d+),\s*'([^']+)'/g;
+            const list = [];
+            let m;
+            while ((m = re.exec(sqlText)) !== null) {
+              list.push({
+                code: m[1],
+                name: m[2],
+                category: m[3],
+                price: Number(m[4]),
+                agent_kes: Number(m[5]),
+                ussd_code: m[6],
+                time_window: m[7],
+                sim_slot: Number(m[8]),
+                validity: m[9]
+              });
+            }
+            return list;
+          }
+
+          const resultsMap = {};
           const out = [
-            "# Read-Only Production D1 Inspection",
+            "# Read-Only Production D1 Comparison (`scanfordzion_db`)",
             `- **Database:** \`${DB_NAME}\` (\`${process.env.D1_DATABASE_ID}\`)`,
             `- **Wrangler:** \`${WRANGLER_VERSION}\``,
-            `- **Mode:** Strictly read-only (\`SELECT\` / \`PRAGMA\` only; no migrations applied; no deploy)`,
+            `- **Mode:** Strictly read-only (\`SELECT\` / \`PRAGMA\` only; no migrations applied or marked; no deploy; no data modified)`,
             ""
           ];
 
-          // Also list pending migrations (read-only) for side-by-side comparison with d1_migrations.
           const listRes = spawnSync(
             "npx",
             ["--yes", `wrangler@${WRANGLER_VERSION}`, "d1", "migrations", "list", DB_NAME, "--remote", "--config", "wrangler.jsonc"],
@@ -175,22 +223,101 @@ jobs:
               out.push(errMsg || "(no error output)");
               out.push("```");
               out.push("");
+              resultsMap[q.key] = null;
               continue;
             }
             try {
               const parsed = JSON.parse(res.stdout);
               const first = Array.isArray(parsed) ? parsed[0] : parsed;
               const rows = (first && Array.isArray(first.results)) ? first.results : [];
+              resultsMap[q.key] = rows;
               out.push(toMarkdownTable(rows));
-              if (rows.length > 0) {
-                console.log(q.title, "-> rows:", rows.length);
-              }
             } catch (parseErr) {
+              resultsMap[q.key] = null;
               out.push("```text");
               out.push(redact(res.stdout || String(parseErr)).trim());
               out.push("```");
             }
             out.push("");
+          }
+
+          // 8. Automated read-only comparison against migrations 0001-0011 (especially 0008-0010)
+          out.push("## 8. Automated Comparison Against Migrations `0001`-`0011`");
+          const localMigrations = fs.readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort();
+          const appliedSet = new Set((resultsMap.d1_migrations || []).map((r) => String(r.name || "").trim()));
+          const offersCols = new Set((resultsMap.offers_schema || []).map((r) => String(r.name || "").toLowerCase()));
+          const ordersCols = new Set((resultsMap.orders_schema || []).map((r) => String(r.name || "").toLowerCase()));
+          const offersIdx = new Set((resultsMap.offers_indexes || []).map((r) => String(r.name || "").toLowerCase()));
+
+          out.push("### 8a. Migration Status (Local vs `d1_migrations`)");
+          out.push(toMarkdownTable(localMigrations.map((name) => ({
+            migration: name,
+            recorded_in_d1: appliedSet.has(name) ? "YES" : "NO (PENDING)"
+          }))));
+
+          out.push("### 8b. Schema Effects Check");
+          const schemaChecks = [
+            { check: "offers uses price/agent_kes/sim_slot (0001/0008-0010 schema)", present: offersCols.has("price") && offersCols.has("agent_kes") && offersCols.has("sim_slot") ? "YES" : "NO" },
+            { check: "offers uses agent_price/safaricom_price/sim (Worker ensureCoreTables schema)", present: offersCols.has("agent_price") && offersCols.has("safaricom_price") && offersCols.has("sim") ? "YES" : "NO" },
+            { check: "offers.retry_limit column (0003)", present: offersCols.has("retry_limit") ? "YES" : "NO" },
+            { check: "orders.execution_line column (0003)", present: ordersCols.has("execution_line") ? "YES" : "NO" },
+            { check: "orders.ussd_response column (0007)", present: ordersCols.has("ussd_response") ? "YES" : "NO" },
+            { check: "index idx_offers_active_price_window (0001, dropped in 0008-0010)", present: offersIdx.has("idx_offers_active_price_window") ? "PRESENT" : "ABSENT" },
+            { check: "index idx_offers_price_window_lookup (created in 0008-0010)", present: offersIdx.has("idx_offers_price_window_lookup") ? "PRESENT" : "ABSENT" },
+            { check: "dedup_keys table (0004)", present: resultsMap.count_dedup_keys !== null ? "PRESENT" : "MISSING/ERROR" },
+            { check: "dedup_transids table (0005)", present: resultsMap.count_dedup_transids !== null ? "PRESENT" : "MISSING/ERROR" },
+            { check: "history_reset_epoch setting (0008/0009)", present: (resultsMap.history_reset_epoch || []).length > 0 ? String(resultsMap.history_reset_epoch[0].value) : "ABSENT" }
+          ];
+          out.push(toMarkdownTable(schemaChecks));
+
+          out.push("### 8c. Live Production Offers vs `0010_replace_exact_31_offers.sql` (31 Intended Offers)");
+          const expectedSqlPath = path.join("migrations", "0010_replace_exact_31_offers.sql");
+          if (fs.existsSync(expectedSqlPath) && Array.isArray(resultsMap.offers_rows)) {
+            const expectedOffers = parseSqlOffers(fs.readFileSync(expectedSqlPath, "utf8"));
+            const liveByCode = new Map(resultsMap.offers_rows.map((r) => [String(r.code || "").trim(), r]));
+            const expectedByCode = new Map(expectedOffers.map((o) => [o.code, o]));
+            let exactMatches = 0;
+            const diffs = [];
+
+            for (const exp of expectedOffers) {
+              const live = liveByCode.get(exp.code);
+              if (!live) {
+                diffs.push({ code: exp.code, issue: "MISSING_IN_LIVE", expected: `${exp.name} | ${exp.price}/${exp.agent_kes} | ${exp.ussd_code}`, live: "_missing_" });
+                continue;
+              }
+              const livePrice = Number(live.price ?? live.agent_price ?? live.bingwa_price_kes);
+              const liveCost = Number(live.agent_kes ?? live.safaricom_price ?? live.safaricom_price_kes);
+              const liveName = String(live.name || "").trim();
+              const liveCat = String(live.category || "").trim().toLowerCase();
+              const liveUssd = String(live.ussd_code || "").trim();
+              const mismatches = [];
+              if (liveName !== exp.name) mismatches.push(`name("${liveName}"!="${exp.name}")`);
+              if (liveCat !== exp.category) mismatches.push(`cat("${liveCat}"!="${exp.category}")`);
+              if (livePrice !== exp.price) mismatches.push(`price(${livePrice}!=${exp.price})`);
+              if (liveCost !== exp.agent_kes) mismatches.push(`cost(${liveCost}!=${exp.agent_kes})`);
+              if (liveUssd !== exp.ussd_code) mismatches.push(`ussd("${liveUssd}"!="${exp.ussd_code}")`);
+              if (mismatches.length === 0) {
+                exactMatches += 1;
+              } else {
+                diffs.push({ code: exp.code, issue: mismatches.join(", "), expected: `${exp.name} | ${exp.price}/${exp.agent_kes} | ${exp.ussd_code}`, live: `${liveName} | ${livePrice}/${liveCost} | ${liveUssd}` });
+              }
+            }
+
+            const extras = resultsMap.offers_rows.filter((r) => !expectedByCode.has(String(r.code || "").trim()));
+            for (const ex of extras) {
+              diffs.push({ code: String(ex.code || ""), issue: "EXTRA_IN_LIVE", expected: "_not in 0010_", live: `${ex.name} | ${ex.price ?? ex.agent_price}/${ex.agent_kes ?? ex.safaricom_price} | ${ex.ussd_code}` });
+            }
+
+            out.push(`- **Live offer count:** \`${resultsMap.offers_rows.length}\``);
+            out.push(`- **Expected 0008/0009/0010 offer count:** \`${expectedOffers.length}\``);
+            out.push(`- **Exact matches (code, name, category, price, cost, USSD):** \`${exactMatches}/${expectedOffers.length}\``);
+            out.push(`- **Differences found:** \`${diffs.length}\``);
+            out.push("");
+            if (diffs.length > 0) {
+              out.push(toMarkdownTable(diffs));
+            }
+          } else {
+            out.push("_Unable to compute automated diff (missing offers_rows or 0010 SQL file)._\n");
           }
 
           const summary = out.join("\n");
