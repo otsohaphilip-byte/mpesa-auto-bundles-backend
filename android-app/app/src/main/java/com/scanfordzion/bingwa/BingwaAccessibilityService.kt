@@ -30,8 +30,8 @@ class BingwaAccessibilityService : AccessibilityService() {
             else -> eventText
         }.take(600)
 
-        Log.i("BingwaA11yFallback", "Captured USSD dialog for ${next.first}: ${next.second} -> $dialogText")
-        fallbackListener?.invoke(next.first, next.second, dialogText)
+        Log.i("BingwaA11yFallback", "Captured USSD dialog for ${next.transId}: ${next.ussdCode} (phone=${next.customerPhone ?: "-"}) -> $dialogText")
+        fallbackListener?.invoke(next.transId, next.ussdCode, dialogText)
     }
 
     private fun collectNodeText(node: AccessibilityNodeInfo?): String {
@@ -53,13 +53,19 @@ class BingwaAccessibilityService : AccessibilityService() {
         Log.w("BingwaA11yFallback", "Accessibility fallback interrupted")
     }
 
+    data class FallbackRequest(
+        val transId: String,
+        val ussdCode: String,
+        val customerPhone: String? = null
+    )
+
     companion object {
-        private val fallbackQueue = ConcurrentLinkedQueue<Pair<String, String>>()
+        private val fallbackQueue = ConcurrentLinkedQueue<FallbackRequest>()
         @Volatile
         var fallbackListener: ((transId: String, ussdCode: String, dialogText: String) -> Unit)? = null
 
-        fun enqueueFallbackDialog(transId: String, ussdCode: String) {
-            fallbackQueue.offer(transId to ussdCode)
+        fun enqueueFallbackDialog(transId: String, ussdCode: String, customerPhone: String? = null) {
+            fallbackQueue.offer(FallbackRequest(transId, ussdCode, customerPhone))
         }
 
         fun clearFallbackQueue() {

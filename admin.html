@@ -1730,13 +1730,10 @@
     return "";
   }
 
-  function expandUssdLocal(template, phoneRaw) {
-    const normalized = normalizeLocalMsisdn(phoneRaw);
-    const fallback = String(phoneRaw || "").replace(/\D/g, "") || "0712345678";
-    const local = normalized || fallback;
+  function expandUssdLocal(template) {
     return String(template || "*180*5*2*BF*1*1#")
-      .replaceAll("{PHONE}", local)
-      .replace(/\bBF\b/g, local);
+      .trim()
+      .replaceAll("{PHONE}", "BF");
   }
 
   function extractNumericBalance(raw) {
@@ -1814,7 +1811,7 @@
       dialing: "Dialing",
       fulfilled: "Fulfilled",
       failed: "Failed",
-      manual_review: "Manual review",
+      manual_review: "Needs Review",
       synced: "Synced (D1)",
       pending_sync: "Pending sync",
       local_only: "Local only",
@@ -2218,7 +2215,7 @@
         <td>${esc(o.offer_name)}${o.execution_line ? `<div class="muted mono" style="font-size:11px;">${esc(o.execution_line)}</div>` : ""}</td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
-        <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
+        <td class="${o.status === "failed" ? "st-danger" : (o.status === "manual_review" ? "st-warn" : statusClass(o.sync_state))}">${esc(o.status === "failed" ? "Failed" : (o.status === "manual_review" ? "Needs Review" : statusLabel(o.sync_state)))}</td>
       </tr>
     `).join("");
   }
@@ -2238,7 +2235,7 @@
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="muted">${esc(statusLabel(o.channel))}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
-        <td class="${statusClass(o.sync_state)}">${esc(statusLabel(o.sync_state))}</td>
+        <td class="${o.status === "failed" ? "st-danger" : (o.status === "manual_review" ? "st-warn" : statusClass(o.sync_state))}">${esc(o.status === "failed" ? "Failed" : (o.status === "manual_review" ? "Needs Review" : statusLabel(o.sync_state)))}</td>
         <td class="right">
           ${["failed", "manual_review"].includes(o.status)
             ? `<button class="btn btn-secondary btn-sm" data-retry-id="${Number(o.id)}">Retry</button>`
@@ -2844,7 +2841,7 @@
     }
     const transId = String(data?.trans_id || "").trim().toUpperCase();
     const pending = pendingQuickOrders.get(transId);
-    const nextStatus = ["dialing", "fulfilled", "failed"].includes(data?.status) ? data.status : "failed";
+    const nextStatus = ["dialing", "fulfilled", "manual_review", "failed"].includes(data?.status) ? data.status : "manual_review";
     const nextChannel = ["ussd_single_shot", "accessibility_fallback"].includes(data?.channel)
       ? data.channel
       : "ussd_single_shot";
@@ -2858,6 +2855,9 @@
       setQuickStatus(data?.message || `USSD dialog detected — Accessibility fallback active (${execLine})`, "warn");
     } else if (nextStatus === "fulfilled") {
       setQuickStatus(data?.message || `Fulfilled ${transId} via ${execLine}`, "ok");
+      pendingQuickOrders.delete(transId);
+    } else if (nextStatus === "manual_review") {
+      setQuickStatus(data?.message || `Needs Review ${transId}: awaiting carrier confirmation (${execLine})`, "warn");
       pendingQuickOrders.delete(transId);
     } else {
       setQuickStatus(`Failed ${transId}: ${data?.message || "USSD failed"}`, "error");
@@ -2874,7 +2874,7 @@
             sim_slot: nextSim,
             execution_line: execLine,
             ussd_response: rawResp,
-            last_error: nextStatus === "failed" ? String(data?.message || "USSD dispatch failed") : null,
+            last_error: nextStatus === "fulfilled" ? null : String(data?.message || rawResp || "Unconfirmed or failed USSD session"),
             device_id: "android-bridge"
           })
         });

@@ -95,17 +95,17 @@ object BingwaOffersCatalog {
         }
     }
 
-    /** Expands `{PHONE}` or `BF` placeholders into local `07.../01...` format without altering template. */
-    fun expandUssd(template: String, msisdn: String): String {
-        val local = normalizeKenyanPhone(msisdn)
-        return template
-            .replace("{PHONE}", local)
-            .replace(Regex("""\bBF\b"""), local)
-            .replace(Regex("""254([17]\d{8})"""), "0$1")
+    /**
+     * Preserves `ussd_template` verbatim (including every `*`, `#`, `BF`, and `.`).
+     * Never substitutes the customer MSISDN into `BF` — pass customer MSISDN separately
+     * to prompt/flow steps only when required.
+     */
+    fun expandUssd(template: String, @Suppress("UNUSED_PARAMETER") msisdn: String = ""): String {
+        return template.trim().replace("{PHONE}", "BF")
     }
 
-    /** Normalizes any USSD code (even pre-expanded C2B strings) to dial local `07.../01...` numbers. */
-    fun normalizeUssdForDial(ussd: String, msisdn: String): String {
-        return expandUssd(ussd.trim(), msisdn)
+    /** Preserves exact USSD template characters (`*`, `#`, `BF`, `.`) for dialing without rewriting `BF`. */
+    fun normalizeUssdForDial(ussd: String, @Suppress("UNUSED_PARAMETER") msisdn: String = ""): String {
+        return ussd.trim().replace("{PHONE}", "BF")
     }
 }

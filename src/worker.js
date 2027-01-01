@@ -296,11 +296,64 @@ function normalizeUssdTemplate(template) {
   return String(template || "*180*5*2*BF*1*1#").trim().replaceAll("{PHONE}", "BF");
 }
 
-function expandUssd(template, msisdn) {
-  const local = formatLocalPhone(msisdn);
-  return String(template || "*180*5*2*BF*1*1#")
-    .replaceAll("{PHONE}", local)
-    .replace(/\bBF\b/g, local);
+function expandUssd(template, _msisdn) {
+  return normalizeUssdTemplate(template);
+}
+
+const USSD_ERROR_PATTERNS = [
+  "invalid choice",
+  "invalid option",
+  "invalid input",
+  "invalid number",
+  "invalid code",
+  "invalid msisdn",
+  "incorrect",
+  "unknown application",
+  "connection problem",
+  "mmi code",
+  "not allowed",
+  "not registered",
+  "unsuccessful",
+  "unable to process",
+  "cannot process",
+  "service unavailable",
+  "insufficient",
+  "not enough",
+  "try again",
+  "failed",
+  "error",
+  "blocked",
+  "suspended",
+  "expired",
+  "cancelled",
+  "canceled"
+];
+
+const USSD_UNCONFIRMED_PATTERNS = [
+  "silent code=",
+  "call launched",
+  "visible sim ",
+  "enter phone",
+  "enter number",
+  "enter msisdn",
+  "enter amount",
+  "reply with",
+  "select option",
+  "choose an option",
+  "no confirmation"
+];
+
+function enforceUssdFulfillmentGuard(requestedStatus, ussdResponse, lastError) {
+  if (requestedStatus !== "fulfilled") return requestedStatus;
+  const resp = String(ussdResponse || "").trim();
+  const err = String(lastError || "").trim();
+  if (!resp && err) return "failed";
+  if (!resp) return "manual_review";
+  const lower = `${resp}\n${err}`.toLowerCase();
+  if (USSD_ERROR_PATTERNS.some((p) => lower.includes(p))) return "failed";
+  if (USSD_UNCONFIRMED_PATTERNS.some((p) => lower.includes(p))) return "manual_review";
+  if (/^\s*1[.)]\s+\S+/m.test(resp)) return "manual_review";
+  return "fulfilled";
 }
 
 function formatOfferExportRow(row) {
@@ -1180,7 +1233,7 @@ async function handleApi(request, env, url) {
           ? await env.DB.prepare("SELECT * FROM offers WHERE id = ? LIMIT 1").bind(Number(item.offer_id)).first()
           : await matchOfferByAmount(env, amount);
 
-        const validStatus = ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status)
+        const rawStatus = ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status)
           ? item.status
           : "queued";
         const validChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(item.channel)
@@ -1191,9 +1244,10 @@ async function handleApi(request, env, url) {
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
         const ussdResponse = item.ussd_response ? String(item.ussd_response).slice(0, 600) : null;
+        const validStatus = enforceUssdFulfillmentGuard(rawStatus, ussdResponse, item.last_error);
         const lastError = validStatus === "fulfilled"
           ? null
-          : (item.last_error ? String(item.last_error).slice(0, 300) : null);
+          : (item.last_error ? String(item.last_error).slice(0, 300) : (ussdResponse ? ussdResponse.slice(0, 300) : null));
 
         const res = await env.DB.prepare(
           `INSERT OR IGNORE INTO orders
@@ -1694,21 +1748,24 @@ async function handleApi(request, env, url) {
     const nextUssdResponse = typeof body.ussd_response === "string" && body.ussd_response.trim()
       ? body.ussd_response.trim().slice(0, 600)
       : existing.ussd_response;
-    const nextErr = nextStatus === "fulfilled"
+    const rawErr = body.last_error !== undefined ? (body.last_error ? String(body.last_error).slice(0, 300) : null) : existing.last_error;
+    const guardedStatus = enforceUssdFulfillmentGuard(nextStatus, nextUssdResponse, rawErr);
+    const nextErr = guardedStatus === "fulfilled"
       ? null
-      : (body.last_error !== undefined ? (body.last_error ? String(body.last_error).slice(0, 300) : null) : existing.last_error);
+      : (rawErr || (nextUssdResponse ? nextUssdResponse.slice(0, 300) : null));
+    const nextSyncState = guardedStatus === "fulfilled" ? "synced" : "pending_sync";
     await env.DB.prepare(
-      "UPDATE orders SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, ussd_response = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?"
+      "UPDATE orders SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, ussd_response = ?, last_error = ?, sync_state = ?, updated_at = datetime('now') WHERE id = ?"
     )
-      .bind(nextStatus, nextChannel, nextSim, nextExecLine, nextUssdResponse, nextErr, id)
+      .bind(guardedStatus, nextChannel, nextSim, nextExecLine, nextUssdResponse, nextErr, nextSyncState, id)
       .run();
     await logSyncEvent(env, {
       transId: existing.trans_id,
       deviceId: String(body.device_id || "admin-console").slice(0, 80),
       direction: "admin_action",
-      syncState: "synced",
+      syncState: guardedStatus === "failed" ? "failed" : (guardedStatus === "manual_review" ? "pending_sync" : "synced"),
       executionLine: nextExecLine,
-      message: `Dispatch ${existing.trans_id} [SIM ${nextSim}] -> ${nextStatus} (${nextChannel})${nextUssdResponse ? ` | ${nextUssdResponse.slice(0, 120)}` : ""}${nextErr ? `: ${nextErr}` : ""}`
+      message: `Dispatch ${existing.trans_id} [SIM ${nextSim}] -> ${guardedStatus} (${nextChannel})${nextUssdResponse ? ` | ${nextUssdResponse.slice(0, 120)}` : ""}${nextErr ? `: ${nextErr}` : ""}`
     });
     const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(id).first();
     return jsonResponse(request, env, { status: "OK", order: updated });

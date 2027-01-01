@@ -471,13 +471,31 @@ class BingwaForegroundService : Service() {
                 simSlot = simSlot,
                 allowAccessibilityFallback = true,
                 allowCallFallback = false,
+                customerPhone = phone,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
-                        val msg = responseText.ifBlank { "Sent ($channel)" }
+                        val msg = responseText.ifBlank { "No confirmation received" }
+                        val outcome = UssdResponseClassifier.classify(msg)
+                        if (outcome != "fulfilled") {
+                            db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, msg, outcome)
+                            AutomationState.recordTestLog(
+                                applicationContext,
+                                "TEST REVIEW · ${offer.name} ($executionLine)\nDialed: $dialed\nMMI: $msg"
+                            )
+                            return
+                        }
                         db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, msg, "ok")
                         AutomationState.recordTestLog(
                             applicationContext,
                             "TEST OK · ${offer.name} ($executionLine)\nDialed: $dialed\nMMI: $msg"
+                        )
+                    }
+
+                    override fun onNeedsReview(transId: String, responseText: String, channel: String, executionLine: String) {
+                        db.recordTestUssdLog(offer.id, offer.name, simSlot, dialed, responseText, "manual_review")
+                        AutomationState.recordTestLog(
+                            applicationContext,
+                            "TEST REVIEW · ${offer.name} ($executionLine)\nDialed: $dialed\nMMI: $responseText"
                         )
                     }
 
@@ -566,11 +584,22 @@ class BingwaForegroundService : Service() {
                 simSlot = effectiveSim,
                 allowAccessibilityFallback = true,
                 allowCallFallback = true,
+                customerPhone = phone,
                 callback = object : UssdDispatcher.Callback {
                     override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                         inFlightTransIds.remove(cleanTransId)
                         releaseWakeLockSafely(wakeLock)
-                        db.updateStatus(transId, "fulfilled", channel, null, executionLine, responseText)
+                        val outcome = UssdResponseClassifier.classify(responseText)
+                        val err = if (outcome == "fulfilled") null else responseText.take(400)
+                        db.updateStatus(transId, outcome, channel, err, executionLine, responseText)
+                        AutomationState.notifyUi(applicationContext)
+                        executor.execute { syncPendingQueueToCloudflareD1() }
+                    }
+
+                    override fun onNeedsReview(transId: String, responseText: String, channel: String, executionLine: String) {
+                        inFlightTransIds.remove(cleanTransId)
+                        releaseWakeLockSafely(wakeLock)
+                        db.updateStatus(transId, "manual_review", channel, responseText.take(400), executionLine, responseText)
                         AutomationState.notifyUi(applicationContext)
                         executor.execute { syncPendingQueueToCloudflareD1() }
                     }
@@ -707,7 +736,8 @@ class BingwaForegroundService : Service() {
     }
 
     private fun isValidUssdCode(code: String): Boolean {
-        return code.length in 3..40 && Regex("""^[*0-9#]+$""").matches(code)
+        val checkChars = code.replace("BF", "")
+        return code.length in 3..48 && Regex("""^[*0-9#]+$""").matches(checkChars)
     }
 
     private fun currentStatusText(): String {

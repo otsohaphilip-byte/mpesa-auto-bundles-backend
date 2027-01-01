@@ -110,18 +110,31 @@ function normalizeUssdTemplate(template) {
   return String(template || "*180*5*2*BF*1*1#").trim().replaceAll("{PHONE}", "BF");
 }
 
-function expandUssd(template, msisdn) {
-  const digits = String(msisdn || "").replace(/\D/g, "");
-  let local = digits;
-  if (digits.startsWith("254") && digits.length === 12) {
-    const rest = digits.slice(3);
-    if (/^[17]\d{8}$/.test(rest)) local = "0" + rest;
-  } else if (/^[17]\d{8}$/.test(digits)) {
-    local = "0" + digits;
-  }
-  return String(template || "*180*5*2*BF*1*1#")
-    .replaceAll("{PHONE}", local)
-    .replace(/\bBF\b/g, local);
+function expandUssd(template, _msisdn) {
+  return normalizeUssdTemplate(template);
+}
+
+const USSD_ERROR_PATTERNS = [
+  "invalid choice", "invalid option", "invalid input", "invalid number", "invalid code", "invalid msisdn",
+  "incorrect", "unknown application", "connection problem", "mmi code", "not allowed", "not registered",
+  "unsuccessful", "unable to process", "cannot process", "service unavailable", "insufficient", "not enough",
+  "try again", "failed", "error", "blocked", "suspended", "expired", "cancelled", "canceled"
+];
+const USSD_UNCONFIRMED_PATTERNS = [
+  "silent code=", "call launched", "visible sim ", "enter phone", "enter number", "enter msisdn",
+  "enter amount", "reply with", "select option", "choose an option", "no confirmation"
+];
+function enforceUssdFulfillmentGuard(requestedStatus, ussdResponse, lastError) {
+  if (requestedStatus !== "fulfilled") return requestedStatus;
+  const resp = String(ussdResponse || "").trim();
+  const err = String(lastError || "").trim();
+  if (!resp && err) return "failed";
+  if (!resp) return "manual_review";
+  const lower = `${resp}\n${err}`.toLowerCase();
+  if (USSD_ERROR_PATTERNS.some((p) => lower.includes(p))) return "failed";
+  if (USSD_UNCONFIRMED_PATTERNS.some((p) => lower.includes(p))) return "manual_review";
+  if (/^\s*1[.)]\s+\S+/m.test(resp)) return "manual_review";
+  return "fulfilled";
 }
 
 function getEatDateKey(rawInput = null) {
@@ -796,11 +809,15 @@ app.patch("/api/orders/:id/status", authenticate, requireDeviceOrAdmin, (req, re
   if (typeof req.body?.ussd_response === "string" && req.body.ussd_response.trim()) {
     order.ussd_response = req.body.ussd_response.trim().slice(0, 600);
   }
-  order.last_error = nextStatus === "fulfilled"
+  const rawErr = req.body?.last_error !== undefined ? (req.body.last_error ? String(req.body.last_error).slice(0, 300) : null) : order.last_error;
+  const guardedStatus = enforceUssdFulfillmentGuard(nextStatus, order.ussd_response, rawErr);
+  order.status = guardedStatus;
+  order.sync_state = guardedStatus === "fulfilled" ? "synced" : "pending_sync";
+  order.last_error = guardedStatus === "fulfilled"
     ? null
-    : (req.body?.last_error !== undefined ? (req.body.last_error ? String(req.body.last_error).slice(0, 300) : null) : order.last_error);
+    : (rawErr || (order.ussd_response ? order.ussd_response.slice(0, 300) : null));
   order.updated_at = new Date().toISOString();
-  logSync(order.trans_id, String(req.body?.device_id || "admin-console").slice(0, 80), "admin_action", "synced", `Dispatch ${order.trans_id} [SIM ${order.sim_slot}] -> ${nextStatus} (${order.channel})${order.ussd_response ? ` | ${order.ussd_response.slice(0, 120)}` : ""}`, order.execution_line);
+  logSync(order.trans_id, String(req.body?.device_id || "admin-console").slice(0, 80), "admin_action", guardedStatus === "failed" ? "failed" : (guardedStatus === "manual_review" ? "pending_sync" : "synced"), `Dispatch ${order.trans_id} [SIM ${order.sim_slot}] -> ${guardedStatus} (${order.channel})${order.ussd_response ? ` | ${order.ussd_response.slice(0, 120)}` : ""}`, order.execution_line);
   res.json({ status: "OK", order });
 });
 

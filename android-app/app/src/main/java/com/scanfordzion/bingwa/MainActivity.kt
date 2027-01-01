@@ -215,17 +215,37 @@ class MainActivity : AppCompatActivity() {
 
         BingwaAccessibilityService.fallbackListener = { transId, ussdCode, dialogText ->
             try {
+                val simSlot = AutomationState.getPreferredSimSlot(applicationContext)
+                val execLine = dispatcher.resolveExecutionLineLabel(simSlot)
+                val classified = if (dialogText.isBlank()) "manual_review" else UssdResponseClassifier.classify(dialogText)
+                val nextStatus = if (classified == "dialing") "dialing" else classified
+                if (nextStatus != "dialing") {
+                    try {
+                        db.updateStatus(
+                            transId = transId,
+                            status = nextStatus,
+                            channel = "accessibility_fallback",
+                            lastError = if (nextStatus == "fulfilled") null else dialogText.take(400),
+                            executionLine = execLine,
+                            ussdResponse = dialogText.take(600)
+                        )
+                    } catch (_: Throwable) {}
+                }
                 val payload = JSONObject().apply {
                     put("trans_id", transId)
-                    put("status", "dialing")
+                    put("status", nextStatus)
                     put("channel", "accessibility_fallback")
-                    put("sim_slot", AutomationState.getPreferredSimSlot(applicationContext))
-                    put("execution_line", dispatcher.resolveExecutionLineLabel(AutomationState.getPreferredSimSlot(applicationContext)))
+                    put("sim_slot", simSlot)
+                    put("execution_line", execLine)
                     put("ussd_response", dialogText.take(600))
                     put(
                         "message",
-                        if (dialogText.isNotBlank()) "USSD dialog ($ussdCode): ${dialogText.take(140)}"
-                        else "Accessibility fallback active for $ussdCode"
+                        when {
+                            nextStatus == "failed" -> "USSD error ($ussdCode): ${dialogText.take(140)}"
+                            nextStatus == "manual_review" -> "Needs Review ($ussdCode): ${dialogText.ifBlank { "Awaiting confirmation" }.take(140)}"
+                            dialogText.isNotBlank() -> "USSD dialog ($ussdCode): ${dialogText.take(140)}"
+                            else -> "Accessibility fallback active for $ussdCode"
+                        }
                     )
                 }
                 emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
@@ -719,18 +739,38 @@ class MainActivity : AppCompatActivity() {
                     simSlot = safeSim,
                     allowAccessibilityFallback = true,
                     allowCallFallback = true,
+                    customerPhone = normalizedPhone,
                     callback = object : UssdDispatcher.Callback {
                         override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                             try {
-                                db.recordTestUssdLog(offer.id, offer.name, safeSim, dialed, responseText, "ok")
+                                val outcome = UssdResponseClassifier.classify(responseText)
+                                db.recordTestUssdLog(offer.id, offer.name, safeSim, dialed, responseText, if (outcome == "fulfilled") "ok" else outcome)
                                 val payload = JSONObject().apply {
                                     put("trans_id", transId)
-                                    put("status", "fulfilled")
+                                    put("status", outcome)
                                     put("channel", channel)
                                     put("sim_slot", safeSim)
                                     put("execution_line", executionLine)
                                     put("ussd_response", responseText.take(600))
-                                    put("message", "Test OK: $dialed on $executionLine")
+                                    put("message", if (outcome == "fulfilled") "Test OK: $dialed on $executionLine" else "Test ${if (outcome == "failed") "FAILED" else "Needs Review"}: ${responseText.take(160)}")
+                                }
+                                emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
+                            } finally {
+                                if (wl.isHeld) wl.release()
+                            }
+                        }
+
+                        override fun onNeedsReview(transId: String, responseText: String, channel: String, executionLine: String) {
+                            try {
+                                db.recordTestUssdLog(offer.id, offer.name, safeSim, dialed, responseText, "manual_review")
+                                val payload = JSONObject().apply {
+                                    put("trans_id", transId)
+                                    put("status", "manual_review")
+                                    put("channel", channel)
+                                    put("sim_slot", safeSim)
+                                    put("execution_line", executionLine)
+                                    put("ussd_response", responseText.take(600))
+                                    put("message", "Needs Review: ${responseText.take(160)}")
                                 }
                                 emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
                             } finally {
@@ -781,7 +821,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun dispatchQuickUssd(transId: String, ussdCode: String, simSlot: Int, allowFallback: Boolean) {
             val safeSim = simSlot.coerceIn(1, 2)
-            val normalizedCode = BingwaOffersCatalog.normalizeUssdForDial(ussdCode, "")
+            val verbatimCode = BingwaOffersCatalog.normalizeUssdForDial(ussdCode)
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::QuickBfWakeLock")
             wl.setReferenceCounted(false)
@@ -789,31 +829,60 @@ class MainActivity : AppCompatActivity() {
                 wl.acquire(BingwaForegroundService.SHORT_WAKELOCK_MS)
                 dispatcher.sendSingleShot(
                     transId = transId,
-                    ussdCode = normalizedCode,
+                    ussdCode = verbatimCode,
                     simSlot = safeSim,
                     allowAccessibilityFallback = allowFallback,
                     allowCallFallback = true,
                     callback = object : UssdDispatcher.Callback {
                         override fun onSuccess(transId: String, responseText: String, channel: String, executionLine: String) {
                             try {
+                                val outcome = UssdResponseClassifier.classify(responseText)
+                                val err = if (outcome == "fulfilled") null else responseText.take(400)
                                 try {
                                     db.updateStatus(
                                         transId = transId,
-                                        status = "fulfilled",
+                                        status = outcome,
                                         channel = channel,
-                                        lastError = null,
+                                        lastError = err,
                                         executionLine = executionLine,
                                         ussdResponse = responseText.take(600)
                                     )
                                 } catch (_: Throwable) {}
                                 val payload = JSONObject().apply {
                                     put("trans_id", transId)
-                                    put("status", "fulfilled")
+                                    put("status", outcome)
                                     put("channel", channel)
                                     put("sim_slot", safeSim)
                                     put("execution_line", executionLine)
                                     put("ussd_response", responseText.take(600))
-                                    put("message", if (responseText.isNotBlank()) "SIM $safeSim: ${responseText.take(160)}" else "Dispatched on $executionLine")
+                                    put("message", if (responseText.isNotBlank()) "SIM $safeSim: ${responseText.take(160)}" else "Needs Review — no USSD confirmation received")
+                                }
+                                emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
+                            } finally {
+                                if (wl.isHeld) wl.release()
+                            }
+                        }
+
+                        override fun onNeedsReview(transId: String, responseText: String, channel: String, executionLine: String) {
+                            try {
+                                try {
+                                    db.updateStatus(
+                                        transId = transId,
+                                        status = "manual_review",
+                                        channel = channel,
+                                        lastError = responseText.take(400),
+                                        executionLine = executionLine,
+                                        ussdResponse = responseText.take(600)
+                                    )
+                                } catch (_: Throwable) {}
+                                val payload = JSONObject().apply {
+                                    put("trans_id", transId)
+                                    put("status", "manual_review")
+                                    put("channel", channel)
+                                    put("sim_slot", safeSim)
+                                    put("execution_line", executionLine)
+                                    put("ussd_response", responseText.take(600))
+                                    put("message", responseText.take(200))
                                 }
                                 emitToJs("window.__onAndroidUssdResult && window.__onAndroidUssdResult(${JSONObject.quote(payload.toString())});")
                             } finally {
