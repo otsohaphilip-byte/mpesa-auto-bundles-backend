@@ -16,26 +16,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Strongly typed bucket model for the Mon-Sun (EAT) Sales & Fulfillment chart.
- *
- * @property label Axis label (e.g., "Mon", "Tue", ..., "Sun").
- * @property total Total KSh revenue/sales recorded for this bucket.
- * @property fulfilled Count of fulfilled bundle orders in this bucket.
- * @property airtimeUsed Optional KSh airtime deducted (agent cost) in this bucket.
- */
-data class ChartBucket(
-    val label: String,
-    val total: Double = 0.0,
-    val fulfilled: Int = 0,
-    val airtimeUsed: Double = 0.0
-)
-
-/**
  * Always-visible dark-mode Canvas vertical bar chart (Mon-Sun EAT) with:
  * - Y-axis labeled in KSh and dashed horizontal gridlines.
  * - Zero-height baseline bars when no fulfilled orders exist (never hidden behind an empty card).
- * - Tap-to-inspect tooltip showing KSh total, fulfilled count, and airtime used.
+ * - Tap-to-inspect tooltip showing KSh revenue and fulfilled order count.
  * - Zero external chart library dependencies.
+ *
+ * Uses the canonical [ChartBucket] model declared in `OrderDatabaseHelper.kt`.
  */
 class SalesChartView(context: Context) : View(context) {
 
@@ -78,11 +65,6 @@ class SalesChartView(context: Context) : View(context) {
     }
 
     private val primaryBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val secondaryBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#22D3EE")
         style = Paint.Style.FILL
     }
 
@@ -155,14 +137,10 @@ class SalesChartView(context: Context) : View(context) {
 
         var rawMaxKes = 0.0
         var hasAnyValues = false
-        var hasAirtimeSeries = false
         for (bucket in displayBuckets) {
-            val totalVal = bucket.total.coerceAtLeast(0.0)
-            val airVal = bucket.airtimeUsed.coerceAtLeast(0.0)
-            if (totalVal > rawMaxKes) rawMaxKes = totalVal
-            if (airVal > rawMaxKes) rawMaxKes = airVal
-            if (totalVal > 0.0 || bucket.fulfilled > 0 || airVal > 0.0) hasAnyValues = true
-            if (airVal > 0.0) hasAirtimeSeries = true
+            val revenueVal = bucket.revenueKes.coerceAtLeast(0.0)
+            if (revenueVal > rawMaxKes) rawMaxKes = revenueVal
+            if (revenueVal > 0.0 || bucket.fulfilled > 0 || bucket.total > 0) hasAnyValues = true
         }
         val maxVal: Double = if (rawMaxKes > 0.0) rawMaxKes else 100.0
 
@@ -200,7 +178,6 @@ class SalesChartView(context: Context) : View(context) {
         val maxBarW = dpF(18f)
         val minBarW = dpF(6f)
         val singleBarW = (slotW * 0.56f).coerceIn(minBarW, maxBarW)
-        val pairedBarW = ((slotW - dpF(8f)) / 2f).coerceIn(minBarW, dpF(13f))
         val cornerRadius = dpF(3f)
         val zeroCapH = dpF(2f)
 
@@ -217,56 +194,24 @@ class SalesChartView(context: Context) : View(context) {
                 canvas.drawRoundRect(barRect, dpF(4f), dpF(4f), highlightColumnPaint)
             }
 
-            val totalKes = bucket.total.coerceAtLeast(0.0)
-            val airtimeKes = bucket.airtimeUsed.coerceAtLeast(0.0)
+            val revenueKes = bucket.revenueKes.coerceAtLeast(0.0)
 
-            val totalBarH: Float = if (hasAnyValues && totalKes > 0.0) {
-                ((totalKes / maxVal) * plotH.toDouble()).toFloat().coerceAtLeast(dpF(3f))
+            val totalBarH: Float = if (hasAnyValues && revenueKes > 0.0) {
+                ((revenueKes / maxVal) * plotH.toDouble()).toFloat().coerceAtLeast(dpF(3f))
             } else {
                 zeroCapH
             }
 
             val primaryTopY = baselineY - totalBarH
-
-            if (hasAirtimeSeries) {
-                val gap = dpF(2f)
-                // Primary revenue/total bar (left)
-                val pLeft = cx - pairedBarW - gap / 2f
-                val pRight = cx - gap / 2f
-                barRect.set(pLeft, primaryTopY, pRight, baselineY)
-                canvas.drawRoundRect(
-                    barRect,
-                    cornerRadius,
-                    cornerRadius,
-                    if (totalKes > 0.0) primaryBarPaint else emptyBarPaint
-                )
-
-                // Companion airtime-used bar (right)
-                val aH: Float = if (hasAnyValues && airtimeKes > 0.0) {
-                    ((airtimeKes / maxVal) * plotH.toDouble()).toFloat().coerceAtLeast(dpF(3f))
-                } else {
-                    zeroCapH
-                }
-                val aLeft = cx + gap / 2f
-                val aRight = cx + pairedBarW + gap / 2f
-                barRect.set(aLeft, baselineY - aH, aRight, baselineY)
-                canvas.drawRoundRect(
-                    barRect,
-                    cornerRadius,
-                    cornerRadius,
-                    if (airtimeKes > 0.0) secondaryBarPaint else emptyBarPaint
-                )
-            } else {
-                val bLeft = cx - singleBarW / 2f
-                val bRight = cx + singleBarW / 2f
-                barRect.set(bLeft, primaryTopY, bRight, baselineY)
-                canvas.drawRoundRect(
-                    barRect,
-                    cornerRadius,
-                    cornerRadius,
-                    if (totalKes > 0.0) primaryBarPaint else emptyBarPaint
-                )
-            }
+            val bLeft = cx - singleBarW / 2f
+            val bRight = cx + singleBarW / 2f
+            barRect.set(bLeft, primaryTopY, bRight, baselineY)
+            canvas.drawRoundRect(
+                barRect,
+                cornerRadius,
+                cornerRadius,
+                if (revenueKes > 0.0) primaryBarPaint else emptyBarPaint
+            )
 
             newHitSlots.add(
                 BarHitSlot(
@@ -316,13 +261,8 @@ class SalesChartView(context: Context) : View(context) {
 
     private fun drawTooltip(canvas: Canvas, slot: BarHitSlot, viewW: Float, plotTop: Float) {
         val b = slot.bucket
-        val totalText = b.total.roundToInt()
-        val text = if (b.airtimeUsed > 0.0) {
-            val airText = b.airtimeUsed.roundToInt()
-            "${b.label}: KSh $totalText · ${b.fulfilled} ok · Air $airText"
-        } else {
-            "${b.label}: KSh $totalText · ${b.fulfilled} fulfilled"
-        }
+        val revenueText = b.revenueKes.roundToInt()
+        val text = "${b.label}: KSh $revenueText · ${b.fulfilled} fulfilled"
 
         val textW = tooltipTextPaint.measureText(text)
         val padH = dpF(8f)
@@ -377,13 +317,13 @@ class SalesChartView(context: Context) : View(context) {
 
     companion object {
         val DEFAULT_WEEK_BUCKETS: List<ChartBucket> = listOf(
-            ChartBucket(label = "Mon", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Tue", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Wed", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Thu", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Fri", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Sat", total = 0.0, fulfilled = 0, airtimeUsed = 0.0),
-            ChartBucket(label = "Sun", total = 0.0, fulfilled = 0, airtimeUsed = 0.0)
+            ChartBucket(label = "Mon", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Tue", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Wed", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Thu", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Fri", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Sat", total = 0, fulfilled = 0, revenueKes = 0.0),
+            ChartBucket(label = "Sun", total = 0, fulfilled = 0, revenueKes = 0.0)
         )
     }
 }
