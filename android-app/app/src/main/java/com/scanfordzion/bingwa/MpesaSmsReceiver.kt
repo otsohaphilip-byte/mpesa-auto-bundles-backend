@@ -18,39 +18,28 @@ import android.util.Log
 class MpesaSmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        var handoffWakeLock: PowerManager.WakeLock? = null
-        try {
-            if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
-            val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase().orEmpty()
-            val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
-            val isMpesaSender = sender.contains("MPESA")
-            val hasReceiptPattern = TRANS_ID_REGEX.containsMatchIn(body.trim())
-            if (!isMpesaSender && !hasReceiptPattern) return
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+        val sender = messages.firstOrNull()?.displayOriginatingAddress?.uppercase().orEmpty()
+        val body = messages.joinToString(separator = "") { it.displayMessageBody ?: "" }
+        val isMpesaSender = sender.contains("MPESA")
+        val hasReceiptPattern = TRANS_ID_REGEX.containsMatchIn(body.trim())
+        if (!isMpesaSender && !hasReceiptPattern) return
 
-            val appCtx = context.applicationContext
-            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
-                setReferenceCounted(false)
-            }
+        val appCtx = context.applicationContext
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val handoffWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ScanfordZion::SmsHandoffWakeLock")?.apply {
+            setReferenceCounted(false)
+        }
+        try {
             handoffWakeLock?.acquire(SMS_HANDOFF_WAKELOCK_MS)
             AutomationState.recordSmsHeartbeat(appCtx)
 
-            // Separate path: Safaricom airtime balance SMS updates the balance snapshot only (never creates an order).
-            if (AirtimeBalanceParser.isBalanceSms(sender, body)) {
-                val parsedDisplay = AirtimeBalanceParser.parseDisplayString(body)
-                if (parsedDisplay != null) {
-                    AutomationState.recordAirtimeBalance(appCtx, parsedDisplay)
-                    Log.i("MpesaSmsReceiver", "Updated airtime balance from SMS: $parsedDisplay")
-                }
-                return
-            }
-
-            val db = OrderDatabaseHelper(appCtx)
             val preferredSim = AutomationState.getPreferredSimSlot(appCtx)
             val executionLine = AutomationState.formatExecutionLine(appCtx, preferredSim)
-            val parsed = parseMpesaSms(body, preferredSim, executionLine, db) ?: return
+            val parsed = parseMpesaSms(body, preferredSim, executionLine, appCtx) ?: return
 
+            val db = OrderDatabaseHelper(appCtx)
             val rowId = db.insertIfNew(parsed)
             if (rowId == -1L) {
                 Log.i("MpesaSmsReceiver", "Duplicate TransID skipped (Path A/B dedupe) [${parsed.executionLine}]: ${parsed.transId}")
@@ -75,17 +64,13 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             }
             try {
                 appCtx.startForegroundService(svcIntent)
-            } catch (ex: Throwable) {
+            } catch (ex: Exception) {
                 Log.w("MpesaSmsReceiver", "Deferred foreground start (${ex.message}); order remains queued in SQLite")
             }
-        } catch (t: Throwable) {
-            Log.w("MpesaSmsReceiver", "SMS receive handled safely: ${t.message}")
         } finally {
-            try {
-                if (handoffWakeLock?.isHeld == true) {
-                    handoffWakeLock.release()
-                }
-            } catch (_: Throwable) {}
+            if (handoffWakeLock?.isHeld == true) {
+                handoffWakeLock.release()
+            }
         }
     }
 
@@ -101,7 +86,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             """from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)""",
             RegexOption.IGNORE_CASE
         )
-        // Format B (classic M-Pesa): "received from JOHN DOE 0712345678..."
+        // Format B (classic M-Pesa): "received from JOHN DOE ..."
         private val NAME_BEFORE_PHONE_REGEX = Regex(
             """from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}""",
             RegexOption.IGNORE_CASE
@@ -111,7 +96,7 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             body: String,
             preferredSimSlot: Int = BuildConfig.PREFERRED_SIM_SLOT,
             executionLine: String = "SIM ${preferredSimSlot.coerceIn(1, 2)} · ${BuildConfig.DIALING_MSISDN}",
-            db: OrderDatabaseHelper? = null
+            context: Context? = null
         ): LocalOrder? {
             val trimmed = body.trim()
             val transMatch = TRANS_ID_REGEX.find(trimmed) ?: return null
@@ -122,16 +107,16 @@ class MpesaSmsReceiver : BroadcastReceiver() {
             val amount = amountMatch.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
             if (amount <= 0.0) return null
             val rawMsisdn = phoneMatch.groupValues[1]
-            val phone = normalizeKenyanPhone(rawMsisdn) ?: return null
-            val localUssdPhone = BingwaOffersCatalog.normalizeKenyanPhone(rawMsisdn)
+            val localUssdPhone = BingwaOffersCatalog.normalizeKenyanPhoneStrict(rawMsisdn) ?: return null
+            val phone = "254${localUssdPhone.substring(1)}"
             val name = (NAME_AFTER_PHONE_REGEX.find(trimmed)?.groupValues?.get(1)
                 ?: NAME_BEFORE_PHONE_REGEX.find(trimmed)?.groupValues?.get(1))
                 ?.replace(Regex("""\s+"""), " ")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
 
-            // Dual-price matching: prefer D1-synced cached_offers over static offline catalog.
-            val matchedOffer = db?.findCachedOfferByAmount(amount) ?: BingwaOffersCatalog.matchByAmount(amount)
+            // Strictly match against D1-mirrored SQLite cached_offers (never hardcoded seeds)
+            val matchedOffer = context?.let { BingwaOffersCatalog.matchByAmount(it, amount) }
             val expandedUssd = matchedOffer?.let { BingwaOffersCatalog.expandUssd(it.ussdTemplate, localUssdPhone) }
             val lockedSim = preferredSimSlot.coerceIn(1, 2)
 
@@ -143,29 +128,18 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                 offerName = matchedOffer?.name ?: "Unmatched KSh $amount",
                 ussdCode = expandedUssd,
                 simSlot = lockedSim,
-                status = if (matchedOffer != null) "queued" else "manual_review",
+                status = if (matchedOffer != null && expandedUssd != null) "queued" else "manual_review",
                 channel = "ussd_single_shot",
                 syncState = "pending_sync",
                 executionLine = executionLine,
-                bingwaPriceKes = matchedOffer?.bingwaPriceKes ?: amount,
-                safaricomPriceKes = matchedOffer?.safaricomPriceKes ?: 0.0
+                bingwaPriceKes = matchedOffer?.agentPrice ?: amount,
+                safaricomPriceKes = matchedOffer?.safaricomPrice ?: 0.0
             )
         }
 
         fun normalizeKenyanPhone(raw: String): String? {
-            var digits = raw.replace(Regex("""\D"""), "")
-            digits = when {
-                digits.startsWith("0") -> digits.substring(1)
-                digits.startsWith("254") -> digits.substring(3)
-                else -> digits
-            }
-            if (!Regex("""^[17]\d{8}$""").matches(digits)) return null
-            return "254$digits"
-        }
-
-        fun toLocalKenyanPhone(raw: String): String? {
-            val intl = normalizeKenyanPhone(raw) ?: return null
-            return "0${intl.substring(3)}"
+            val local = BingwaOffersCatalog.normalizeKenyanPhoneStrict(raw) ?: return null
+            return "254${local.substring(1)}"
         }
     }
 }

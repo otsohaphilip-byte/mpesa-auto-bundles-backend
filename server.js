@@ -49,6 +49,9 @@ app.use((req, res, next) => {
   if (origin && allowedOrigin && origin === allowedOrigin) {
     res.header("Access-Control-Allow-Origin", allowedOrigin);
     res.header("Vary", "Origin");
+  } else if (origin === "null" || (origin && origin.startsWith("file://"))) {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Vary", "Origin");
   }
   res.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id");
@@ -106,110 +109,60 @@ function normalizePhone(phone) {
   return "254" + digits;
 }
 
+function normalizeKenyanPhone(msisdn) {
+  const digits = String(msisdn || "").replace(/[\s\-+()]/g, "");
+  if (/^2547\d{8}$/.test(digits)) return "07" + digits.slice(4);
+  if (/^2541\d{8}$/.test(digits)) return "01" + digits.slice(4);
+  if (/^0[71]\d{8}$/.test(digits)) return digits;
+  return "";
+}
+
 function normalizeUssdTemplate(template) {
-  return String(template || "*180*5*2*BF*1*1#").trim().replaceAll("{PHONE}", "BF");
+  return String(template || "").trim().replaceAll("{PHONE}", "BF");
 }
 
-function expandUssd(template, _msisdn) {
-  return normalizeUssdTemplate(template);
+function expandUssd(template, msisdn) {
+  const rawTpl = normalizeUssdTemplate(template);
+  if (!rawTpl) return "";
+  const local = normalizeKenyanPhone(msisdn);
+  if (!local) return "";
+  return rawTpl.replace(/\bBF\b/g, local);
 }
 
-const USSD_ERROR_PATTERNS = [
-  "invalid choice", "invalid option", "invalid input", "invalid number", "invalid code", "invalid msisdn",
-  "incorrect", "unknown application", "connection problem", "mmi code", "not allowed", "not registered",
-  "unsuccessful", "unable to process", "cannot process", "service unavailable", "insufficient", "not enough",
-  "try again", "failed", "error", "blocked", "suspended", "expired", "cancelled", "canceled"
-];
-const USSD_UNCONFIRMED_PATTERNS = [
-  "silent code=", "call launched", "visible sim ", "enter phone", "enter number", "enter msisdn",
-  "enter amount", "reply with", "select option", "choose an option", "no confirmation"
-];
-function enforceUssdFulfillmentGuard(requestedStatus, ussdResponse, lastError) {
-  if (requestedStatus !== "fulfilled") return requestedStatus;
-  const resp = String(ussdResponse || "").trim();
-  const err = String(lastError || "").trim();
-  if (!resp && err) return "failed";
-  if (!resp) return "manual_review";
-  const lower = `${resp}\n${err}`.toLowerCase();
-  if (USSD_ERROR_PATTERNS.some((p) => lower.includes(p))) return "failed";
-  if (USSD_UNCONFIRMED_PATTERNS.some((p) => lower.includes(p))) return "manual_review";
-  if (/^\s*1[.)]\s+\S+/m.test(resp)) return "manual_review";
-  return "fulfilled";
-}
-
-function getEatDateKey(rawInput = null) {
-  const d = rawInput ? new Date(rawInput) : new Date();
-  if (Number.isNaN(d.getTime())) return null;
-  return new Date(d.getTime() + 3 * 3600000).toISOString().slice(0, 10);
-}
-
-function getEatWeekMonSun() {
-  const nowEat = new Date(Date.now() + 3 * 3600000);
-  const dow = nowEat.getUTCDay();
-  const offsetFromMon = (dow + 6) % 7;
-  const monUtcMs = Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() - offsetFromMon);
-  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  return labels.map((label, idx) => ({
-    day: new Date(monUtcMs + idx * 86400000).toISOString().slice(0, 10),
-    label,
-    orders: 0,
-    fulfilled: 0,
-    revenue_kes: 0,
-    agent_kes: 0,
-    profit_kes: 0
-  }));
-}
-
-function formatOfferExportRow(row) {
-  return {
-    category: String(row.category || "data").toUpperCase(),
-    name: String(row.name || ""),
-    agent_price_kes: Number(row.price),
-    safaricom_price_kes: Number(row.agent_kes || 0),
-    ussd_template: String(row.ussd_code || "")
-  };
-}
-
-function decorateOfferRow(row) {
-  const price = Number(row.price);
-  const safaricom = Number(row.agent_kes || 0);
-  const ussd = String(row.ussd_code || "");
-  return {
-    ...row,
-    price,
-    agent_kes: safaricom,
-    ussd_code: ussd,
-    agent_price_kes: price,
-    bingwa_price_kes: price,
-    safaricom_price_kes: safaricom,
-    ussd_template: ussd,
-    active: row.active === 1 || row.active === true
-  };
+function parseMpesaSmsText(rawBody) {
+  const body = String(rawBody || "").trim();
+  if (!body) return null;
+  const transMatch = body.match(/\b([A-Z0-9]{10})\s+Confirmed\.?(?=\s*on\b|\s|$)/i);
+  if (!transMatch) return null;
+  const amountMatch = body.match(/(?:PM|AM|[\s.,:])?KSH\.?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  if (!amountMatch) return null;
+  const phoneMatch = body.match(/((?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8})/);
+  if (!phoneMatch) return null;
+  const trans_id = transMatch[1].toUpperCase();
+  const amount = Number(amountMatch[1].replace(/,/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const raw_msisdn = phoneMatch[1].replace(/\D/g, "");
+  const ussd_phone = normalizeKenyanPhone(raw_msisdn);
+  let customer_phone = raw_msisdn;
+  try { customer_phone = normalizePhone(raw_msisdn); } catch { /* retain digits */ }
+  const nameAfterPhone = body.match(/from\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)(?=\s+(?:on|New|Account|at)\b|\.|,|$)/i);
+  const nameBeforePhone = body.match(/from\s+([A-Za-z][A-Za-z\s.'-]{1,60}?)\s+(?:\+?254|0)[\s-]*[17](?:[\s-]*\d){8}/i);
+  const picked = (nameAfterPhone && nameAfterPhone[1]) || (nameBeforePhone && nameBeforePhone[1]);
+  const customer_name = picked ? picked.replace(/\s+/g, " ").trim().slice(0, 120) || null : null;
+  return { trans_id, amount, raw_msisdn, customer_phone, ussd_phone, customer_name };
 }
 
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const rawPrice = raw?.agent_price_kes ?? raw?.price ?? raw?.bingwa_price_kes ?? raw?.agent;
-  const rawSafaricom = raw?.safaricom_price_kes ?? raw?.agent_kes ?? raw?.safaricom ?? 0;
-  const price = Number(rawPrice);
-  const agentKes = Number(rawSafaricom);
+  const agentPrice = Number(raw?.agent_price ?? raw?.bingwa_price_kes ?? raw?.price);
+  const safaricomPrice = Number(raw?.safaricom_price ?? raw?.safaricom_price_kes ?? raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
+  const simSlot = Number(raw?.sim ?? raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "").trim().slice(0, 80);
-  const rawTemplate = raw?.ussd_template ?? raw?.ussd_code ?? raw?.ussd;
-  if (rawTemplate === undefined || rawTemplate === null || !String(rawTemplate).trim()) {
-    throw new Error(`Row ${fallbackIndex}: ussd_template is required.`);
-  }
-  const ussdCode = normalizeUssdTemplate(rawTemplate);
-  const active = raw?.active === undefined ? true : (raw.active === true || raw.active === 1 || String(raw.active).toLowerCase() === "true" || String(raw.active) === "1");
-  const slug = name
-    .toUpperCase()
-    .replace(/\./g, "_")
-    .replace(/[^A-Z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 40) || String(Math.round(price));
-  const code = String(raw?.code || `${category.toUpperCase()}_${slug}_${fallbackIndex}`)
+  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "");
+  const active = raw?.active === undefined ? true : Boolean(raw.active);
+  const code = String(raw?.code || `BF_${category.toUpperCase()}_${agentPrice}_${fallbackIndex}`)
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_]/g, "_")
@@ -217,29 +170,34 @@ function validateOfferInput(raw, fallbackIndex = 1) {
 
   if (!name || name.length > 120) throw new Error(`Row ${fallbackIndex}: offer name is required.`);
   if (!["data", "tunukiwa", "sms", "minutes"].includes(category)) {
-    throw new Error(`Row ${fallbackIndex}: category must be DATA, TUNUKIWA, SMS, or MINUTES.`);
+    throw new Error(`Row ${fallbackIndex}: category must be data, tunukiwa, sms, or minutes.`);
   }
-  if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: agent_price_kes must be a positive number.`);
+  if (!Number.isFinite(agentPrice) || agentPrice <= 0 || agentPrice > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: agent_price must be a positive number.`);
   }
-  if (!Number.isFinite(agentKes) || agentKes < 0 || agentKes > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: safaricom_price_kes must be zero or positive.`);
+  if (!Number.isFinite(safaricomPrice) || safaricomPrice < 0 || safaricomPrice > 1000000) {
+    throw new Error(`Row ${fallbackIndex}: safaricom_price must be zero or positive.`);
   }
   if (!["12am-7pm", "7pm-11pm", "all_day"].includes(timeWindow)) {
     throw new Error(`Row ${fallbackIndex}: time_window must be 12am-7pm, 7pm-11pm, or all_day.`);
   }
-  if (!/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
-    throw new Error(`Row ${fallbackIndex}: ussd_template contains unsupported characters.`);
+  if (!ussdCode || !/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
+    throw new Error(`Row ${fallbackIndex}: ussd_code must contain only *, #, digits, and BF.`);
   }
 
   return {
     code,
     name,
     category,
-    price,
-    agent_kes: agentKes,
+    agent_price: agentPrice,
+    safaricom_price: safaricomPrice,
+    bingwa_price_kes: agentPrice,
+    safaricom_price_kes: safaricomPrice,
+    price: agentPrice,
+    agent_kes: safaricomPrice,
     ussd_code: ussdCode,
     time_window: timeWindow,
+    sim: simSlot,
     sim_slot: simSlot,
     validity,
     active,
@@ -257,11 +215,11 @@ function sendError(res, status, message) {
 }
 
 function formatExecutionLine(overrideSim = null) {
-  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.ussd_execution_line_sim || 1);
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(store.settings.preferred_sim_slot || store.settings.ussd_execution_line_sim || 1);
   const subId = String(store.settings.ussd_execution_line_sub_id || `sub-${sim}`).trim();
-  const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : `Agent Line ${sim}`;
-  const label = String(store.settings.ussd_execution_line_label || defaultLabel).trim();
-  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
+  const dialingMsisdn = String(store.settings.dialing_msisdn || "0181678731").trim();
+  const label = String(store.settings.ussd_execution_line_label || `Safaricom KE · ${dialingMsisdn} (SIM ${sim})`).trim();
+  return `SIM ${sim} · ${dialingMsisdn} · ${subId} · ${label}`.slice(0, 140);
 }
 
 function logSync(transId, deviceId, direction, syncState, message, executionLine = null) {
@@ -342,6 +300,9 @@ app.get("/health", (_req, res) => {
     shortcode: store.settings.mpesa_shortcode,
     d1_bound: false,
     d1_connected: false,
+    d1_binding: "DB",
+    d1_database: "scanfordzion_db",
+    storage_layer: "no_d1",
     mode: "local_preview",
     master_enabled: Boolean(store.settings.master_enabled),
     active_window: getCurrentEatWindow(),
@@ -360,7 +321,6 @@ app.get("/api/admin/bootstrap-status", (_req, res) => {
     env_configured: envConfigured,
     needs_bootstrap: !envConfigured && !claimed,
     d1_bound: false,
-    d1_connected: false,
     enterprise: store.settings.enterprise_name,
     till: store.settings.mpesa_till,
     shortcode: store.settings.mpesa_shortcode
@@ -426,12 +386,8 @@ app.post("/api/admin/login", (req, res) => {
   }
 
   if (!authorized) return sendError(res, 401, "Invalid administrator credentials.");
-  const token = jwt.sign({ role: "admin", phone: resolvedPhone }, getJwtSecret(), { expiresIn: "7d" });
+  const token = jwt.sign({ role: "admin", phone: resolvedPhone }, getJwtSecret(), { expiresIn: "12h" });
   res.json({ status: "OK", role: "admin", phone: resolvedPhone, token });
-});
-
-app.post("/api/admin/logout", (_req, res) => {
-  res.json({ status: "OK" });
 });
 
 // Daraja C2B public callbacks with TransID idempotency
@@ -553,7 +509,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         continue;
       }
       const msisdn = normalizePhone(item.customer_phone);
-      const amount = Number(item.amount || item.bingwa_price_kes || 0);
+      const amount = Number(item.amount || 0);
       if (!Number.isFinite(amount) || amount <= 0) { failed += 1; continue; }
       const matched = item.offer_id
         ? store.offers.find((o) => o.id === Number(item.offer_id))
@@ -570,7 +526,7 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
         customer_phone: msisdn,
         customer_name: item.customer_name || null,
         amount,
-        agent_kes: matched ? matched.agent_kes : Number(item.safaricom_price_kes ?? item.agent_kes ?? 0),
+        agent_kes: matched ? matched.agent_kes : Number(item.agent_kes || 0),
         sim_slot: itemSim,
         ussd_code: item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
         status: ["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(item.status) ? item.status : "queued",
@@ -595,45 +551,10 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
 // Protected offers
 app.get("/api/offers", authenticate, (req, res) => {
   const { category, window: win } = req.query;
-  const offers = store.offers
-    .filter((o) => (!category || category === "all" || o.category === category) && (!win || win === "all" || o.time_window === win))
-    .map(decorateOfferRow);
+  const offers = store.offers.filter(
+    (o) => (!category || category === "all" || o.category === category) && (!win || win === "all" || o.time_window === win)
+  );
   res.json({ status: "OK", offers });
-});
-
-app.get("/api/offers/export", authenticate, (_req, res) => {
-  const active = store.offers.filter((o) => o.active !== false && o.active !== 0).map(formatOfferExportRow);
-  res.json(active);
-});
-
-app.post("/api/offers/replace", authenticate, requireAdmin, (req, res) => {
-  const list = Array.isArray(req.body) ? req.body : req.body?.offers;
-  if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
-    return sendError(res, 400, "Provide a JSON array containing 1 to 200 offers.");
-  }
-  const validated = [];
-  const seenCodes = new Set();
-  for (let i = 0; i < list.length; i += 1) {
-    let item;
-    try {
-      item = validateOfferInput(list[i], i + 1);
-    } catch (err) {
-      return sendError(res, 400, err.message);
-    }
-    let uniqueCode = item.code;
-    let suffix = 2;
-    while (seenCodes.has(uniqueCode)) {
-      uniqueCode = `${item.code.slice(0, 56)}_${suffix}`;
-      suffix += 1;
-    }
-    seenCodes.add(uniqueCode);
-    validated.push({ ...item, code: uniqueCode });
-  }
-  store.nextOfferId = 1;
-  store.offers = validated.map((item) => ({ id: store.nextOfferId++, ...item }));
-  const offers = store.offers.map(decorateOfferRow);
-  logSync(null, "admin-console", "admin_action", "synced", `Replaced offers catalog verbatim with ${offers.length} offers`);
-  res.json({ status: "OK", count: offers.length, imported: offers.length, offers });
 });
 
 app.get("/api/admin/me", authenticate, requireAdmin, (req, res) => {
@@ -656,10 +577,10 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
   ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].forEach((k) => {
     if (typeof body[k] === "boolean") store.settings[k] = body[k];
   });
-  ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
+  ["preferred_sim_slot", "active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].forEach((k) => {
     if (body[k] !== undefined && Number.isFinite(Number(body[k]))) store.settings[k] = Number(body[k]);
   });
-  ["ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
+  ["dialing_msisdn", "ussd_execution_line_sub_id", "ussd_execution_line_label"].forEach((k) => {
     if (typeof body[k] === "string" && body[k].trim()) store.settings[k] = body[k].trim().slice(0, 80);
   });
   logSync(null, "admin-console", "admin_action", "synced", `Updated settings: ${Object.keys(body).join(", ")}`, formatExecutionLine());
@@ -669,7 +590,9 @@ app.patch("/api/admin/settings", authenticate, requireAdmin, (req, res) => {
 app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res) => {
   const key = getDarajaConsumerKey();
   const secret = getDarajaConsumerSecret();
-  if (!key || !secret) return sendError(res, 400, "Daraja credentials are not configured in environment secrets.");
+  if (!key || !secret) {
+    return sendError(res, 400, "Daraja credentials (CONSUMER_KEY / CONSUMER_SECRET) are not configured in environment secrets.");
+  }
   try {
     const baseUrl = (getEnvString("DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
     const creds = Buffer.from(`${key}:${secret}`).toString("base64");
@@ -677,25 +600,28 @@ app.get("/api/admin/daraja-check", authenticate, requireAdmin, async (_req, res)
       headers: { Authorization: `Basic ${creds}` }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token) throw new Error("Unable to obtain Daraja access token.");
-    res.json({ status: "OK", message: "Daraja credentials are working." });
+    if (!response.ok || !data.access_token) {
+      const detail = data.errorMessage || data.error_description || data.error || "Unable to obtain Daraja access token.";
+      throw new Error(`Daraja HTTP ${response.status}: ${detail}`);
+    }
+    const environment = baseUrl.includes("sandbox") ? "sandbox" : "production";
+    const expiresIn = data.expires_in || "3599";
+    res.json({
+      status: "OK",
+      token_status: "active",
+      environment,
+      expires_in: expiresIn,
+      message: `Daraja OAuth token active (${environment}, expires in ${expiresIn}s).`
+    });
   } catch (err) {
     sendError(res, 400, err.message);
   }
 });
 
 app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
-  const todayEat = getEatDateKey();
   const fulfilled = store.orders.filter((o) => o.status === "fulfilled");
   const revenue = fulfilled.reduce((acc, o) => acc + Number(o.amount || 0), 0);
   const cost = fulfilled.reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
-  const airtimeUsedToday = fulfilled
-    .filter((o) => getEatDateKey(o.created_at) === todayEat)
-    .reduce((acc, o) => acc + Number(o.agent_kes || 0), 0);
-  const queuedCount = store.orders.filter((o) => o.status === "queued").length;
-  const dialingCount = store.orders.filter((o) => o.status === "dialing").length;
-  const failedCount = store.orders.filter((o) => o.status === "failed").length;
-  const manualReviewCount = store.orders.filter((o) => o.status === "manual_review").length;
   res.json({
     status: "OK",
     enterprise: store.settings.enterprise_name,
@@ -704,26 +630,22 @@ app.get("/api/admin/overview", authenticate, requireAdmin, (_req, res) => {
     active_window: getCurrentEatWindow(),
     d1_bound: false,
     d1_connected: false,
+    d1_binding: "DB",
+    d1_database: "scanfordzion_db",
+    storage_layer: "no_d1",
     daraja_configured: isDarajaConfigured(),
     passkey_configured: Boolean(getMpesaPasskey()),
     offer_count: store.offers.length,
-    airtime_balance_kes: store.airtimeBalanceKes ?? null,
-    airtime_balance_updated_at: store.airtimeBalanceUpdatedAt ?? null,
     settings: store.settings,
     summary: {
       total_orders: store.orders.length,
       fulfilled: fulfilled.length,
-      done_count: fulfilled.length,
-      queued: queuedCount,
-      dialing: dialingCount,
-      failed: failedCount,
-      failed_count: failedCount,
-      manual_review: manualReviewCount,
-      pending_count: queuedCount + dialingCount + manualReviewCount,
+      queued: store.orders.filter((o) => o.status === "queued").length,
+      failed: store.orders.filter((o) => o.status === "failed").length,
+      manual_review: store.orders.filter((o) => o.status === "manual_review").length,
       revenue_kes: revenue,
       agent_cost_kes: cost,
       profit_kes: Math.max(0, revenue - cost),
-      airtime_used_today_kes: airtimeUsedToday,
       synced_count: store.orders.filter((o) => o.sync_state === "synced").length,
       local_pending: store.orders.filter((o) => ["local_only", "pending_sync"].includes(o.sync_state)).length
     },
@@ -760,7 +682,6 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   const expanded = expandUssd(offer.ussd_code, msisdn);
   const execSim = Number(req.body?.execution_sim || store.settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
   const execLine = String(req.body?.execution_line || formatExecutionLine(execSim)).slice(0, 120);
-  const initialStatus = ["queued", "dialing"].includes(req.body?.initial_status) ? req.body.initial_status : "queued";
   const order = {
     id: store.nextOrderId++,
     order_reference: `SZE-${transId}`,
@@ -774,7 +695,7 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
     agent_kes: offer.agent_kes,
     sim_slot: execSim,
     ussd_code: expanded,
-    status: initialStatus,
+    status: "queued",
     channel: "ussd_single_shot",
     sync_state: "synced",
     execution_line: execLine,
@@ -787,48 +708,6 @@ app.post("/api/orders", authenticate, requireAdmin, (req, res) => {
   store.orders.unshift(order);
   logSync(transId, "admin-console", "admin_action", "synced", `Queued Quick BF ${offer.name} -> ${msisdn}`, execLine);
   res.status(201).json({ status: "OK", order, ussd: expanded, execution_line: execLine });
-});
-
-app.patch("/api/orders/:id/status", authenticate, requireDeviceOrAdmin, (req, res) => {
-  const order = store.orders.find((o) => o.id === Number(req.params.id));
-  if (!order) return sendError(res, 404, "Order not found.");
-  const nextStatus = String(req.body?.status || "").trim();
-  if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
-    return sendError(res, 400, "Invalid order status.");
-  }
-  order.status = nextStatus;
-  if (["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(req.body?.channel)) {
-    order.channel = req.body.channel;
-  }
-  if (typeof req.body?.execution_line === "string" && req.body.execution_line.trim()) {
-    order.execution_line = req.body.execution_line.trim().slice(0, 120);
-  }
-  if (Number(req.body?.sim_slot) === 1 || Number(req.body?.sim_slot) === 2) {
-    order.sim_slot = Number(req.body.sim_slot);
-  }
-  if (typeof req.body?.ussd_response === "string" && req.body.ussd_response.trim()) {
-    order.ussd_response = req.body.ussd_response.trim().slice(0, 600);
-  }
-  const rawErr = req.body?.last_error !== undefined ? (req.body.last_error ? String(req.body.last_error).slice(0, 300) : null) : order.last_error;
-  const guardedStatus = enforceUssdFulfillmentGuard(nextStatus, order.ussd_response, rawErr);
-  order.status = guardedStatus;
-  order.sync_state = guardedStatus === "fulfilled" ? "synced" : "pending_sync";
-  order.last_error = guardedStatus === "fulfilled"
-    ? null
-    : (rawErr || (order.ussd_response ? order.ussd_response.slice(0, 300) : null));
-  order.updated_at = new Date().toISOString();
-  logSync(order.trans_id, String(req.body?.device_id || "admin-console").slice(0, 80), "admin_action", guardedStatus === "failed" ? "failed" : (guardedStatus === "manual_review" ? "pending_sync" : "synced"), `Dispatch ${order.trans_id} [SIM ${order.sim_slot}] -> ${guardedStatus} (${order.channel})${order.ussd_response ? ` | ${order.ussd_response.slice(0, 120)}` : ""}`, order.execution_line);
-  res.json({ status: "OK", order });
-});
-
-app.post("/api/admin/balance", authenticate, requireAdmin, (req, res) => {
-  const raw = req.body?.airtime_balance ?? req.body?.balance ?? req.body?.raw_response;
-  const cleaned = String(raw ?? "").replace(/,/g, "");
-  const m = cleaned.match(/([0-9]+(?:\.[0-9]{1,2})?)/);
-  if (!m) return sendError(res, 400, "Could not parse a valid airtime balance amount.");
-  store.airtimeBalanceKes = Number(Number(m[1]).toFixed(2));
-  store.airtimeBalanceUpdatedAt = new Date().toISOString();
-  res.json({ status: "OK", airtime_balance_kes: store.airtimeBalanceKes, airtime_balance_updated_at: store.airtimeBalanceUpdatedAt });
 });
 
 app.patch("/api/orders/:id/retry", authenticate, requireAdmin, (req, res) => {
@@ -857,9 +736,9 @@ app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
       return sendError(res, 400, err.message);
     }
     if (item.active) {
-      const key = `${item.category}|${item.price}|${item.time_window}`;
+      const key = `${item.price}|${item.time_window}`;
       if (activeKeys.has(key)) {
-        return sendError(res, 409, `Duplicate active ${item.category} price/window (${item.price} KES · ${item.time_window}) in import.`);
+        return sendError(res, 409, `Duplicate active price/window (${item.price} KES · ${item.time_window}) in import.`);
       }
       activeKeys.add(key);
     }
@@ -878,19 +757,8 @@ app.post("/api/admin/offers/import", authenticate, requireAdmin, (req, res) => {
   res.json({ status: "OK", imported: validated.length, offers: store.offers });
 });
 
-app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, async (_req, res) => {
-  const mod = await import("./src/offers-data.js");
-  store.offers = mod.BINGWA_OFFERS.map((o) => ({ ...o }));
-  store.nextOfferId = Math.max(32, ...store.offers.map((o) => o.id + 1));
-  logSync(null, "admin-console", "admin_action", "synced", "Restored canonical 31 Bingwa Sokoni seed offers");
-  res.json({ status: "OK", offers: store.offers });
-});
-
-app.post("/api/admin/history/reset", authenticate, requireAdmin, (_req, res) => {
-  store.orders = [];
-  store.syncLogs = [];
-  const resetEpoch = new Date().toISOString();
-  res.json({ status: "OK", history_reset_epoch: resetEpoch, cleared: true });
+app.post("/api/admin/offers/reset-seed", authenticate, requireAdmin, (_req, res) => {
+  return sendError(res, 410, "Seed reset is permanently disabled. Cloudflare D1 (scanfordzion_db) is the single source of truth.");
 });
 
 app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
@@ -901,8 +769,8 @@ app.post("/api/admin/offers", authenticate, requireAdmin, (req, res) => {
     return sendError(res, 400, err.message);
   }
   const retryLimit = Math.max(0, Math.min(5, Number(req.body?.retry_limit ?? 2) || 2));
-  const dup = store.offers.some((o) => o.active && item.active && o.category === item.category && o.price === item.price && o.time_window === item.time_window);
-  if (dup) return sendError(res, 409, "Another active offer in this category already uses this price and time window.");
+  const dup = store.offers.some((o) => o.active && item.active && o.price === item.price && o.time_window === item.time_window);
+  if (dup) return sendError(res, 409, "Another active offer already uses this price and time window.");
   const created = { id: store.nextOfferId++, ...item, retry_limit: retryLimit };
   store.offers.push(created);
   store.offers.sort((a, b) => a.category.localeCompare(b.category) || a.price - b.price);
@@ -969,10 +837,9 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
   const byDay = new Map();
   const hourly = [];
   for (let h = 0; h < 24; h += 2) {
-    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
+    hourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
   }
-  const todayEat = getEatDateKey();
-  let airtimeUsedToday = 0;
+  const todayUtc = new Date().toISOString().slice(0, 10);
 
   for (const o of store.orders) {
     const c = byCat.get(o.category) || { category: o.category, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0 };
@@ -984,60 +851,47 @@ app.get("/api/admin/stats", authenticate, requireAdmin, (_req, res) => {
     }
     byCat.set(o.category, c);
 
-    const day = getEatDateKey(o.created_at) || String(o.created_at).slice(0, 10);
-    const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
+    const day = String(o.created_at).slice(0, 10);
+    const d = byDay.get(day) || { day, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 };
     d.orders += 1;
     if (o.status === "fulfilled") {
       d.fulfilled += 1;
       d.revenue_kes += Number(o.amount || 0);
-      d.agent_kes += Number(o.agent_kes || 0);
       d.profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
     }
     byDay.set(day, d);
 
-    if (day === todayEat) {
+    if (day === todayUtc) {
       const eatHour = (new Date(o.created_at).getUTCHours() + 3) % 24;
       const idx = Math.floor(eatHour / 2);
-      if (emptyHourlySlot(hourly[idx])) {
+      if (hourly[idx]) {
         hourly[idx].orders += 1;
         if (o.status === "fulfilled") {
           hourly[idx].fulfilled += 1;
           hourly[idx].revenue_kes += Number(o.amount || 0);
-          hourly[idx].agent_kes += Number(o.agent_kes || 0);
           hourly[idx].profit_kes += Number(o.amount || 0) - Number(o.agent_kes || 0);
-          airtimeUsedToday += Number(o.agent_kes || 0);
         }
       }
     }
   }
 
-  function emptyHourlySlot(s) { return Boolean(s); }
-
-  const weeklyEat = getEatWeekMonSun().map((slot) => {
-    const hit = byDay.get(slot.day);
-    return hit ? { ...hit, label: slot.label } : slot;
-  });
-
   const daily7 = [];
   for (let i = 6; i >= 0; i -= 1) {
-    const dt = new Date(Date.now() + 3 * 3600000 - i * 86400000);
+    const dt = new Date(Date.now() - i * 86400000);
     const dayKey = dt.toISOString().slice(0, 10);
     const hit = byDay.get(dayKey);
     daily7.push(
       hit
         ? { ...hit, label: dayKey.slice(5) }
-        : { day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 }
+        : { day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 }
     );
   }
 
   res.json({
     status: "OK",
-    today_eat: todayEat,
-    airtime_used_today_kes: airtimeUsedToday,
     by_category: Array.from(byCat.values()),
     daily: Array.from(byDay.values()).slice(-14),
     daily_7: daily7,
-    weekly_eat: weeklyEat,
     hourly
   });
 });
@@ -1089,7 +943,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function start() {
   const mod = await import("./src/offers-data.js");
-  store.offers = mod.BINGWA_OFFERS.map((o) => ({ ...o }));
+  store.offers = [];
   store.settings = {
     ...mod.DEFAULT_SETTINGS,
     enterprise_name: process.env.ENTERPRISE_NAME || mod.DEFAULT_SETTINGS.enterprise_name,

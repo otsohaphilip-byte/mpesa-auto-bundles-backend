@@ -200,7 +200,7 @@
   .sync-readout.warn { color: var(--warn); }
   .sync-readout.danger { color: var(--danger); }
 
-  .content { padding: max(22px, calc(env(safe-area-inset-top, 0px) + 12px)) 24px 32px; max-width: 1320px; width: 100%; }
+  .content { padding: 22px 24px 32px; max-width: 1320px; width: 100%; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
   .page-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
   .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--text-soft); }
@@ -295,6 +295,71 @@
   html[data-theme="light"] .quick-bf-card {
     background: linear-gradient(160deg, rgba(8, 145, 178, 0.07) 0%, rgba(255, 255, 255, 0.90) 60%);
   }
+
+  /* Bingwa Flash-style Airtime Card & Status Indicators */
+  .bf-airtime-card {
+    margin-bottom: 16px;
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(13, 21, 36, 0.88) 58%, rgba(34, 211, 238, 0.07) 100%);
+    border-color: rgba(16, 185, 129, 0.28);
+  }
+  html[data-theme="light"] .bf-airtime-card {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.10) 0%, rgba(255, 255, 255, 0.94) 65%);
+  }
+  .bf-airtime-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .bf-balance-tap {
+    display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit;
+  }
+  .bf-balance-tap:active { opacity: 0.78; }
+  .bf-balance-row {
+    display: flex; align-items: center; gap: 10px; margin-top: 2px;
+  }
+  .bf-balance-amount {
+    font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+  .bf-eye-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--glass-subtle); border: 1px solid var(--border);
+    color: var(--text-soft); cursor: pointer; flex-shrink: 0;
+  }
+  .bf-eye-btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .bf-eye-btn svg { width: 17px; height: 17px; display: block; }
+  .bf-bar-rect { cursor: pointer; transition: opacity 0.15s ease; }
+  .bf-bar-rect:hover, .bf-bar-rect.active { opacity: 0.85; }
+  .bf-bar-tooltip {
+    margin-top: 8px; padding: 8px 11px; border-radius: 8px;
+    background: var(--glass-subtle); border: 1px solid var(--border-strong);
+    font-size: 12px; color: var(--text); display: inline-flex; align-items: center; gap: 8px;
+  }
+  .bf-counters {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+  }
+  .bf-counter-box {
+    background: var(--glass-subtle); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px;
+  }
+  .bf-counter-label { font-size: 11px; color: var(--text-soft); font-weight: 600; }
+  .bf-counter-val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .bf-status-actions {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px;
+  }
+  .bf-sys-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    text-align: left; width: 100%; padding: 9px 11px; border-radius: 9px;
+    background: var(--glass-subtle); border: 1px solid var(--border); color: var(--text);
+    font-size: 12px; font-weight: 600; transition: border-color 0.15s ease;
+  }
+  .bf-sys-btn:hover { border-color: var(--border-strong); }
+  .bf-sys-btn.ok { border-color: rgba(16, 185, 129, 0.38); }
+  .bf-sys-btn.warn { border-color: rgba(245, 158, 11, 0.45); }
+  .bf-sys-state { font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .bf-sys-state.ok { color: var(--ok); }
+  .bf-sys-state.warn { color: var(--warn); }
+  .bf-sys-state.danger { color: var(--danger); }
 
   /* Segmented Controls */
   .segmented {
@@ -461,136 +526,6 @@
   .modal-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
   .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
-  /* Standalone Airtime Balance Card (figure + eye toggle only) */
-  .airtime-card {
-    padding: 18px 20px;
-    margin-bottom: 14px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    cursor: pointer;
-    user-select: none;
-    background:
-      linear-gradient(145deg, rgba(16, 185, 129, 0.12) 0%, rgba(13, 21, 36, 0.78) 62%, rgba(34, 211, 238, 0.08) 100%);
-    transition: border-color 160ms ease, transform 140ms ease, opacity 160ms ease;
-  }
-  html[data-theme="light"] .airtime-card {
-    background:
-      linear-gradient(145deg, rgba(5, 150, 105, 0.10) 0%, rgba(255, 255, 255, 0.92) 65%, rgba(8, 145, 178, 0.08) 100%);
-  }
-  .airtime-card:hover { border-color: var(--accent-2); }
-  .airtime-card:active { transform: scale(0.992); }
-  .airtime-card.is-refreshing { opacity: 0.72; }
-  .airtime-label {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text-soft);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    margin-bottom: 6px;
-  }
-  .airtime-value {
-    font-size: 30px;
-    font-weight: 800;
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.1;
-    color: var(--text);
-    letter-spacing: -0.025em;
-  }
-  .airtime-eye-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--glass-subtle);
-    color: var(--text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .airtime-eye-btn:hover { border-color: var(--accent-2); color: var(--text); }
-  .airtime-eye-btn svg { width: 19px; height: 19px; }
-
-  /* Quick BF live dialing/status feedback */
-  .qf-status {
-    padding: 9px 12px;
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 600;
-    border: 1px solid var(--border-strong);
-    background: var(--glass-subtle);
-    color: var(--text-muted);
-    word-break: break-word;
-  }
-  .qf-status.dialing {
-    border-color: rgba(34, 211, 238, 0.45);
-    background: rgba(34, 211, 238, 0.10);
-    color: var(--accent-2);
-  }
-  .qf-status.ok {
-    border-color: rgba(16, 185, 129, 0.45);
-    background: var(--accent-soft);
-    color: var(--ok);
-  }
-  .qf-status.warn {
-    border-color: rgba(251, 191, 36, 0.45);
-    background: rgba(251, 191, 36, 0.10);
-    color: var(--warn);
-  }
-  .qf-status.error {
-    border-color: var(--danger-border);
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-
-  /* Compact top-right status badge */
-  .sync-readout {
-    display: inline-flex;
-    align-items: center;
-    padding: 5px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    white-space: nowrap;
-    color: var(--ok);
-    background: var(--accent-soft);
-    border: 1px solid rgba(16, 185, 129, 0.35);
-  }
-  .sync-readout.warn {
-    color: var(--warn);
-    background: rgba(251, 191, 36, 0.12);
-    border-color: rgba(251, 191, 36, 0.38);
-  }
-  .sync-readout.danger {
-    color: var(--danger);
-    background: var(--danger-bg);
-    border-color: var(--danger-border);
-  }
-
-  /* Docked bottom action bar (authenticated screens only) */
-  .dock-bar {
-    position: fixed;
-    left: 244px;
-    right: 0;
-    bottom: 0;
-    height: 58px;
-    padding: 0 24px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    background: var(--glass-strong);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    border-top: 1px solid var(--border);
-    z-index: 44;
-  }
-  .dock-bar .btn { min-width: 118px; min-height: 38px; }
-  .content { padding-bottom: 84px; }
-
   /* Toast */
   .toast-stack { position: fixed; bottom: 72px; right: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 90; }
   .toast {
@@ -608,35 +543,26 @@
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .split-2, .equal-2 { grid-template-columns: 1fr; }
     .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bf-counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bf-status-actions { grid-template-columns: 1fr; }
   }
   @media (max-width: 780px) {
-    .app-shell { grid-template-columns: 1fr; padding-bottom: 112px; }
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 66px; }
     .sidebar { display: none; }
     .topbar { padding: 0 12px; height: 52px; }
-    .topbar-crumb .root { font-size: 12px; letter-spacing: 0.01em; color: var(--text); font-weight: 800; }
-    .content { padding: calc(env(safe-area-inset-top, 0px) + 16px) 12px 132px; }
+    .topbar-crumb .root, .topbar-crumb .sep { display: none; }
+    .content { padding: 12px 12px 24px; }
     .panel { padding: 14px; }
     .panel-flush { padding: 0; }
     .kpi-grid { gap: 10px; }
     .kpi { padding: 13px; }
     .kpi-value { font-size: 22px; }
-    .airtime-card { padding: 15px 16px; }
-    .airtime-value { font-size: 26px; }
     .form-grid-2 { grid-template-columns: 1fr; }
     .page-title { font-size: 19px; }
     .offer-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .offer-summary-grid { gap: 8px; }
     .offer-sum-card { padding: 11px 12px; }
     .offer-sum-val { font-size: 20px; }
-    .dock-bar {
-      left: 0;
-      right: 0;
-      bottom: calc(58px + env(safe-area-inset-bottom));
-      height: 52px;
-      padding: 0 12px;
-    }
-    .dock-bar .btn { flex: 1; min-width: 0; min-height: 36px; }
-    .toast-stack { bottom: calc(122px + env(safe-area-inset-bottom)); }
     .mobile-nav {
       display: grid; grid-template-columns: repeat(5, 1fr);
       position: fixed; left: 0; right: 0; bottom: 0;
@@ -749,96 +675,174 @@
   </aside>
 
   <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-crumb">
+        <span class="root">SCANFORDZION ENTERPRISE</span>
+        <span class="sep">/</span>
+        <span class="current" id="topbarTitle">Home</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="sync-readout" id="syncBadge">Online · D1 Synced</span>
+        <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
+        <button class="btn btn-danger btn-sm" id="logoutBtn">Sign out</button>
+      </div>
+    </header>
+
     <main class="content">
-      <!-- SCREEN 1: HOME (AIRTIME BALANCE + GROUPED LEDGER SUMMARY + QUICK BF + MON-SUN EAT GRAPH) -->
+      <div id="globalApiBanner" class="banner hidden" style="display:none; margin-bottom:14px; align-items:center; justify-content:space-between; gap:10px;" role="alert">
+        <span id="globalApiBannerText"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="dismissApiBannerBtn">Dismiss</button>
+      </div>
+      <!-- SCREEN 1: HOME / CONTROL -->
       <section id="screen-home">
-        <div class="glass airtime-card" id="airtimeBalanceCard" role="button" tabindex="0" aria-label="Refresh Airtime Balance on SIM 1">
+        <div class="page-head">
           <div>
-            <div class="airtime-label">Airtime Balance</div>
-            <div class="airtime-value" id="airtimeBalanceValue">KSh —</div>
+            <h2 class="page-title">Dispatch Control</h2>
+            <p class="page-sub">SCANFORDZION ENTERPRISE · Till <span class="mono">1731432</span> · SC <span class="mono">1260696</span> · Window <span class="mono" id="activeWindowText">12am-7pm</span></p>
           </div>
-          <button type="button" class="airtime-eye-btn" id="airtimeEyeBtn" aria-label="Hide airtime balance">
-            <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-              <circle cx="12" cy="12" r="3"/>
-            </svg>
-          </button>
+        </div>
+
+        <div class="split-2">
+          <div class="glass panel master-hero">
+            <div class="master-row">
+              <div>
+                <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
+                <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes using the <span class="mono">BF</span> template.</p>
+                <div class="master-status-line" id="liveNetD1Status">Network Online · Checking sync layer...</div>
+              </div>
+              <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
+            </div>
+            <div class="health-strip">
+              <div>
+                <div class="health-item-label">Storage Layer</div>
+                <div class="health-item-val ok" id="healthDb">D1 Connected</div>
+              </div>
+              <div>
+                <div class="health-item-label">Daraja C2B</div>
+                <div class="health-item-val" id="healthDaraja">Not configured</div>
+              </div>
+              <div>
+                <div class="health-item-label">USSD Execution Line</div>
+                <div class="health-item-val mono" id="healthSims">SIM 1 · sub-1</div>
+              </div>
+              <div>
+                <div class="health-item-label">Route B Hook</div>
+                <div class="health-item-val" id="healthRouteB">Disabled</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass panel quick-bf-card">
+            <div class="panel-head">
+              <h3 class="panel-title">Quick BF Dial</h3>
+              <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
+            </div>
+            <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="qfPhone">Customer MSISDN</label>
+                  <input id="qfPhone" class="input mono" type="tel" placeholder="07XXXXXXXX / 01XXXXXXXX" required>
+                </div>
+                <div class="field">
+                  <label for="qfOffer">Offer (D1 catalog)</label>
+                  <select id="qfOffer" class="select" required></select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
+                <select id="qfExecSim" class="select mono">
+                  <option value="1">SIM 1 · Agent Execution Line</option>
+                  <option value="2">SIM 2 · Agent Execution Line</option>
+                </select>
+              </div>
+              <div class="ussd-box">
+                <span class="ussd-code" id="qfUssdPreview">Select offer &amp; enter customer MSISDN</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
+              </div>
+              <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Queue Quick BF Order</button>
+            </form>
+          </div>
         </div>
 
         <div class="kpi-grid">
           <div class="glass kpi">
-            <div class="kpi-label">Done</div>
-            <div class="kpi-value accent" id="kpiDone">0</div>
+            <div class="kpi-label">Fulfilled Orders</div>
+            <div class="kpi-value accent" id="kpiFulfilled">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiTotal">0</span> total ledger rows</div>
           </div>
           <div class="glass kpi">
-            <div class="kpi-label">Failed</div>
-            <div class="kpi-value" style="color:var(--danger);" id="kpiFailed">0</div>
+            <div class="kpi-label">Revenue (KSh)</div>
+            <div class="kpi-value" id="kpiRevenue">0</div>
+            <div class="kpi-foot">Agent KES <span class="mono" id="kpiCost">0</span></div>
           </div>
           <div class="glass kpi">
-            <div class="kpi-label">Pending</div>
-            <div class="kpi-value" style="color:var(--warn);" id="kpiPending">0</div>
+            <div class="kpi-label">Net Margin (KSh)</div>
+            <div class="kpi-value cyan" id="kpiProfit">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiOfferCount">31</span> active catalog offers</div>
           </div>
           <div class="glass kpi">
-            <div class="kpi-label">Airtime Used Today</div>
-            <div class="kpi-value cyan" id="kpiAirtimeToday">KSh 0</div>
+            <div class="kpi-label">Queue & Exceptions</div>
+            <div class="kpi-value" id="kpiQueue">0</div>
+            <div class="kpi-foot"><span class="num" id="kpiFailed">0</span> failed · <span class="num" id="kpiPendingSync">0</span> unsynced</div>
           </div>
         </div>
 
-        <div class="glass panel quick-bf-card" style="margin-bottom:18px;">
-          <div class="panel-head">
-            <h3 class="panel-title">Quick BF Dial</h3>
-            <span class="panel-meta mono">Till 1731432 · SC 1260696</span>
+        <!-- Clean Bingwa Flash-Style Airtime Balance Widget -->
+        <div class="glass panel bf-airtime-card" id="androidAirtimeCards">
+          <div class="bf-airtime-top">
+            <div style="display:flex; align-items:center; gap:12px; min-width:0; flex:1;">
+              <button type="button" class="bf-balance-tap" id="airtimeBalanceTapArea" aria-label="Refresh Airtime Balance">
+                <span class="kpi-label">Airtime Balance</span>
+                <span class="bf-balance-amount mono" id="homeAirtimeBalance">KSh 0.00</span>
+              </button>
+              <button type="button" class="bf-eye-btn" id="airtimeMaskBtn" aria-label="Toggle balance visibility">
+                <svg id="airtimeEyeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
-          <form id="quickDialForm" class="auth-fields" style="margin-top:0; gap:10px;">
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="qfPhone">Customer MSISDN</label>
-                <input id="qfPhone" class="input mono" type="tel" placeholder="07XX or 01XX (2547→07, 2541→01)" required>
-              </div>
-              <div class="field">
-                <label for="qfOffer">Bingwa Sokoni offer</label>
-                <select id="qfOffer" class="select" required></select>
-              </div>
+
+          <div class="bf-counters">
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Done</div>
+              <div class="bf-counter-val" style="color:var(--ok);" id="bfDoneCount">0</div>
             </div>
-            <div class="field">
-              <label for="qfExecSim">USSD Execution Line (agent SIM — separate from customer MSISDN)</label>
-              <select id="qfExecSim" class="select mono">
-                <option value="1">SIM 1 · sub-1 · 0181678731 · Safaricom KE</option>
-                <option value="2">SIM 2 · sub-2 · Agent Line 2</option>
-              </select>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Failed</div>
+              <div class="bf-counter-val" style="color:var(--danger);" id="bfFailedCount">0</div>
             </div>
-            <div class="ussd-box">
-              <span class="ussd-code" id="qfUssdPreview">*180*5*2*0712345678*1*1#</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="qfCopyBtn">Copy</button>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Pending</div>
+              <div class="bf-counter-val" style="color:var(--warn);" id="bfPendingCount">0</div>
             </div>
-            <div id="qfStatusBar" class="qf-status hidden" aria-live="polite"></div>
-            <button type="submit" class="btn btn-primary" id="qfSubmitBtn">Dial Quick BF</button>
-          </form>
+            <div class="bf-counter-box">
+              <div class="bf-counter-label">Airtime Used Today</div>
+              <div class="bf-counter-val mono" style="color:var(--accent-2);" id="homeAirtimeUsedToday">KSh 0</div>
+            </div>
+          </div>
+
+          <div class="bf-status-actions">
+            <button type="button" class="bf-sys-btn" id="permStatusBtn">
+              <span>SMS & Call Permissions</span>
+              <span class="bf-sys-state" id="permStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="a11yStatusBtn">
+              <span>Accessibility Fallback</span>
+              <span class="bf-sys-state" id="a11yStatusText">Check</span>
+            </button>
+            <button type="button" class="bf-sys-btn" id="resetSmsPathBtn">
+              <span>SMS Listener (Path B)</span>
+              <span class="bf-sys-state" id="smsListenerText">Reset SMS</span>
+            </button>
+          </div>
         </div>
 
         <div class="glass panel chart-panel">
           <div class="panel-head" style="margin-bottom:8px;">
             <div>
-              <h3 class="panel-title">Sales & Fulfillment</h3>
-              <div class="panel-meta" id="homeChartSubtitle">Mon–Sun EAT fulfilled orders from live ledger</div>
+              <h3 class="panel-title">Weekly Sales (KSh)</h3>
+              <div class="panel-meta" id="homeChartSubtitle">Mon–Sun (Africa/Nairobi EAT) · Fulfilled orders only</div>
             </div>
-            <div class="chart-controls">
-              <div class="segmented" id="chartRangeTabs">
-                <button type="button" class="seg-btn active" data-chart-range="weekly">Mon–Sun</button>
-                <button type="button" class="seg-btn" data-chart-range="daily">Today</button>
-              </div>
-              <div class="segmented" id="chartMetricTabs">
-                <button type="button" class="seg-btn active" data-chart-metric="kes">KSh</button>
-                <button type="button" class="seg-btn" data-chart-metric="orders">Orders</button>
-              </div>
-            </div>
-          </div>
-          <div class="chart-legend">
-            <div class="legend-items" id="homeChartLegend">
-              <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
-              <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
-            </div>
-            <div class="chart-readout" id="homeChartReadout">Hover a bar to inspect</div>
+            <div class="chart-readout" id="homeChartReadout">Tap a bar to inspect</div>
           </div>
           <div class="chart-wrap" id="homeChartWrap"></div>
         </div>
@@ -866,43 +870,14 @@
         </div>
       </section>
 
-      <!-- SCREEN 2: ORDERS & DISPATCH CONTROL -->
+      <!-- SCREEN 2: ORDERS & SYNC LEDGER -->
       <section id="screen-orders" class="hidden">
         <div class="page-head">
           <div>
             <h2 class="page-title">Orders & Sync Ledger</h2>
-            <p class="page-sub">Window <span class="mono" id="activeWindowText">12am-7pm</span> · Deduplicated by M-Pesa TransID across Redmi 14C SQLite and Cloudflare D1.</p>
+            <p class="page-sub">Deduplicated by M-Pesa TransID across offline Redmi 14C SQLite and Cloudflare D1.</p>
           </div>
           <button class="btn btn-secondary" id="exportCsvBtn">Export CSV</button>
-        </div>
-
-        <div class="glass panel master-hero" style="margin-bottom:16px;">
-          <div class="master-row">
-            <div>
-              <p class="master-state" id="masterStateLabel">Auto-Fulfillment Active</p>
-              <p class="master-desc">Matches Till 1731432 payments and dispatches single-shot Bingwa Flash USSD codes on SIM 1 (<span class="mono">0181678731</span>).</p>
-              <div class="master-status-line" id="liveNetD1Status">Network Online · Checking sync layer...</div>
-            </div>
-            <button type="button" class="master-switch" id="masterToggleBtn" role="switch" aria-checked="true" aria-label="Toggle auto-fulfillment"></button>
-          </div>
-          <div class="health-strip">
-            <div>
-              <div class="health-item-label">Storage Layer</div>
-              <div class="health-item-val warn" id="healthDb">Worker (No D1)</div>
-            </div>
-            <div>
-              <div class="health-item-label">Daraja C2B</div>
-              <div class="health-item-val" id="healthDaraja">Not configured</div>
-            </div>
-            <div>
-              <div class="health-item-label">USSD Execution Line</div>
-              <div class="health-item-val mono" id="healthSims">SIM 1 · 0181678731</div>
-            </div>
-            <div>
-              <div class="health-item-label">Route B Hook</div>
-              <div class="health-item-val" id="healthRouteB">Disabled</div>
-            </div>
-          </div>
         </div>
 
         <div class="glass panel panel-flush">
@@ -913,7 +888,7 @@
                 <button class="seg-btn" data-status="queued">Queued</button>
                 <button class="seg-btn" data-status="fulfilled">Fulfilled</button>
                 <button class="seg-btn" data-status="failed">Failed</button>
-                <button class="seg-btn" data-status="manual_review">Review</button>
+                <button class="seg-btn" data-status="manual_review">Needs Review</button>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; flex:1; justify-content:flex-end;">
                 <select id="orderSyncFilter" class="select" style="width:155px; min-height:36px;">
@@ -956,9 +931,8 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" id="openAddOfferBtn">+ Add Offer</button>
             <button type="button" class="btn btn-secondary btn-sm" id="openTransferModalBtn">Transfer SIM</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export Offers (JSON)</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="openImportModalBtn">Import / Replace Offers (JSON)</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="resetSeedBtn">Reset 31 seed</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="openImportModalBtn">Import JSON</button>
           </div>
         </div>
 
@@ -984,10 +958,10 @@
           <div class="toolbar">
             <div class="segmented" id="offerCatTabs">
               <button class="seg-btn active" data-cat="all" id="catTabAll">All (31)</button>
-              <button class="seg-btn" data-cat="data" id="catTabData">Data (13)</button>
-              <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (0)</button>
-              <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (8)</button>
-              <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (10)</button>
+              <button class="seg-btn" data-cat="data" id="catTabData">Data (10)</button>
+              <button class="seg-btn" data-cat="tunukiwa" id="catTabTunukiwa">Tunukiwa (8)</button>
+              <button class="seg-btn" data-cat="sms" id="catTabSms">SMS (6)</button>
+              <button class="seg-btn" data-cat="minutes" id="catTabMinutes">Minutes (7)</button>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <span class="panel-meta mono" id="offersCountLabel">31 of 31</span>
@@ -1097,14 +1071,16 @@
             <h2 class="page-title">Settings & Redmi 14C Keep-Alive</h2>
             <p class="page-sub">Appearance, USSD routing defaults, Route B hook, Daraja check, and 7-item HyperOS checklist.</p>
           </div>
-          <button class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
+          <button type="button" class="btn btn-secondary" id="checkDarajaBtn">Test Daraja OAuth</button>
         </div>
+
+        <div id="darajaResultBanner" class="banner hidden" style="margin-bottom:16px;" role="status" aria-live="polite"></div>
 
         <div class="equal-2">
           <div class="glass panel">
             <div class="panel-head">
               <h3 class="panel-title">Appearance & Automation</h3>
-              <span class="sync-readout warn" id="syncBadge">Online · Worker (No D1)</span>
+              <span class="panel-meta">Synced to D1</span>
             </div>
 
             <div class="setting-row">
@@ -1154,20 +1130,26 @@
               </div>
               <div class="form-grid-2">
                 <div class="field">
-                  <label for="setExecSim">Execution SIM slot</label>
+                  <label for="setDialingMsisdn">Dialing line MSISDN (USSD SIM)</label>
+                  <input id="setDialingMsisdn" class="input mono" type="tel" maxlength="15" placeholder="0181678731">
+                </div>
+                <div class="field">
+                  <label for="setExecSim">Preferred SIM slot</label>
                   <select id="setExecSim" class="select mono">
-                    <option value="1">SIM 1</option>
+                    <option value="1">SIM 1 (Safaricom primary)</option>
                     <option value="2">SIM 2</option>
                   </select>
                 </div>
+              </div>
+              <div class="form-grid-2" style="margin-top:10px;">
                 <div class="field">
                   <label for="setExecSubId">Subscription ID</label>
                   <input id="setExecSubId" class="input mono" type="text" maxlength="40" placeholder="sub-1">
                 </div>
-              </div>
-              <div class="field" style="margin-top:10px;">
-                <label for="setExecLabel">Carrier / Line label</label>
-                <input id="setExecLabel" class="input" type="text" maxlength="80" placeholder="Safaricom KE · Agent Line 1">
+                <div class="field">
+                  <label for="setExecLabel">Carrier / Line label</label>
+                  <input id="setExecLabel" class="input" type="text" maxlength="80" placeholder="Safaricom KE · 0181678731 (SIM 1)">
+                </div>
               </div>
             </div>
 
@@ -1198,17 +1180,6 @@
 
             <div style="margin-top:16px; display:flex; justify-content:flex-end;">
               <button type="button" class="btn btn-primary" id="saveSettingsBtn">Save settings</button>
-            </div>
-
-            <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
-              <div class="setting-title" style="margin-bottom:4px;">Offers Catalog Sync (D1 + Device SQLite)</div>
-              <div class="setting-desc" style="margin-bottom:10px;">
-                Export the active offers as JSON or paste/upload a JSON array to atomically replace both Cloudflare D1 and local device cache verbatim.
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-secondary btn-sm" id="settingsExportOffersBtn">Export Offers (JSON)</button>
-                <button type="button" class="btn btn-primary btn-sm" id="settingsImportOffersBtn">Import / Replace Offers (JSON)</button>
-              </div>
             </div>
           </div>
 
@@ -1243,30 +1214,8 @@
             </table>
           </div>
         </div>
-        <div class="glass panel" style="margin-top:16px;">
-          <div class="setting-row" style="padding:0 0 14px; border-bottom:1px solid var(--border); margin-bottom:14px;">
-            <div>
-              <div class="setting-title">Reset Dispatch History</div>
-              <div class="setting-desc">Clears historical orders, sync logs, and resets Done / Failed / Pending counters to 0 on D1 and Android.</div>
-            </div>
-            <button type="button" class="btn btn-secondary" id="resetHistoryBtn">Reset history</button>
-          </div>
-          <div class="setting-row" style="padding:0;">
-            <div>
-              <div class="setting-title">Admin Session</div>
-              <div class="setting-desc">Sign out clears your in-memory session token on this device.</div>
-            </div>
-            <button type="button" class="btn btn-danger" id="logoutBtn">Sign out</button>
-          </div>
-        </div>
       </section>
     </main>
-  </div>
-
-  <!-- Docked Bottom Action Bar (authenticated screens only; hidden on login) -->
-  <div class="dock-bar" id="dockActionBar" aria-label="Quick dispatch controls">
-    <button type="button" class="btn btn-secondary" id="dockRefreshBtn">Refresh</button>
-    <button type="button" class="btn btn-danger" id="dockToggleBtn">Pause</button>
   </div>
 
   <!-- Compact 5-Tab Bottom Bar for Redmi 14C -->
@@ -1329,11 +1278,11 @@
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label for="eoPrice">Agent Price (KSh — SMS match)</label>
+          <label for="eoPrice">Bingwa price (customer pay · bingwa_price_kes)</label>
           <input id="eoPrice" class="input mono" type="number" min="1" step="0.01" required>
         </div>
         <div class="field">
-          <label for="eoAgent">Safaricom Price (KSh — buy cost)</label>
+          <label for="eoAgent">Safaricom cost (deduction · safaricom_price_kes)</label>
           <input id="eoAgent" class="input mono" type="number" min="0" step="0.01" required>
         </div>
         <div class="field">
@@ -1362,10 +1311,10 @@
       </div>
       <div class="field">
         <label for="eoUssd">USSD template (BF standard, {PHONE} alias accepted)</label>
-        <input id="eoUssd" class="input mono" placeholder="*180*5*2*BF*1*1#" required>
+        <input id="eoUssd" class="input mono" placeholder="*180*1*1*BF#" required>
       </div>
       <div class="ussd-box">
-        <span class="ussd-code" id="eoUssdPreview">*180*5*2*0712345678*1*1#</span>
+        <span class="ussd-code" id="eoUssdPreview">*180*1*1*BF#</span>
         <span class="panel-meta">Live preview</span>
       </div>
       <div class="modal-foot">
@@ -1422,7 +1371,7 @@
       <button type="button" class="btn btn-secondary btn-sm" id="closeDeleteModalBtn">Close</button>
     </div>
     <p class="page-sub" id="deleteOfferCopy" style="margin-bottom:14px;">
-      Remove this offer from the catalog? You can restore the canonical 31-offer seed at any time using Reset 31 seed.
+      Remove this offer from Cloudflare D1? You can back up or restore offers anytime using Export JSON and Import JSON.
     </p>
     <input type="hidden" id="delOfferId">
     <div class="modal-foot">
@@ -1432,28 +1381,28 @@
   </div>
 </div>
 
-<!-- Offers JSON Import / Replace Modal -->
+<!-- Offers JSON Import Modal -->
 <div id="importOffersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importOffersTitle">
   <div class="modal glass">
     <div class="modal-head">
-      <h3 id="importOffersTitle">Import / Replace Offers (JSON)</h3>
+      <h3 id="importOffersTitle">Import Offers JSON</h3>
       <button type="button" class="btn btn-secondary btn-sm" id="closeImportModalBtn">Close</button>
     </div>
     <p class="page-sub" style="margin-bottom:10px;">
-      Paste a JSON array (up to 200 offers) or pick a <span class="mono">.json</span> file. Replacing wipes all existing rows in Cloudflare D1 and local SQLite cache, keeping every <span class="mono">*</span>, <span class="mono">#</span>, <span class="mono">BF</span>, and decimal point verbatim.
+      Paste a JSON array (up to 200 offers) or upload a <span class="mono">.json</span> file. Any <span class="mono">{PHONE}</span> placeholders are automatically normalized to <span class="mono">BF</span>.
     </p>
     <div class="field" style="margin-bottom:10px;">
       <label for="importFileInput">Load JSON file (optional)</label>
       <input id="importFileInput" class="input" type="file" accept=".json,application/json">
     </div>
     <div class="field">
-      <label for="importJsonArea">Offers JSON array</label>
-      <textarea id="importJsonArea" class="textarea" placeholder='[{"category":"DATA","name":"1.5GB_3hrs","agent_price_kes":52,"safaricom_price_kes":50,"ussd_template":"*180*5*2*BF*7*1#"}]'></textarea>
+      <label for="importJsonArea">Offers JSON payload</label>
+      <textarea id="importJsonArea" class="textarea" placeholder='[{"code":"BF_DATA_1GB_1H","name":"1GB 1 Hour","category":"data","price":19,"agent_kes":15,"ussd_code":"*180*1*1*BF#","time_window":"12am-7pm","sim_slot":1,"validity":"1 Hour","active":true}]'></textarea>
     </div>
     <div id="importBanner" class="banner hidden" style="margin-top:10px;"></div>
     <div class="modal-foot">
       <button type="button" class="btn btn-secondary" id="cancelImportModalBtn">Cancel</button>
-      <button type="button" class="btn btn-primary" id="submitImportBtn">Validate & Replace Catalog</button>
+      <button type="button" class="btn btn-primary" id="submitImportBtn">Validate & Import</button>
     </div>
   </div>
 </div>
@@ -1462,199 +1411,104 @@
 
 <script>
 (() => {
-  // Session token kept in memory on web (with HttpOnly SameSite=None cookie) and hardware-backed
-  // Android Keystore AES-256-GCM SessionVault inside the APK so SMS/notifications never log out.
+  // Auth token kept strictly in JS memory (never localStorage / sessionStorage).
   let authToken = "";
-  let authPhone = "";
   let currentScreen = "home";
   const THEME_KEY = "sz_ui_theme";
+  const OFFERS_STORAGE_KEY = "sz_offers_catalog_v1";
+  const DARAJA_OAUTH_KEY = "sz_daraja_oauth_live";
+  const AIRTIME_MASK_KEY = "sz_airtime_masked";
+  const DEFAULT_WORKER_BASE_URL = "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+  let lastAirtimeRawText = "";
+  let lastHealthSnapshot = null;
+  let airtimeMasked = (() => {
+    try {
+      const v = localStorage.getItem(AIRTIME_MASK_KEY);
+      return v === null ? false : v === "true";
+    } catch { return false; }
+  })();
 
-  function persistNativeSession(token, phone) {
-    authToken = String(token || "").trim();
-    authPhone = String(phone || "").trim();
-    if (window.AndroidBridge && typeof window.AndroidBridge.saveSession === "function" && authToken) {
-      try { window.AndroidBridge.saveSession(authToken, authPhone); } catch { /* ignore */ }
-    }
+  function isDarajaOAuthLiveLocal() {
+    try {
+      const raw = localStorage.getItem(DARAJA_OAUTH_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.live === true);
+    } catch { return false; }
   }
 
-  function loadNativeSession() {
-    if (window.AndroidBridge && typeof window.AndroidBridge.getSession === "function") {
-      try {
-        const raw = window.AndroidBridge.getSession();
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && parsed.token) return parsed;
-        }
-      } catch { /* ignore */ }
-    }
-    return null;
-  }
-
-  function hasOfflineNativeSession() {
-    if (window.AndroidBridge && typeof window.AndroidBridge.hasOfflineSession === "function") {
-      try { return Boolean(window.AndroidBridge.hasOfflineSession()); } catch { /* ignore */ }
-    }
-    return false;
-  }
-
-  function lockNativeSession() {
-    authToken = "";
-    authPhone = "";
-    if (window.AndroidBridge && typeof window.AndroidBridge.lockSession === "function") {
-      try { window.AndroidBridge.lockSession(); } catch { /* ignore */ }
-    } else if (window.AndroidBridge && typeof window.AndroidBridge.clearSession === "function") {
-      try { window.AndroidBridge.clearSession(); } catch { /* ignore */ }
-    }
-  }
-
-  function clearAllSessionState() {
-    authToken = "";
-    authPhone = "";
-    if (window.AndroidBridge && typeof window.AndroidBridge.clearSession === "function") {
-      try { window.AndroidBridge.clearSession(); } catch { /* ignore */ }
-    }
-  }
-
-  function sanitizeOffer(raw, fallbackId = 1) {
-    if (!raw || typeof raw !== "object") return null;
-    const pickStr = (...keys) => {
-      for (const k of keys) {
-        const v = raw[k];
-        if (v !== null && v !== undefined) {
-          const s = String(v).trim();
-          if (s && s.toLowerCase() !== "null") return s;
-        }
-      }
-      return "";
-    };
-    const pickNum = (...keys) => {
-      for (const k of keys) {
-        const v = raw[k];
-        if (v === null || v === undefined || v === "") continue;
-        const n = Number(String(v).replace(/,/g, "").trim());
-        if (Number.isFinite(n)) return n;
-      }
-      return null;
-    };
-    const ussd = pickStr("ussd_template", "ussd_code", "ussd");
-    if (!ussd) return null;
-    const price = pickNum("agent_price_kes", "price", "bingwa_price_kes", "agent");
-    if (price === null || price <= 0) return null;
-    const safaricom = Math.max(0, pickNum("safaricom_price_kes", "agent_kes", "safaricom") ?? 0);
-    const category = pickStr("category").toLowerCase() || "data";
-    const name = pickStr("name") || ("Offer " + fallbackId);
-    const idNum = pickNum("id");
-    const activeRaw = raw.active;
-    const active = activeRaw === undefined || activeRaw === null
-      ? true
-      : (activeRaw === true || activeRaw === 1 || String(activeRaw).toLowerCase() === "true" || String(activeRaw) === "1");
-    return {
-      ...raw,
-      id: idNum && idNum > 0 ? Math.floor(idNum) : fallbackId,
-      code: pickStr("code"),
-      name,
-      category,
-      price,
-      agent_price_kes: price,
-      bingwa_price_kes: price,
-      agent_kes: safaricom,
-      safaricom_price_kes: safaricom,
-      ussd_code: ussd,
-      ussd_template: ussd,
-      time_window: pickStr("time_window") || "all_day",
-      sim_slot: Number(raw.sim_slot) === 2 ? 2 : 1,
-      validity: pickStr("validity"),
-      active
-    };
-  }
-
-  function sanitizeOffersList(list) {
-    if (!Array.isArray(list)) return [];
-    const out = [];
-    for (let i = 0; i < list.length; i++) {
-      const clean = sanitizeOffer(list[i], i + 1);
-      if (clean) out.push(clean);
-    }
-    return out;
-  }
-
-  function loadCachedNativeOffers() {
-    if (window.AndroidBridge && typeof window.AndroidBridge.getCachedOffersJson === "function") {
-      try {
-        const raw = window.AndroidBridge.getCachedOffersJson();
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return sanitizeOffersList(parsed);
-        }
-      } catch { /* ignore corrupt cache */ }
-    }
-    return null;
-  }
-
-  function loadCachedNativeOrders() {
-    if (window.AndroidBridge && typeof window.AndroidBridge.getLocalOrdersJson === "function") {
-      try {
-        const raw = window.AndroidBridge.getLocalOrdersJson();
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed.filter((o) => o && typeof o === "object");
-        }
-      } catch { /* ignore corrupt cache */ }
-    }
-    return null;
-  }
-
-  function hydrateLocalOrdersOverview(localOrders) {
-    if (!Array.isArray(localOrders)) return;
-    let done = 0;
-    let failed = 0;
-    let pending = 0;
-    let airtimeToday = 0;
-    const todayKey = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
-    for (const o of localOrders) {
-      const st = String(o.status || "").toLowerCase();
-      if (st === "fulfilled") {
-        done += 1;
-        const ts = Number(o.created_at || 0);
-        if (ts > 0) {
-          const dKey = new Date(ts + 3 * 3600000).toISOString().slice(0, 10);
-          if (dKey === todayKey) airtimeToday += Number(o.safaricom_price_kes || 0);
-        }
-      } else if (st === "failed") {
-        failed += 1;
+  function setDarajaOAuthLiveLocal(live) {
+    try {
+      if (live) {
+        localStorage.setItem(DARAJA_OAUTH_KEY, JSON.stringify({ live: true, checked_at: new Date().toISOString() }));
       } else {
-        pending += 1;
+        localStorage.removeItem(DARAJA_OAUTH_KEY);
       }
-    }
-    state.overview = {
-      ...(state.overview || {}),
-      summary: {
-        ...(state.overview?.summary || {}),
-        done_count: done,
-        fulfilled: done,
-        failed_count: failed,
-        failed,
-        pending_count: pending,
-        airtime_used_today_kes: airtimeToday
-      },
-      recent_orders: localOrders.slice(0, 12)
+    } catch { /* ignore storage errors */ }
+  }
+
+  function normalizeUssdLocal(tpl) {
+    return String(tpl || "").trim().replaceAll("{PHONE}", "BF");
+  }
+
+  function normalizeOffer(o, idx = 0) {
+    const agentPrice = Number(o?.agent_price ?? o?.bingwa_price_kes ?? o?.price ?? 0);
+    const safaricomPrice = Number(o?.safaricom_price ?? o?.safaricom_price_kes ?? o?.agent_kes ?? 0);
+    const id = Number(o?.id) > 0 ? Number(o.id) : (Date.now() + idx);
+    const category = ["data", "tunukiwa", "sms", "minutes"].includes(String(o?.category || "").toLowerCase())
+      ? String(o.category).toLowerCase()
+      : "data";
+    const simVal = Number(o?.sim ?? o?.sim_slot ?? 1) === 2 ? 2 : 1;
+    return {
+      id,
+      code: String(o?.code || `BF_${category.toUpperCase()}_${agentPrice || id}`).trim().toUpperCase(),
+      name: String(o?.name || "Unnamed Offer").trim(),
+      category,
+      agent_price: agentPrice,
+      safaricom_price: safaricomPrice,
+      price: agentPrice,
+      agent_kes: safaricomPrice,
+      bingwa_price_kes: agentPrice,
+      safaricom_price_kes: safaricomPrice,
+      ussd_code: normalizeUssdLocal(o?.ussd_code),
+      time_window: ["12am-7pm", "7pm-11pm", "all_day"].includes(o?.time_window) ? o.time_window : "all_day",
+      sim: simVal,
+      sim_slot: simVal,
+      validity: String(o?.validity || "").trim(),
+      retry_limit: Math.max(0, Math.min(5, Number(o?.retry_limit ?? 2))),
+      active: o?.active === undefined ? true : Boolean(o.active),
+      approval_status: o?.approval_status || "approved"
     };
   }
 
-  function isLikelyNetworkError(err) {
-    if (!navigator.onLine) return true;
-    if (!err) return false;
-    if (typeof err.status === "number") return false;
-    const msg = String(err.message || err || "");
-    return err.name === "TypeError" || /failed to fetch|network|load failed|offline|timeout/i.test(msg);
+  function saveOffersLocal(list) {
+    const normalized = (Array.isArray(list) ? list : []).map((o, i) => normalizeOffer(o, i));
+    try {
+      localStorage.setItem(OFFERS_STORAGE_KEY, JSON.stringify(normalized));
+    } catch { /* ignore quota errors */ }
+    return normalized;
+  }
+
+  function loadOffersLocal() {
+    try {
+      const raw = localStorage.getItem(OFFERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((o, i) => normalizeOffer(o, i));
+        }
+      }
+    } catch { /* ignore corrupt cache */ }
+    // Cloudflare D1 is the master source of truth — never auto-seed locally.
+    return [];
   }
 
   let state = {
     overview: null,
     settings: {},
-    offers: [],
+    offers: loadOffersLocal(),
     orders: [],
-    stats: { by_category: [], daily: [], daily_7: [], weekly_eat: [], hourly: [], airtime_used_today_kes: 0 },
+    stats: { by_category: [], daily: [], daily_7: [], hourly: [] },
     clients: [],
     resellers: [],
     syncLogs: [],
@@ -1663,13 +1517,9 @@
     orderQuery: "",
     offerCategory: "all",
     offerWindow: "all",
-    chartRange: "weekly",
-    chartMetric: "kes",
-    airtimeBalance: null,
-    airtimeHidden: false,
-    airtimeRefreshing: false
+    chartRange: "daily",
+    chartMetric: "orders"
   };
-  const pendingQuickOrders = new Map();
 
   const SCREEN_TITLES = {
     home: "Home",
@@ -1719,90 +1569,46 @@
     return String(val).replace("T", " ").slice(0, 16);
   }
 
-  function normalizeLocalMsisdn(raw) {
-    let digits = String(raw || "").replace(/\D/g, "");
-    if (digits.startsWith("254") && digits.length === 12) {
-      const rest = digits.slice(3);
-      if (/^[17]\d{8}$/.test(rest)) return "0" + rest;
-    }
-    if (digits.startsWith("0") && /^0[17]\d{8}$/.test(digits)) return digits;
-    if (/^[17]\d{8}$/.test(digits)) return "0" + digits;
+  function normalizeKenyanPhone(phoneRaw) {
+    const digits = String(phoneRaw || "").replace(/[\s\-+()]/g, "");
+    if (/^2547\d{8}$/.test(digits)) return "07" + digits.slice(4);
+    if (/^2541\d{8}$/.test(digits)) return "01" + digits.slice(4);
+    if (/^0[71]\d{8}$/.test(digits)) return digits;
     return "";
   }
 
-  function expandUssdLocal(template) {
-    return String(template || "*180*5*2*BF*1*1#")
-      .trim()
-      .replaceAll("{PHONE}", "BF");
-  }
-
-  function extractNumericBalance(raw) {
-    if (raw === null || raw === undefined) return null;
-    if (typeof raw === "number") {
-      return Number.isFinite(raw) && raw >= 0 && raw <= 10000000 ? Number(raw.toFixed(2)) : null;
-    }
-    const text = String(raw).trim();
-    if (!text) return null;
-    const stripDates = (s) =>
-      s.replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, " ")
-        .replace(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    const lines = text.replace(/\r/g, "\n").split("\n").map(stripDates).filter(Boolean);
-    const labeled = [
-      /airtime(?:\s+(?:bal(?:ance)?|credit))?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ksh\.?|kes\.?|\/-)?/i,
-      /(?:main|prepaid|account)\s+bal(?:ance)?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i,
-      /\bbal(?:ance)?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i
-    ];
-    const fallback = [
-      /(?:ksh\.?|kes\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i,
-      /([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ksh\.?|kes\.?|\/-)/i,
-      /^([0-9][0-9,]*(?:\.[0-9]{1,2})?)$/
-    ];
-    const ignoreLine = /\b(okoa|m-?pesa|bonga|bundle|data|minutes|sms|expiry|valid|expires|loan|debt)\b/i;
-    const mentionAirtime = /\b(airtime|main\s+bal|prepaid\s+bal|balance)\b/i;
-    const toNum = (tok) => {
-      const n = Number(String(tok || "").replace(/,/g, "").trim());
-      return Number.isFinite(n) && n >= 0 && n <= 10000000 ? Number(n.toFixed(2)) : null;
-    };
-    for (const line of lines) {
-      if (!mentionAirtime.test(line)) continue;
-      if (ignoreLine.test(line) && !/\bairtime\b/i.test(line)) continue;
-      for (const re of labeled) {
-        const m = line.match(re);
-        if (m) {
-          const val = toNum(m[1]);
-          if (val !== null) return val;
-        }
-      }
-    }
-    const safeFlat = lines
-      .filter((l) => !(ignoreLine.test(l) && !/\bairtime\b/i.test(l)))
-      .join(" ");
-    for (const re of labeled) {
-      const m = safeFlat.match(re);
-      if (m) {
-        const val = toNum(m[1]);
-        if (val !== null) return val;
-      }
-    }
-    for (const line of lines) {
-      if (ignoreLine.test(line) && !/\bairtime\b/i.test(line)) continue;
-      for (const re of fallback) {
-        const m = line.match(re);
-        if (m) {
-          const val = toNum(m[1]);
-          if (val !== null) return val;
-        }
-      }
-    }
-    return null;
+  function expandUssdLocal(template, phoneRaw) {
+    const tpl = normalizeUssdLocal(template);
+    if (!tpl) return "";
+    const local = normalizeKenyanPhone(phoneRaw);
+    if (!local) return tpl;
+    return tpl.replace(/\bBF\b/g, local);
   }
 
   function statusClass(status) {
     if (["fulfilled", "synced", "active", "approved"].includes(status)) return "st-ok";
     if (["failed", "suspended", "rejected"].includes(status)) return "st-danger";
     return "st-warn";
+  }
+
+  function orderSyncDisplay(order) {
+    const st = order?.status || "";
+    const sync = order?.sync_state || "";
+    const errText = `${order?.last_error || ""} ${order?.ussd_response || ""}`.toLowerCase();
+    const isUnconfirmed = ["failed", "manual_review"].includes(st) ||
+      order?.channel === "action_call_fallback" ||
+      errText.includes("code=-1") ||
+      errText.includes("invalid choice");
+    if (isUnconfirmed) {
+      return {
+        label: st === "failed" ? "Failed" : "Needs Review",
+        cls: st === "failed" ? "st-danger" : "st-warn"
+      };
+    }
+    if (st === "fulfilled" && sync === "synced") {
+      return { label: "Synced (D1)", cls: "st-ok" };
+    }
+    return { label: statusLabel(sync), cls: statusClass(sync) };
   }
 
   function statusLabel(status) {
@@ -1818,6 +1624,7 @@
       duplicate_ignored: "Duplicate skipped",
       ussd_single_shot: "USSD BF",
       accessibility_fallback: "Accessibility",
+      action_call_fallback: "Dialer fallback",
       aggregator_route_b: "Route B",
       manual: "Manual"
     };
@@ -1850,66 +1657,116 @@
 
   function resolveApiBaseUrl() {
     if (window.AndroidBridge && typeof window.AndroidBridge.getWorkerBaseUrl === "function") {
-      const bridgeUrl = String(window.AndroidBridge.getWorkerBaseUrl() || "").trim().replace(/\/+$/, "");
-      if (bridgeUrl.startsWith("https://")) return bridgeUrl;
+      try {
+        const bridgeUrl = String(window.AndroidBridge.getWorkerBaseUrl() || "").trim().replace(/\/+$/, "");
+        if (bridgeUrl.startsWith("https://")) return bridgeUrl;
+      } catch { /* fall back to default worker */ }
+      return DEFAULT_WORKER_BASE_URL;
     }
     if (window.location.protocol === "file:") {
-      return "https://mpesa-auto-bundles-backend.otsohaphilip.workers.dev";
+      return DEFAULT_WORKER_BASE_URL;
     }
     return "";
   }
 
+  function setApiBanner(msg, isError = true) {
+    const el = document.getElementById("globalApiBanner");
+    const textEl = document.getElementById("globalApiBannerText");
+    if (!el || !textEl) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      el.style.display = "none";
+      textEl.textContent = "";
+      return;
+    }
+    textEl.textContent = msg;
+    el.className = "banner " + (isError ? "banner-error" : "banner-ok");
+    el.style.display = "flex";
+  }
+
+  const dismissBtn = document.getElementById("dismissApiBannerBtn");
+  if (dismissBtn) dismissBtn.addEventListener("click", () => setApiBanner(""));
+
+  function isD1Live() {
+    if (state.overview && state.overview.d1_connected === true) return true;
+    if (lastHealthSnapshot && lastHealthSnapshot.d1_connected === true) return true;
+    if (state.overview && state.overview.d1_bound === true && !state.overview.d1_error) return true;
+    if (lastHealthSnapshot && lastHealthSnapshot.d1_bound === true && !lastHealthSnapshot.d1_error) return true;
+    return false;
+  }
+
   function updateOnlineIndicators() {
     const isOnline = navigator.onLine;
-    const d1Connected = Boolean(state.overview && (state.overview.d1_connected || state.overview.d1_bound));
+    const d1Info = state.overview || lastHealthSnapshot;
+    const d1Bound = Boolean(d1Info && d1Info.d1_bound);
+    const d1Connected = Boolean(d1Info && (d1Info.d1_connected === true || (d1Info.d1_bound === true && !d1Info.d1_error)));
+    const d1Error = d1Info && d1Info.d1_error ? String(d1Info.d1_error) : "";
+    const hasProbe = Boolean(d1Info);
+    const apiBase = resolveApiBaseUrl() || window.location.origin;
     const badge = document.getElementById("syncBadge");
     const line = document.getElementById("liveNetD1Status");
+    const dbEl = document.getElementById("healthDb");
+    if (dbEl) {
+      if (d1Connected && !d1Error) {
+        dbEl.textContent = "D1 Connected (scanfordzion_db)";
+        dbEl.className = "health-item-val ok";
+      } else if (d1Bound && d1Error) {
+        dbEl.textContent = "D1 Error";
+        dbEl.className = "health-item-val danger";
+      } else if (hasProbe) {
+        dbEl.textContent = "Worker (No D1)";
+        dbEl.className = "health-item-val warn";
+      }
+    }
     if (!isOnline) {
-      if (badge) {
-        badge.textContent = "Offline · Queuing Local";
-        badge.className = "sync-readout danger";
-      }
-      if (line) line.textContent = "Offline mode — SMS orders queue locally until reconnect";
-    } else if (d1Connected) {
-      if (badge) {
-        badge.textContent = "Online · D1 Synced";
-        badge.className = "sync-readout";
-      }
-      if (line) line.textContent = "Network Online · Cloudflare D1 connected";
+      badge.textContent = "Offline · Local Offers Saved";
+      badge.className = "sync-readout danger";
+      line.textContent = "Offline — offers stay saved in localStorage; Worker sync resumes when back online";
+    } else if (d1Connected && !d1Error) {
+      badge.textContent = "D1 Connected (scanfordzion_db)";
+      badge.className = "sync-readout";
+      line.textContent = "D1 Connected (scanfordzion_db) · Worker live";
+    } else if (d1Bound && d1Error) {
+      badge.textContent = "Online · D1 Error";
+      badge.className = "sync-readout danger";
+      line.textContent = "D1 DB bound but probe failed: " + d1Error;
+    } else if (hasProbe) {
+      badge.textContent = "Online · Worker (No D1)";
+      badge.className = "sync-readout warn";
+      line.textContent = "Live Worker connected (" + apiBase + ") · Bind env.DB (scanfordzion_db) for cloud persistence";
     } else {
-      if (badge) {
-        badge.textContent = "Online · Worker (No D1)";
-        badge.className = "sync-readout warn";
-      }
-      if (line) line.textContent = "Network Online · Worker active (no D1 binding yet)";
+      badge.textContent = "Connecting Worker…";
+      badge.className = "sync-readout warn";
+      line.textContent = "Target Worker: " + apiBase;
     }
   }
   window.addEventListener("online", updateOnlineIndicators);
   window.addEventListener("offline", updateOnlineIndicators);
 
-  async function api(path, options = {}, _retried = false) {
+  async function api(path, options = {}) {
+    const base = resolveApiBaseUrl();
+    const fullUrl = /^https?:\/\//i.test(path) ? path : (base + (path.startsWith("/") ? path : "/" + path));
     const headers = {
       "Content-Type": "application/json",
-      "X-Requested-With": "fetch",
       ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
       ...(options.headers || {})
     };
-    const base = resolveApiBaseUrl();
-    const url = /^https?:\/\//i.test(path) ? path : (base ? base + (path.startsWith("/") ? path : "/" + path) : path);
-    const res = await fetch(url, { ...options, headers, credentials: "include" });
-    if (res.status === 401 && !_retried && !path.includes("/api/admin/login") && !path.includes("/api/admin/bootstrap")) {
-      // Guard against transient 401s on background resume/SMS bursts: restore encrypted native token and retry once without logging out.
-      const saved = loadNativeSession();
-      if (saved && saved.token && saved.token !== authToken) {
-        authToken = saved.token;
-        return api(path, options, true);
-      }
+    let res;
+    try {
+      res = await fetch(fullUrl, { ...options, mode: "cors", headers });
+    } catch (netErr) {
+      const msg = `Network/CORS error reaching ${fullUrl}: ${netErr.message || "Request failed"}`;
+      setApiBanner(msg, true);
+      throw new Error(msg);
     }
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text().catch(() => "");
+    let data = {};
+    try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = {}; }
     if (!res.ok) {
-      const err = new Error(data.message || data.error || "Request failed (" + res.status + ")");
-      err.status = res.status;
-      throw err;
+      const detail = data.message || data.error || rawText.slice(0, 180) || res.statusText || "Request failed";
+      const msg = `HTTP ${res.status} — ${detail}`;
+      setApiBanner(msg, true);
+      throw new Error(msg);
     }
     return data;
   }
@@ -1917,12 +1774,16 @@
   function switchScreen(name) {
     if (!SCREEN_TITLES[name]) return;
     currentScreen = name;
+    document.getElementById("topbarTitle").textContent = SCREEN_TITLES[name];
     Object.keys(SCREEN_TITLES).forEach((k) => {
       document.getElementById("screen-" + k).classList.toggle("hidden", k !== name);
     });
     document.querySelectorAll("[data-screen]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-screen") === name);
     });
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+      try { window.AndroidBridge.setAuthenticated(Boolean(authToken), name); } catch {}
+    }
     if (name === "orders") loadOrders();
     if (name === "offers") loadOffers();
     if (name === "stats") loadStatsAndClients();
@@ -1934,39 +1795,53 @@
     const activeOffers = state.offers.filter((o) => o.active);
     const list = activeOffers.length ? activeOffers : state.offers;
     sel.innerHTML = list.map((o) =>
-      `<option value="${Number(o.id)}">${esc(o.name)} — KSh ${Number(o.price)} (SIM ${Number(o.sim_slot)})</option>`
+      `<option value="${Number(o.id)}">${esc(o.name)} — KSh ${Number(o.agent_price ?? o.price)} (SIM ${Number(o.sim ?? o.sim_slot ?? 1)})</option>`
     ).join("");
     updateUssdPreview();
   }
 
   function updateUssdPreview() {
-    const raw = document.getElementById("qfPhone").value || "0712345678";
+    const raw = (document.getElementById("qfPhone").value || "").trim();
     const offerId = Number(document.getElementById("qfOffer").value);
     const offer = state.offers.find((o) => Number(o.id) === offerId);
-    const tpl = offer ? offer.ussd_code : "*180*5*2*BF*1*1#";
-    document.getElementById("qfUssdPreview").textContent = expandUssdLocal(tpl, raw);
+    const tpl = offer ? offer.ussd_code : "";
+    const out = tpl ? expandUssdLocal(tpl, raw) : "Select an offer from D1 catalog";
+    document.getElementById("qfUssdPreview").textContent = out;
   }
 
   function formatExecLine(simOverride) {
     const s = state.settings || {};
-    const sim = Number(simOverride) === 2 ? 2 : Number(simOverride) === 1 ? 1 : (Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const configuredSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const sim = Number(simOverride) === 2 ? 2 : Number(simOverride) === 1 ? 1 : configuredSim;
+    const msisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
     const subId = String(s.ussd_execution_line_sub_id || ("sub-" + sim)).trim();
-    const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : ("Agent Line " + sim);
-    const label = String(s.ussd_execution_line_label || defaultLabel).trim();
-    return `SIM ${sim} · ${subId} · ${label}`;
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · " + msisdn + " (SIM " + sim + ")")).trim();
+    return `SIM ${sim} · ${msisdn} · ${subId} · ${label}`;
   }
 
   function syncExecutionLineUi() {
     const s = state.settings || {};
-    const defaultSim = Number(s.ussd_execution_line_sim) === 2 ? 2 : 1;
-    const defaultLabel = defaultSim === 1 ? "0181678731 · Safaricom KE" : ("Agent Line " + defaultSim);
-    const label = String(s.ussd_execution_line_label || defaultLabel).trim();
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const defaultSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const msisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
+    const label = String(s.ussd_execution_line_label || ("Safaricom KE · " + msisdn + " (SIM " + defaultSim + ")")).trim();
     const subId = String(s.ussd_execution_line_sub_id || ("sub-" + defaultSim)).trim();
     const qfSel = document.getElementById("qfExecSim");
     if (qfSel) {
       qfSel.innerHTML = [1, 2].map((slot) => {
         const slotSub = slot === defaultSim ? subId : ("sub-" + slot);
-        const slotLabel = slot === defaultSim ? label : (slot === 1 ? "0181678731 · Safaricom KE" : "Agent Line 2");
+        const slotLabel = slot === defaultSim ? label : ("Agent Line " + slot);
         return `<option value="${slot}">SIM ${slot} · ${esc(slotSub)} · ${esc(slotLabel)}</option>`;
       }).join("");
       qfSel.value = String(defaultSim);
@@ -1974,165 +1849,117 @@
     const execBar = document.getElementById("offersExecLineText");
     if (execBar) execBar.textContent = formatExecLine(defaultSim);
     const healthSims = document.getElementById("healthSims");
-    if (healthSims) healthSims.textContent = defaultSim === 1 ? "SIM 1 · 0181678731" : `SIM ${defaultSim} · ${subId}`;
+    if (healthSims) healthSims.textContent = `SIM ${defaultSim} · ${subId}`;
   }
 
-  function renderAirtimeBalance() {
-    const valEl = document.getElementById("airtimeBalanceValue");
-    const card = document.getElementById("airtimeBalanceCard");
-    const eyeBtn = document.getElementById("airtimeEyeBtn");
-    const eyeIcon = document.getElementById("airtimeEyeIcon");
-    if (!valEl || !card || !eyeBtn || !eyeIcon) return;
-
-    card.classList.toggle("is-refreshing", state.airtimeRefreshing);
-    if (state.airtimeHidden) {
-      valEl.textContent = "••••••";
-      eyeBtn.setAttribute("aria-label", "Show airtime balance");
-      eyeIcon.innerHTML = `<path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.7 21.7 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>`;
-    } else {
-      valEl.textContent = state.airtimeBalance === null
-        ? "KSh —"
-        : `KSh ${Number(state.airtimeBalance).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      eyeBtn.setAttribute("aria-label", "Hide airtime balance");
-      eyeIcon.innerHTML = `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>`;
+  let selectedBarIndex = -1;
+  function getWeeklyEatBars() {
+    const fallbackDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const apiWeekly = state.stats && Array.isArray(state.stats.weekly_eat) ? state.stats.weekly_eat : null;
+    let bridgeWeekly = null;
+    if (window.AndroidBridge && typeof window.AndroidBridge.getWeeklyEatSeriesJson === "function") {
+      try {
+        const parsed = JSON.parse(window.AndroidBridge.getWeeklyEatSeriesJson() || "[]");
+        if (Array.isArray(parsed) && parsed.length === 7) bridgeWeekly = parsed;
+      } catch {}
     }
-  }
-
-  function renderDockBar() {
-    const toggleBtn = document.getElementById("dockToggleBtn");
-    if (!toggleBtn) return;
-    const masterOn = Boolean(state.settings?.master_enabled);
-    toggleBtn.textContent = masterOn ? "Pause" : "Start";
-    toggleBtn.className = "btn " + (masterOn ? "btn-danger" : "btn-primary");
-    toggleBtn.setAttribute("aria-pressed", String(masterOn));
-  }
-
-  function setQuickStatus(message, kind = "") {
-    const bar = document.getElementById("qfStatusBar");
-    if (!bar) return;
-    if (!message) {
-      bar.classList.add("hidden");
-      bar.textContent = "";
-      return;
-    }
-    bar.textContent = message;
-    bar.className = "qf-status" + (kind ? " " + kind : "");
+    const base = (apiWeekly && apiWeekly.length === 7)
+      ? apiWeekly
+      : (bridgeWeekly || fallbackDays.map((lbl) => ({ label: lbl, sales_kes: 0, fulfilled: 0 })));
+    return base.map((item, idx) => {
+      const apiSales = Number(item.sales_kes ?? item.revenue_kes ?? 0);
+      const apiCount = Number(item.fulfilled ?? item.orders ?? 0);
+      const localItem = bridgeWeekly && bridgeWeekly[idx] ? bridgeWeekly[idx] : null;
+      const localSales = Number(localItem?.sales_kes ?? 0);
+      const localCount = Number(localItem?.fulfilled ?? 0);
+      return {
+        label: String(item.label || fallbackDays[idx]),
+        sales_kes: Math.max(apiSales, localSales),
+        fulfilled: Math.max(apiCount, localCount)
+      };
+    });
   }
 
   function renderHomeChart() {
     const wrap = document.getElementById("homeChartWrap");
-    const legend = document.getElementById("homeChartLegend");
     const readout = document.getElementById("homeChartReadout");
     const subtitle = document.getElementById("homeChartSubtitle");
     if (!wrap) return;
 
-    const isWeekly = state.chartRange !== "daily";
-    const isKes = state.chartMetric === "kes";
-    const fallbackWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label) => ({
-      label, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0
-    }));
-    const series = isWeekly
-      ? ((state.stats.weekly_eat && state.stats.weekly_eat.length === 7) ? state.stats.weekly_eat : fallbackWeek)
-      : (state.stats.hourly || []);
-
-    subtitle.textContent = isWeekly
-      ? "Mon–Sun EAT fulfilled activity from live ledger"
-      : "Today's 2-hour EAT buckets from live ledger";
-
-    if (isKes) {
-      legend.innerHTML = `
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#22d3ee,#0ea5e9);"></span>Revenue (KSh)</span>
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#34d399);"></span>Airtime Used (KSh)</span>
-      `;
-    } else {
-      legend.innerHTML = `
-        <span class="legend-dot"><span class="legend-swatch" style="background:linear-gradient(135deg,#10b981,#06b6d4);"></span>Fulfilled Orders</span>
-        <span class="legend-dot"><span class="legend-swatch" style="background:rgba(148,163,184,0.45);"></span>Total Orders</span>
-      `;
+    const bars = getWeeklyEatBars();
+    const weekTotalKes = bars.reduce((a, b) => a + b.sales_kes, 0);
+    const weekTotalOrders = bars.reduce((a, b) => a + b.fulfilled, 0);
+    if (subtitle) {
+      subtitle.textContent = `Mon–Sun (EAT) · KSh ${fmtNum(Math.round(weekTotalKes))} · ${fmtNum(weekTotalOrders)} fulfilled`;
     }
 
-    const totalVal = series.reduce((acc, p) => {
-      return acc + (isKes ? Number(p.revenue_kes || 0) + Number(p.agent_kes || 0) : Number(p.orders || 0) + Number(p.fulfilled || 0));
-    }, 0);
+    const rawMax = Math.max(0, ...bars.map((b) => b.sales_kes));
+    const maxVal = rawMax <= 0 ? 100 : Math.ceil(rawMax / 50) * 50;
 
-    if (!series.length || totalVal === 0) {
-      readout.textContent = isWeekly ? "0 fulfilled this week (EAT)" : "0 fulfilled today (EAT)";
-      wrap.innerHTML = `
-        <div class="empty-state" style="padding:24px 14px; border:1px dashed var(--border-strong); border-radius:10px;">
-          <strong>No fulfilled orders yet</strong>
-          ${isWeekly ? "Mon–Sun EAT" : "Today's"} bars update automatically from real fulfilled orders.
-        </div>`;
-      return;
-    }
-
-    const vals = series.map((p) =>
-      isKes
-        ? Math.max(Number(p.revenue_kes || 0), Number(p.agent_kes || 0))
-        : Math.max(Number(p.orders || 0), Number(p.fulfilled || 0))
-    );
-    const maxVal = Math.max(1, ...vals);
     const W = 720;
-    const H = 210;
-    const padL = 44;
-    const padR = 14;
-    const padT = 16;
-    const padB = 34;
+    const H = 228;
+    const padL = 58;
+    const padR = 18;
+    const padT = 22;
+    const padB = 38;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const slotW = plotW / series.length;
-    const barW = Math.min(20, Math.max(6, (slotW - 8) / 2));
+    const baselineY = padT + plotH;
 
-    const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-      const y = padT + plotH - t * plotH;
-      const lbl = Math.round(t * maxVal);
+    const tickSteps = 4;
+    const gridLines = Array.from({ length: tickSteps + 1 }, (_, i) => {
+      const frac = i / tickSteps;
+      const y = baselineY - frac * plotH;
+      const val = Math.round(frac * maxVal);
       return `
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" class="chart-grid-line" />
-        <text x="${padL - 8}" y="${(y + 3).toFixed(1)}" text-anchor="end" class="chart-axis-text">${lbl}</text>
+        <text x="${padL - 9}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="chart-axis-text">${fmtNum(val)}</text>
       `;
     }).join("");
 
-    const bars = series.map((p, i) => {
+    const slotW = plotW / 7;
+    const barW = Math.min(48, slotW * 0.54);
+    const rects = bars.map((b, i) => {
       const cx = padL + i * slotW + slotW / 2;
-      const v1 = isKes ? Number(p.agent_kes || 0) : Number(p.fulfilled || 0);
-      const v2 = isKes ? Number(p.revenue_kes || 0) : Number(p.orders || 0);
-      const h1 = (v1 / maxVal) * plotH;
-      const h2 = (v2 / maxVal) * plotH;
-      const y1 = padT + plotH - h1;
-      const y2 = padT + plotH - h2;
-      const tip = isKes
-        ? `${p.label} · Rev KSh ${fmtNum(p.revenue_kes)} · Airtime KSh ${fmtNum(p.agent_kes)}`
-        : `${p.label} · ${fmtNum(p.fulfilled)} fulfilled / ${fmtNum(p.orders)} total`;
-      const showLabel = isWeekly || i % 2 === 0 || series.length <= 8;
+      const x = cx - barW / 2;
+      const barH = b.sales_kes > 0 ? Math.max(3, (b.sales_kes / maxVal) * plotH) : 0;
+      const y = baselineY - barH;
+      const tip = `${b.label} · KSh ${fmtNum(Math.round(b.sales_kes))} · ${b.fulfilled} ${b.fulfilled === 1 ? "order" : "orders"}`;
+      const isSelected = i === selectedBarIndex;
       return `
-        <g data-chart-tip="${esc(tip)}">
-          <rect x="${(cx - barW - 1.5).toFixed(1)}" y="${y2.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v2 > 0 ? 3 : 0, h2).toFixed(1)}" rx="3"
-            fill="${isKes ? "url(#gradSecondary)" : "rgba(148,163,184,0.45)"}" class="chart-bar-secondary" />
-          <rect x="${(cx + 1.5).toFixed(1)}" y="${y1.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(v1 > 0 ? 3 : 0, h1).toFixed(1)}" rx="3"
-            fill="url(#gradPrimary)" class="chart-bar-primary" />
-          ${showLabel ? `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text">${esc(p.label)}</text>` : ""}
+        <g data-bar-idx="${i}" data-chart-tip="${esc(tip)}" style="cursor:pointer;">
+          <rect x="${(padL + i * slotW).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + 26}" fill="transparent" />
+          ${barH > 0
+            ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="${isSelected ? "#34d399" : "url(#bfBarGrad)"}" class="bf-bar-rect" />`
+            : `<line x1="${x.toFixed(1)}" y1="${baselineY.toFixed(1)}" x2="${(x + barW).toFixed(1)}" y2="${baselineY.toFixed(1)}" stroke="rgba(148,163,184,0.35)" stroke-width="2" />`
+          }
+          <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="chart-axis-text" style="font-weight:${isSelected ? "700" : "600"};">${esc(b.label)}</text>
         </g>
       `;
     }).join("");
 
     wrap.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Sales and fulfillment chart">
+      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Weekly Sales in KSh bar chart">
         <defs>
-          <linearGradient id="gradPrimary" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="bfBarGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10b981" />
-            <stop offset="100%" stop-color="#06b6d4" />
-          </linearGradient>
-          <linearGradient id="gradSecondary" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#22d3ee" />
-            <stop offset="100%" stop-color="#0284c7" />
+            <stop offset="100%" stop-color="#059669" />
           </linearGradient>
         </defs>
+        <text x="12" y="${(padT + plotH / 2).toFixed(1)}" transform="rotate(-90 12 ${(padT + plotH / 2).toFixed(1)})" text-anchor="middle" class="chart-axis-text">KSh</text>
         ${gridLines}
-        ${bars}
+        <line x1="${padL}" y1="${baselineY.toFixed(1)}" x2="${W - padR}" y2="${baselineY.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1.2" />
+        ${rects}
       </svg>
     `;
-    readout.textContent = isKes
-      ? `Peak KSh ${fmtNum(maxVal)}`
-      : `Peak ${fmtNum(maxVal)} orders`;
+    if (readout) {
+      if (selectedBarIndex >= 0 && bars[selectedBarIndex]) {
+        const b = bars[selectedBarIndex];
+        readout.textContent = `${b.label} · KSh ${fmtNum(Math.round(b.sales_kes))} · ${b.fulfilled} ${b.fulfilled === 1 ? "order" : "orders"}`;
+      } else {
+        readout.textContent = "Tap a bar to inspect";
+      }
+    }
   }
 
   function renderOverview() {
@@ -2141,65 +1968,64 @@
     const s = ov.settings || {};
     const sum = ov.summary || {};
 
-    const winEl = document.getElementById("activeWindowText");
-    if (winEl) winEl.textContent = ov.active_window || "12am-7pm";
-    const masterOn = Boolean(s.master_enabled);
-    const masterBtn = document.getElementById("masterToggleBtn");
-    if (masterBtn) masterBtn.setAttribute("aria-checked", String(masterOn));
-    const masterLbl = document.getElementById("masterStateLabel");
-    if (masterLbl) masterLbl.textContent = masterOn ? "Auto-Fulfillment Active" : "Auto-Fulfillment Paused";
+    document.getElementById("activeWindowText").textContent = ov.active_window || "12am-7pm";
+    const hasBridgeState = Boolean(window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function");
+    const masterOn = hasBridgeState
+      ? Boolean(window.AndroidBridge.isAutomationRunning())
+      : Boolean(s.master_enabled);
+    state.settings = { ...(state.settings || {}), master_enabled: masterOn };
+    if (ov.settings) ov.settings.master_enabled = masterOn;
+    document.getElementById("masterToggleBtn").setAttribute("aria-checked", String(masterOn));
+    document.getElementById("masterStateLabel").textContent = masterOn
+      ? "Auto-Fulfillment Active"
+      : "Auto-Fulfillment Paused";
 
     const dbEl = document.getElementById("healthDb");
-    if (dbEl) {
-      if (ov.d1_connected || ov.d1_bound) {
-        dbEl.textContent = "D1 Connected";
-        dbEl.className = "health-item-val ok";
-      } else {
-        dbEl.textContent = "Worker (No D1)";
-        dbEl.className = "health-item-val warn";
-      }
+    if (ov.d1_connected === true || (ov.d1_bound && !ov.d1_error)) {
+      dbEl.textContent = "D1 Connected (scanfordzion_db)";
+      dbEl.className = "health-item-val ok";
+    } else if (ov.d1_bound && ov.d1_error) {
+      dbEl.textContent = "D1 Error";
+      dbEl.className = "health-item-val danger";
+    } else {
+      dbEl.textContent = "Worker (No D1)";
+      dbEl.className = "health-item-val warn";
     }
     updateOnlineIndicators();
 
+    const darajaLive = Boolean(ov.daraja_oauth_live || isDarajaOAuthLiveLocal());
     const darajaEl = document.getElementById("healthDaraja");
-    if (darajaEl) {
-      darajaEl.textContent = ov.daraja_configured ? "Configured" : "Not configured";
-      darajaEl.className = "health-item-val " + (ov.daraja_configured ? "ok" : "warn");
+    if (darajaLive) {
+      darajaEl.textContent = "OAuth Live";
+      darajaEl.className = "health-item-val ok";
+    } else if (ov.daraja_configured) {
+      darajaEl.textContent = "Configured";
+      darajaEl.className = "health-item-val warn";
+    } else {
+      darajaEl.textContent = "Not configured";
+      darajaEl.className = "health-item-val warn";
+    }
+    const netLine = document.getElementById("liveNetD1Status");
+    if (netLine && navigator.onLine && isD1Live() && darajaLive) {
+      netLine.textContent = "D1 Connected (scanfordzion_db) · Daraja C2B: OAuth Live";
     }
 
     syncExecutionLineUi();
     const rbEl = document.getElementById("healthRouteB");
-    if (rbEl) {
-      rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
-      rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
-    }
+    rbEl.textContent = s.aggregator_route_b_enabled ? "Enabled (Hook)" : "Disabled";
+    rbEl.className = "health-item-val " + (s.aggregator_route_b_enabled ? "warn" : "");
 
-    const doneCount = Number(sum.done_count ?? sum.fulfilled ?? 0);
-    const failedCount = Number(sum.failed_count ?? sum.failed ?? 0);
-    const pendingCount = Number(sum.pending_count ?? ((sum.queued || 0) + (sum.dialing || 0) + (sum.manual_review || 0)));
-    // Strictly computed from real fulfilled orders today in EAT (0 when none today; no cached/stale value).
-    const airtimeToday = Number(sum.airtime_used_today_kes ?? state.stats?.airtime_used_today_kes ?? 0);
+    document.getElementById("kpiFulfilled").textContent = fmtNum(sum.fulfilled);
+    document.getElementById("kpiTotal").textContent = fmtNum(sum.total_orders);
+    document.getElementById("kpiRevenue").textContent = fmtNum(sum.revenue_kes);
+    document.getElementById("kpiCost").textContent = fmtNum(sum.agent_cost_kes);
+    document.getElementById("kpiProfit").textContent = fmtNum(sum.profit_kes);
+    document.getElementById("kpiOfferCount").textContent = fmtNum(ov.offer_count || state.offers.length);
+    document.getElementById("kpiQueue").textContent = fmtNum((sum.queued || 0) + (sum.manual_review || 0));
+    document.getElementById("kpiFailed").textContent = fmtNum(sum.failed);
+    document.getElementById("kpiPendingSync").textContent = fmtNum(sum.local_pending);
 
-    // Hydrate Airtime Balance from Worker D1 sync or native cache without zeroing a known good balance.
-    const serverBal = extractNumericBalance(ov.airtime_balance_kes);
-    if (serverBal !== null && (state.airtimeBalance === null || serverBal !== state.airtimeBalance)) {
-      if (state.airtimeBalance === null || ov.airtime_balance_updated_at) {
-        state.airtimeBalance = serverBal;
-      }
-    } else if (state.airtimeBalance === null && window.AndroidBridge && typeof window.AndroidBridge.getAirtimeBalance === "function") {
-      try {
-        const nativeBal = extractNumericBalance(window.AndroidBridge.getAirtimeBalance());
-        if (nativeBal !== null) state.airtimeBalance = nativeBal;
-      } catch { /* ignore */ }
-    }
-
-    document.getElementById("kpiDone").textContent = fmtNum(doneCount);
-    document.getElementById("kpiFailed").textContent = fmtNum(failedCount);
-    document.getElementById("kpiPending").textContent = fmtNum(pendingCount);
-    document.getElementById("kpiAirtimeToday").textContent = `KSh ${fmtNum(airtimeToday)}`;
-
-    renderAirtimeBalance();
-    renderDockBar();
+    renderAirtimeCard();
     renderHomeChart();
 
     const body = document.getElementById("recentOrdersBody");
@@ -2208,16 +2034,19 @@
       body.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No orders yet</strong>Incoming Daraja C2B confirmations and Quick BF dispatches will appear here.</div></td></tr>`;
       return;
     }
-    body.innerHTML = rows.map((o) => `
+    body.innerHTML = rows.map((o) => {
+      const sd = orderSyncDisplay(o);
+      return `
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}</td>
         <td>${esc(o.offer_name)}${o.execution_line ? `<div class="muted mono" style="font-size:11px;">${esc(o.execution_line)}</div>` : ""}</td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
-        <td class="${o.status === "failed" ? "st-danger" : (o.status === "manual_review" ? "st-warn" : statusClass(o.sync_state))}">${esc(o.status === "failed" ? "Failed" : (o.status === "manual_review" ? "Needs Review" : statusLabel(o.sync_state)))}</td>
+        <td class="${sd.cls}">${esc(sd.label)}</td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
   }
 
   function renderOrders() {
@@ -2227,30 +2056,31 @@
       body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><strong>No matching orders</strong>Clear your filter or queue a Quick BF order from Home.</div></td></tr>`;
       return;
     }
-    body.innerHTML = rows.map((o) => `
+    body.innerHTML = rows.map((o) => {
+      const sd = orderSyncDisplay(o);
+      return `
       <tr>
         <td class="mono">${esc(o.trans_id || o.order_reference)}</td>
         <td class="mono">${esc(o.customer_phone)}${o.customer_name ? `<div class="muted" style="font-size:11px;font-family:var(--font-sans);">${esc(o.customer_name)}</div>` : ""}</td>
-        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">${esc(o.execution_line || ("SIM " + Number(o.sim_slot || 1)))}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div>${o.ussd_response ? `<div class="muted mono" style="font-size:10px;margin-top:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(o.ussd_response)}">${esc(o.ussd_response)}</div>` : ""}${o.last_error ? `<div style="font-size:10px;color:var(--danger);margin-top:2px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(o.last_error)}">${esc(o.last_error)}</div>` : ""}</td>
+        <td>${esc(o.offer_name)}<div class="muted mono" style="font-size:11px;">${esc(o.execution_line || ("SIM " + Number(o.sim_slot || 1)))}${o.retry_count ? ` · Retry ${Number(o.retry_count)}` : ""}</div></td>
         <td class="right mono">${fmtNum(o.amount)}</td>
         <td class="muted">${esc(statusLabel(o.channel))}</td>
         <td class="${statusClass(o.status)}">${esc(statusLabel(o.status))}</td>
-        <td class="${o.status === "failed" ? "st-danger" : (o.status === "manual_review" ? "st-warn" : statusClass(o.sync_state))}">${esc(o.status === "failed" ? "Failed" : (o.status === "manual_review" ? "Needs Review" : statusLabel(o.sync_state)))}</td>
+        <td class="${sd.cls}">${esc(sd.label)}</td>
         <td class="right">
           ${["failed", "manual_review"].includes(o.status)
             ? `<button class="btn btn-secondary btn-sm" data-retry-id="${Number(o.id)}">Retry</button>`
             : `<span class="muted">—</span>`}
         </td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
   }
 
   function updateCategoryCounts() {
     const counts = { all: state.offers.length, data: 0, tunukiwa: 0, sms: 0, minutes: 0 };
     state.offers.forEach((o) => {
-      if (!o || typeof o !== "object") return;
-      const cat = String(o.category || "data").toLowerCase();
-      if (counts[cat] !== undefined) counts[cat] += 1;
+      if (counts[o.category] !== undefined) counts[o.category] += 1;
     });
     document.getElementById("catTabAll").textContent = `All (${counts.all})`;
     document.getElementById("catTabData").textContent = `Data (${counts.data})`;
@@ -2260,10 +2090,8 @@
   }
 
   function renderOffers() {
-    try {
-      state.offers = sanitizeOffersList(state.offers);
-      updateCategoryCounts();
-      syncExecutionLineUi();
+    updateCategoryCounts();
+    syncExecutionLineUi();
 
     const total = state.offers.length;
     const activeCount = state.offers.filter((o) => Boolean(o.active)).length;
@@ -2294,10 +2122,12 @@
     const defaultExecSub = String(state.settings?.ussd_execution_line_sub_id || ("sub-" + defaultExecSim)).trim();
 
     listEl.innerHTML = filtered.map((o) => {
-      const margin = Number(o.price) - Number(o.agent_kes || 0);
+      const bingwaPrice = Number(o.agent_price ?? o.bingwa_price_kes ?? o.price ?? 0);
+      const safaricomCost = Number(o.safaricom_price ?? o.safaricom_price_kes ?? o.agent_kes ?? 0);
+      const margin = bingwaPrice - safaricomCost;
       const winLabel = o.time_window === "all_day" ? "All day" : o.time_window;
       const retryLimit = Number(o.retry_limit ?? 2);
-      const simSlot = Number(o.sim_slot || 1);
+      const simSlot = Number(o.sim ?? o.sim_slot ?? 1);
       const lineSub = simSlot === defaultExecSim ? defaultExecSub : ("sub-" + simSlot);
       return `
         <article class="glass offer-card ${o.active ? "" : "is-paused"}">
@@ -2318,13 +2148,13 @@
 
           <div class="offer-strip">
             <div class="offer-cell">
-              <div class="offer-cell-label">Safaricom Price</div>
-              <div class="offer-cell-val mono">KSh ${fmtNum(o.agent_kes)}</div>
-              <div class="offer-cell-sub">Buy cost</div>
+              <div class="offer-cell-label">Safaricom Cost</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(safaricomCost)}</div>
+              <div class="offer-cell-sub">Airtime deduction</div>
             </div>
             <div class="offer-cell">
-              <div class="offer-cell-label">Agent Price</div>
-              <div class="offer-cell-val mono">KSh ${fmtNum(o.price)}</div>
+              <div class="offer-cell-label">Bingwa Pay</div>
+              <div class="offer-cell-val mono">KSh ${fmtNum(bingwaPrice)}</div>
               <div class="offer-cell-sub ${margin >= 0 ? "st-ok" : "st-danger"} mono">+${fmtNum(margin)} margin</div>
             </div>
             <div class="offer-cell">
@@ -2357,12 +2187,6 @@
         </article>
       `;
     }).join("");
-    } catch (err) {
-      const listEl = document.getElementById("offersCardList");
-      if (listEl) {
-        listEl.innerHTML = `<div class="glass panel"><div class="empty-state"><strong>Unable to display offers</strong>${esc(err?.message || "Sync again when online.")}</div></div>`;
-      }
-    }
   }
 
   function renderStats() {
@@ -2442,10 +2266,20 @@
     document.getElementById("setSmsParse").setAttribute("aria-checked", String(Boolean(s.sms_auto_parse_enabled)));
     document.getElementById("setAccessFallback").setAttribute("aria-checked", String(Boolean(s.accessibility_fallback_enabled)));
     document.getElementById("setRouteB").setAttribute("aria-checked", String(Boolean(s.aggregator_route_b_enabled)));
-    document.getElementById("setExecSim").value = String(Number(s.ussd_execution_line_sim) === 2 ? 2 : 1);
-    document.getElementById("setExecSubId").value = String(s.ussd_execution_line_sub_id || "sub-1");
-    document.getElementById("setExecLabel").value = String(s.ussd_execution_line_label || "0181678731 · Safaricom KE");
-    document.getElementById("setSimData").value = String(s.active_sim_data || 1);
+    const bridgeSim = (window.AndroidBridge && typeof window.AndroidBridge.getPreferredSimSlot === "function")
+      ? Number(window.AndroidBridge.getPreferredSimSlot())
+      : 0;
+    const bridgeMsisdn = (window.AndroidBridge && typeof window.AndroidBridge.getDialingMsisdn === "function")
+      ? String(window.AndroidBridge.getDialingMsisdn() || "").trim()
+      : "";
+    const prefSim = Number(s.preferred_sim_slot || s.ussd_execution_line_sim || bridgeSim) === 2 ? 2 : 1;
+    const dialMsisdn = String(s.dialing_msisdn || bridgeMsisdn || "0181678731").trim();
+    const dialEl = document.getElementById("setDialingMsisdn");
+    if (dialEl) dialEl.value = dialMsisdn;
+    document.getElementById("setExecSim").value = String(prefSim);
+    document.getElementById("setExecSubId").value = String(s.ussd_execution_line_sub_id || ("sub-" + prefSim));
+    document.getElementById("setExecLabel").value = String(s.ussd_execution_line_label || ("Safaricom KE · " + dialMsisdn + " (SIM " + prefSim + ")"));
+    document.getElementById("setSimData").value = String(s.active_sim_data || prefSim);
     document.getElementById("setSimTunukiwa").value = String(s.active_sim_tunukiwa || 2);
     document.getElementById("setWakeLock").value = String(s.wake_lock_seconds || 25);
     document.getElementById("setMaxRetries").value = String(s.max_retries ?? 2);
@@ -2496,72 +2330,38 @@
   }
 
   async function loadOffers() {
-    if (!navigator.onLine) {
-      const cached = loadCachedNativeOffers();
-      if (cached !== null) {
-        state.offers = cached;
-        renderOffers();
-        renderQuickOfferSelect();
-      }
-      return;
+    // Always pull from Cloudflare D1 (master source of truth) and cache locally for offline use.
+    // Never auto-seed or overwrite existing offers.
+    if (!state.offers.length) {
+      state.offers = loadOffersLocal();
+      renderOffers();
+      renderQuickOfferSelect();
     }
     try {
       const data = await api("/api/offers");
-      state.offers = sanitizeOffersList(data.offers || []);
+      if (Array.isArray(data.offers)) {
+        const fromD1 = data.d1_bound === true || data.source === "d1";
+        if (fromD1 || state.offers.length === 0) {
+          state.offers = saveOffersLocal(data.offers);
+        }
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+    } catch (err) {
       renderOffers();
       renderQuickOfferSelect();
-    } catch (err) {
-      if (isLikelyNetworkError(err)) {
-        const cached = loadCachedNativeOffers();
-        if (cached !== null) {
-          state.offers = cached;
-          renderOffers();
-          renderQuickOfferSelect();
-          return;
-        }
-      }
-      throw err;
+      toast("Offline cache shown (" + err.message + ")", "error");
     }
   }
 
   async function loadOrders() {
-    const applyLocalFilter = (rows) => {
-      const q = state.orderQuery.trim().toLowerCase();
-      return (rows || []).filter((o) => {
-        if (!o || typeof o !== "object") return false;
-        const stOk = state.orderStatus === "all" || o.status === state.orderStatus;
-        const syOk = state.orderSync === "all" || o.sync_state === state.orderSync;
-        const qOk = !q || [o.trans_id, o.customer_phone, o.customer_name, o.offer_name].some((v) => String(v || "").toLowerCase().includes(q));
-        return stOk && syOk && qOk;
-      });
-    };
-    if (!navigator.onLine) {
-      const localOrders = loadCachedNativeOrders();
-      if (localOrders !== null) {
-        state.orders = applyLocalFilter(localOrders);
-        renderOrders();
-      }
-      return;
-    }
-    try {
-      const qs = new URLSearchParams();
-      if (state.orderStatus !== "all") qs.set("status", state.orderStatus);
-      if (state.orderSync !== "all") qs.set("sync_state", state.orderSync);
-      if (state.orderQuery.trim()) qs.set("q", state.orderQuery.trim());
-      const data = await api("/api/orders?" + qs.toString());
-      state.orders = data.orders || [];
-      renderOrders();
-    } catch (err) {
-      if (isLikelyNetworkError(err)) {
-        const localOrders = loadCachedNativeOrders();
-        if (localOrders !== null) {
-          state.orders = applyLocalFilter(localOrders);
-          renderOrders();
-          return;
-        }
-      }
-      toast(err.message, "error");
-    }
+    const qs = new URLSearchParams();
+    if (state.orderStatus !== "all") qs.set("status", state.orderStatus);
+    if (state.orderSync !== "all") qs.set("sync_state", state.orderSync);
+    if (state.orderQuery.trim()) qs.set("q", state.orderQuery.trim());
+    const data = await api("/api/orders?" + qs.toString());
+    state.orders = data.orders || [];
+    renderOrders();
   }
 
   async function loadStatsAndClients() {
@@ -2586,39 +2386,13 @@
     renderSettings();
   }
 
-  function hydrateOfflineSnapshot() {
-    const cachedOffers = loadCachedNativeOffers();
-    if (cachedOffers !== null) {
-      state.offers = cachedOffers;
-      renderOffers();
-      renderQuickOfferSelect();
-    }
-    const localOrders = loadCachedNativeOrders();
-    if (localOrders !== null) {
-      hydrateLocalOrdersOverview(localOrders);
-      state.orders = localOrders;
-      if (currentScreen === "orders") renderOrders();
-    }
-    renderOverview();
-  }
-
   async function refreshAll() {
-    updateOnlineIndicators();
-    if (!navigator.onLine) {
-      hydrateOfflineSnapshot();
-      return;
-    }
     try {
       await Promise.all([loadOverview(), loadOffers()]);
       if (currentScreen === "orders") await loadOrders();
       if (currentScreen === "stats") await loadStatsAndClients();
       if (currentScreen === "settings") await loadSettingsAndLogs();
     } catch (err) {
-      if (isLikelyNetworkError(err)) {
-        hydrateOfflineSnapshot();
-        updateOnlineIndicators();
-        return;
-      }
       toast(err.message, "error");
     }
   }
@@ -2628,22 +2402,15 @@
     document.getElementById("authView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     switchScreen("home");
+    if (window.AndroidBridge && typeof window.AndroidBridge.syncPendingSms === "function") {
+      try { window.AndroidBridge.syncPendingSms(); } catch {}
+    }
     await refreshAll();
   }
 
   async function checkBootstrap() {
-    if (!navigator.onLine) {
-      document.getElementById("loginForm").classList.remove("hidden");
-      document.getElementById("bootstrapForm").classList.add("hidden");
-      setAuthBanner("No internet connection — connect to sign in", true);
-      return;
-    }
     try {
       const info = await api("/api/admin/bootstrap-status");
-      if (info && (info.d1_connected || info.d1_bound)) {
-        state.overview = { ...(state.overview || {}), d1_bound: Boolean(info.d1_bound), d1_connected: Boolean(info.d1_connected) };
-        updateOnlineIndicators();
-      }
       if (info.needs_bootstrap) {
         document.getElementById("loginForm").classList.add("hidden");
         document.getElementById("bootstrapForm").classList.remove("hidden");
@@ -2652,245 +2419,58 @@
         document.getElementById("bootstrapForm").classList.add("hidden");
       }
     } catch (err) {
-      if (isLikelyNetworkError(err)) {
-        setAuthBanner("No internet connection — connect to sign in", true);
-      } else {
-        setAuthBanner("Unable to reach server status: " + err.message, true);
-      }
+      setAuthBanner("Unable to reach server status: " + err.message, true);
     }
   }
 
-  // Event bindings — sign-in is online-only; once signed in, the app works fully offline.
+  // Event bindings
   document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     setAuthBanner("");
-    if (!navigator.onLine) {
-      setAuthBanner("No internet connection — connect to sign in", true);
-      return;
-    }
     const phone = document.getElementById("loginPhone").value.trim();
     const password = document.getElementById("loginPassword").value;
     try {
       const data = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ phone, password }) });
-      if (!data || !data.token) {
-        setAuthBanner("Server returned an invalid login session. Please try again.", true);
-        return;
-      }
-      persistNativeSession(data.token, data.phone || phone);
+      authToken = data.token;
       await enterDashboard(data.phone || phone);
     } catch (err) {
-      if (isLikelyNetworkError(err)) {
-        setAuthBanner("No internet connection — connect to sign in", true);
-      } else {
-        setAuthBanner(err.message, true);
-      }
+      setAuthBanner(err.message, true);
     }
   });
 
   document.getElementById("bootstrapForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     setAuthBanner("");
-    if (!navigator.onLine) {
-      setAuthBanner("No internet connection — connect to sign in", true);
-      return;
-    }
     const phone = document.getElementById("bootPhone").value.trim();
     const password = document.getElementById("bootPassword").value;
     try {
       const data = await api("/api/admin/bootstrap", { method: "POST", body: JSON.stringify({ phone, password }) });
-      if (!data || !data.token) {
-        setAuthBanner("Server returned an invalid session. Please try again.", true);
-        return;
-      }
-      persistNativeSession(data.token, data.phone || phone);
+      authToken = data.token;
       toast("Admin account claimed for SCANFORDZION ENTERPRISE.", "ok");
       await enterDashboard(data.phone || phone);
     } catch (err) {
-      setAuthBanner(isLikelyNetworkError(err) ? "No internet connection — connect to sign in" : err.message, true);
+      setAuthBanner(err.message, true);
     }
   });
 
-  document.getElementById("logoutBtn").addEventListener("click", async () => {
-    if (navigator.onLine) {
-      try {
-        await api("/api/admin/logout", { method: "POST" });
-      } catch { /* clear locally even if request fails */ }
+  document.getElementById("logoutBtn").addEventListener("click", () => {
+    authToken = "";
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+      try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
     }
-    clearAllSessionState();
     document.getElementById("appView").classList.add("hidden");
     document.getElementById("authView").classList.remove("hidden");
     document.getElementById("loginPassword").value = "";
     checkBootstrap();
   });
 
-  window.addEventListener("online", () => {
-    updateOnlineIndicators();
-    if (window.AndroidBridge && typeof window.AndroidBridge.triggerBackgroundSync === "function") {
-      try { window.AndroidBridge.triggerBackgroundSync(); } catch { /* ignore */ }
-    }
-    if (authToken && !document.getElementById("appView").classList.contains("hidden")) {
-      refreshAll();
-    }
-  });
-
-  async function restoreSessionAndBoot() {
-    try {
-      // Once signed in, keep the encrypted session active even when offline (never force logout on network loss).
-      const saved = loadNativeSession();
-      if (saved && saved.token) {
-        authToken = saved.token;
-        authPhone = saved.phone || "";
-        await enterDashboard(authPhone);
-        return;
-      }
-      if (!navigator.onLine) {
-        checkBootstrap();
-        return;
-      }
-      try {
-        const me = await api("/api/admin/me");
-        if (me && me.status === "OK") {
-          authPhone = me.phone || "";
-          await enterDashboard(authPhone);
-          return;
-        }
-      } catch {
-        // No active cookie session — fall through to online sign-in screen.
-      }
-      checkBootstrap();
-    } catch (err) {
-      setAuthBanner(
-        navigator.onLine ? ("Startup issue: " + (err?.message || "Please sign in.")) : "No internet connection — connect to sign in",
-        true
-      );
-      try { checkBootstrap(); } catch { /* ignore */ }
-    }
-  }
-
-  document.getElementById("dockRefreshBtn").addEventListener("click", async () => {
-    await refreshAll();
-    toast("Dashboard synced.");
-  });
-
-  async function toggleMasterFulfillment() {
-    const next = !Boolean(state.settings?.master_enabled);
-    try {
-      const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ master_enabled: next }) });
-      state.settings = data.settings;
-      if (state.overview) state.overview.settings = data.settings;
-      renderOverview();
-      toast(next ? "Auto-fulfillment started." : "Auto-fulfillment paused.", "ok");
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  }
-
-  document.getElementById("dockToggleBtn").addEventListener("click", toggleMasterFulfillment);
-
-  document.getElementById("airtimeEyeBtn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    state.airtimeHidden = !state.airtimeHidden;
-    renderAirtimeBalance();
-  });
-
-  function triggerSilentAirtimeRefresh() {
-    if (state.airtimeRefreshing) return;
+  document.getElementById("refreshBtn").addEventListener("click", async () => {
     if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
-      state.airtimeRefreshing = true;
-      renderAirtimeBalance();
-      window.AndroidBridge.refreshAirtimeBalance();
-    } else {
-      toast("Tap Airtime Balance inside the Android app to query *144# on SIM 1.");
+      try { window.AndroidBridge.refreshAirtimeBalance("*144#"); } catch {}
     }
-  }
-
-  document.getElementById("airtimeBalanceCard").addEventListener("click", triggerSilentAirtimeRefresh);
-  document.getElementById("airtimeBalanceCard").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      triggerSilentAirtimeRefresh();
-    }
+    await refreshAll();
+    toast("Dashboard synced & *144# balance requested.");
   });
-
-  window.__onAndroidAirtimeBalance = async (raw) => {
-    state.airtimeRefreshing = false;
-    try {
-      const data = typeof raw === "string" ? JSON.parse(raw) : raw;
-      const numeric = data && data.balance !== undefined ? extractNumericBalance(data.balance) : null;
-      if (numeric !== null) {
-        state.airtimeBalance = numeric;
-        if (authToken || !document.getElementById("appView").classList.contains("hidden")) {
-          api("/api/admin/balance", {
-            method: "POST",
-            body: JSON.stringify({ airtime_balance: numeric })
-          }).catch(() => { /* keep local parsed balance if offline */ });
-        }
-      }
-    } catch {
-      // Never display raw USSD or promo text on failure
-    }
-    renderAirtimeBalance();
-  };
-
-  window.__onAndroidUssdResult = async (raw) => {
-    let data;
-    try {
-      data = typeof raw === "string" ? JSON.parse(raw) : raw;
-    } catch {
-      return;
-    }
-    const transId = String(data?.trans_id || "").trim().toUpperCase();
-    const pending = pendingQuickOrders.get(transId);
-    const nextStatus = ["dialing", "fulfilled", "manual_review", "failed"].includes(data?.status) ? data.status : "manual_review";
-    const nextChannel = ["ussd_single_shot", "accessibility_fallback"].includes(data?.channel)
-      ? data.channel
-      : "ussd_single_shot";
-    const nextSim = Number(data?.sim_slot) === 2 ? 2 : 1;
-    const rawResp = typeof data?.ussd_response === "string" && data.ussd_response.trim()
-      ? data.ussd_response.trim().slice(0, 600)
-      : null;
-    const execLine = String(data?.execution_line || (pending ? pending.executionLine : "SIM 1 · sub-1 · 0181678731")).slice(0, 120);
-
-    if (nextStatus === "dialing") {
-      setQuickStatus(data?.message || `USSD dialog detected — Accessibility fallback active (${execLine})`, "warn");
-    } else if (nextStatus === "fulfilled") {
-      setQuickStatus(data?.message || `Fulfilled ${transId} via ${execLine}`, "ok");
-      pendingQuickOrders.delete(transId);
-    } else if (nextStatus === "manual_review") {
-      setQuickStatus(data?.message || `Needs Review ${transId}: awaiting carrier confirmation (${execLine})`, "warn");
-      pendingQuickOrders.delete(transId);
-    } else {
-      setQuickStatus(`Failed ${transId}: ${data?.message || "USSD failed"}`, "error");
-      pendingQuickOrders.delete(transId);
-    }
-
-    if (pending && pending.id) {
-      try {
-        await api(`/api/orders/${pending.id}/status`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            status: nextStatus,
-            channel: nextChannel,
-            sim_slot: nextSim,
-            execution_line: execLine,
-            ussd_response: rawResp,
-            last_error: nextStatus === "fulfilled" ? null : String(data?.message || rawResp || "Unconfirmed or failed USSD session"),
-            device_id: "android-bridge"
-          })
-        });
-        await loadOverview();
-        if (currentScreen === "orders") await loadOrders();
-      } catch (err) {
-        if (isLikelyNetworkError(err)) {
-          hydrateOfflineSnapshot();
-        } else {
-          toast("Ledger update failed: " + err.message, "error");
-        }
-      }
-    } else {
-      hydrateOfflineSnapshot();
-    }
-  };
 
   document.querySelectorAll("[data-screen]").forEach((btn) => {
     btn.addEventListener("click", () => switchScreen(btn.getAttribute("data-screen")));
@@ -2906,7 +2486,37 @@
     toast("Theme updated to " + (btn.getAttribute("data-theme-choice") === "light" ? "Light" : "Dark Liquid Glass") + ".");
   });
 
-  document.getElementById("masterToggleBtn").addEventListener("click", toggleMasterFulfillment);
+  document.getElementById("masterToggleBtn").addEventListener("click", async (e) => {
+    const next = e.currentTarget.getAttribute("aria-checked") !== "true";
+    // Native bottom bar + WebView toggle stay immediately in sync as single source of truth
+    window.onAutomationStateChanged(next);
+    if (window.AndroidBridge && typeof window.AndroidBridge.setAutomationRunning === "function") {
+      try { window.AndroidBridge.setAutomationRunning(next); } catch {}
+    }
+    try {
+      const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify({ master_enabled: next }) });
+      const syncedSettings = { ...(data.settings || {}), master_enabled: next };
+      state.settings = syncedSettings;
+      if (state.overview) state.overview.settings = syncedSettings;
+      renderOverview();
+      toast(next ? "Auto-fulfillment enabled." : "Auto-fulfillment paused.", "ok");
+    } catch (err) {
+      toast("Updated locally · Worker sync failed: " + err.message, "error");
+    }
+  });
+
+  // Native Android bridge callback invoked when Start/Stop bottom bar toggles state
+  window.onAutomationStateChanged = (isRunning) => {
+    const enabled = Boolean(isRunning);
+    state.settings = { ...(state.settings || {}), master_enabled: enabled };
+    if (state.overview && state.overview.settings) {
+      state.overview.settings.master_enabled = enabled;
+    }
+    const toggleBtn = document.getElementById("masterToggleBtn");
+    const stateLabel = document.getElementById("masterStateLabel");
+    if (toggleBtn) toggleBtn.setAttribute("aria-checked", String(enabled));
+    if (stateLabel) stateLabel.textContent = enabled ? "Auto-Fulfillment Active" : "Auto-Fulfillment Paused";
+  };
 
   document.getElementById("qfPhone").addEventListener("input", updateUssdPreview);
   document.getElementById("qfOffer").addEventListener("change", updateUssdPreview);
@@ -2920,122 +2530,40 @@
     }
   });
 
-  // Home chart toggles & hover readout
-  document.getElementById("chartRangeTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chart-range]");
-    if (!btn) return;
-    state.chartRange = btn.getAttribute("data-chart-range");
-    document.querySelectorAll("#chartRangeTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderHomeChart();
-  });
-  document.getElementById("chartMetricTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chart-metric]");
-    if (!btn) return;
-    state.chartMetric = btn.getAttribute("data-chart-metric");
-    document.querySelectorAll("#chartMetricTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderHomeChart();
-  });
-  document.getElementById("homeChartWrap").addEventListener("pointermove", (e) => {
-    const grp = e.target.closest("[data-chart-tip]");
-    if (grp) document.getElementById("homeChartReadout").textContent = grp.getAttribute("data-chart-tip");
-  });
+  // Home bar graph tap & hover tooltip
+  const _homeChartWrap = document.getElementById("homeChartWrap");
+  if (_homeChartWrap) {
+    _homeChartWrap.addEventListener("click", (e) => {
+      const grp = e.target.closest("[data-bar-idx]");
+      if (!grp) return;
+      selectedBarIndex = Number(grp.getAttribute("data-bar-idx"));
+      renderHomeChart();
+    });
+    _homeChartWrap.addEventListener("pointermove", (e) => {
+      const grp = e.target.closest("[data-chart-tip]");
+      if (grp) document.getElementById("homeChartReadout").textContent = grp.getAttribute("data-chart-tip");
+    });
+  }
 
   document.getElementById("quickDialForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const rawPhone = document.getElementById("qfPhone").value.trim();
-    const normalizedPhone = normalizeLocalMsisdn(rawPhone);
+    const normalizedPhone = normalizeKenyanPhone(rawPhone);
     if (!normalizedPhone) {
-      setQuickStatus("Enter a valid Kenyan mobile number (07XX, 01XX, 2547XX, or 2541XX).", "error");
+      toast("Enter a valid Kenyan MSISDN (2547..., 2541..., 07..., or 01...).", "error");
       return;
     }
     const offer_id = Number(document.getElementById("qfOffer").value);
     const execution_sim = Number(document.getElementById("qfExecSim").value || 1);
-    const selectedOffer = (state.offers || []).find((o) => Number(o.id) === offer_id) || null;
-    const hasNativeBridge = Boolean(window.AndroidBridge && typeof window.AndroidBridge.dispatchQuickUssd === "function");
-    const canQueueOffline = Boolean(window.AndroidBridge && typeof window.AndroidBridge.queueOfflineQuickOrder === "function");
-    const allowFallback = Boolean(state.settings?.accessibility_fallback_enabled ?? true);
-    const execLineHint = execution_sim === 1 ? "SIM 1 · 0181678731 · Safaricom KE" : formatExecLine(execution_sim);
-
-    const runOfflineQuickDispatch = () => {
-      const localTransId = `QBF_${Date.now()}`;
-      const localUssd = expandUssdLocal(selectedOffer?.ussd_code || selectedOffer?.ussd_template || "", normalizedPhone);
-      const localAmount = Number(selectedOffer?.price ?? selectedOffer?.bingwa_price_kes ?? 0) || 0;
-      const localCost = Number(selectedOffer?.safaricom_price_kes ?? selectedOffer?.agent_kes ?? 0) || 0;
-      const localName = String(selectedOffer?.name || "Quick BF Offer");
-      if (canQueueOffline) {
-        try {
-          window.AndroidBridge.queueOfflineQuickOrder(
-            localTransId,
-            normalizedPhone,
-            localAmount,
-            localCost,
-            localName,
-            localUssd,
-            execution_sim,
-            execLineHint
-          );
-        } catch {
-          // Proceed with live USSD dial even if local queue write fails
-        }
-      }
-      if (hasNativeBridge) {
-        pendingQuickOrders.set(localTransId, { id: null, ussd: localUssd, executionLine: execLineHint });
-        setQuickStatus(`Offline — dialing ${localUssd} on ${execLineHint} (queued for D1 sync)...`, "dialing");
-        window.AndroidBridge.dispatchQuickUssd(localTransId, localUssd, execution_sim, allowFallback);
-      } else {
-        setQuickStatus("Offline — connect to internet or open in Android app to dial.", "warn");
-      }
-      document.getElementById("qfPhone").value = "";
-      updateUssdPreview();
-      hydrateOfflineSnapshot();
-    };
-
-    document.getElementById("qfPhone").value = normalizedPhone;
-    updateUssdPreview();
-
-    if (!navigator.onLine) {
-      runOfflineQuickDispatch();
-      return;
-    }
-
-    setQuickStatus(
-      hasNativeBridge
-        ? `Dialing ${normalizedPhone} on ${execLineHint}...`
-        : `Creating ledger order for ${normalizedPhone} on ${execLineHint}...`,
-      "dialing"
-    );
-
+    const previewDial = document.getElementById("qfUssdPreview").textContent;
     try {
-      const data = await api("/api/orders", {
-        method: "POST",
-        body: JSON.stringify({
-          customer_phone: normalizedPhone,
-          offer_id,
-          execution_sim,
-          initial_status: hasNativeBridge ? "dialing" : "queued"
-        })
-      });
-      const order = data.order || {};
-      const expandedUssd = data.ussd || expandUssdLocal(selectedOffer?.ussd_code || null, normalizedPhone);
-      const execLine = data.execution_line || execLineHint;
-
-      if (hasNativeBridge && order.trans_id) {
-        pendingQuickOrders.set(order.trans_id, { id: order.id, ussd: expandedUssd, executionLine: execLine });
-        setQuickStatus(`Dialing ${expandedUssd} on ${execLine}...`, "dialing");
-        window.AndroidBridge.dispatchQuickUssd(order.trans_id, expandedUssd, execution_sim, allowFallback);
-      } else {
-        setQuickStatus(`Queued ${expandedUssd} on ${execLine} (open in Android app for live SIM dispatch).`, "warn");
-      }
+      const data = await api("/api/orders", { method: "POST", body: JSON.stringify({ customer_phone: normalizedPhone, offer_id, execution_sim }) });
+      const finalDial = data.ussd || previewDial;
+      toast(`Queued Quick BF: ${finalDial} (${data.execution_line || "SIM " + execution_sim})`, "ok");
       document.getElementById("qfPhone").value = "";
       updateUssdPreview();
       await loadOverview();
-      if (currentScreen === "orders") await loadOrders();
     } catch (err) {
-      if (isLikelyNetworkError(err) && hasNativeBridge) {
-        runOfflineQuickDispatch();
-        return;
-      }
-      setQuickStatus(err.message, "error");
       toast(err.message, "error");
     }
   });
@@ -3072,7 +2600,7 @@
   });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
-    const header = ["TransID", "CustomerMSISDN", "Offer", "ExecutionLine", "Agent_Price_KES", "Safaricom_Price_KES", "Channel", "Status", "SyncState"];
+    const header = ["TransID", "CustomerMSISDN", "Offer", "ExecutionLine", "Amount_KES", "Agent_KES", "Channel", "Status", "SyncState"];
     const lines = state.orders.map((o) =>
       [o.trans_id || o.order_reference, o.customer_phone, o.offer_name, o.execution_line || ("SIM " + (o.sim_slot || 1)), o.amount, o.agent_kes, o.channel, o.status, o.sync_state]
         .map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")
@@ -3089,7 +2617,7 @@
     toast("Exported orders CSV.", "ok");
   });
 
-  // Offers filters, add/edit/delete/transfer, JSON import/export, reset seed
+  // Offers filters, add/edit/delete/transfer, JSON import/export
   document.getElementById("offerCatTabs").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-cat]");
     if (!btn) return;
@@ -3115,14 +2643,14 @@
     document.getElementById("eoCategory").value = offer ? offer.category : (state.offerCategory !== "all" ? state.offerCategory : "data");
     document.getElementById("eoValidity").value = offer ? (offer.validity || "") : "";
     document.getElementById("eoCode").value = "";
-    document.getElementById("eoPrice").value = offer ? offer.price : "";
-    document.getElementById("eoAgent").value = offer ? offer.agent_kes : "";
+    document.getElementById("eoPrice").value = offer ? (offer.agent_price ?? offer.price) : "";
+    document.getElementById("eoAgent").value = offer ? (offer.safaricom_price ?? offer.agent_kes) : "";
     document.getElementById("eoWindow").value = offer ? offer.time_window : "all_day";
-    document.getElementById("eoSim").value = String(offer ? offer.sim_slot : (Number(state.settings?.ussd_execution_line_sim) === 2 ? 2 : 1));
+    document.getElementById("eoSim").value = String(offer ? (offer.sim ?? offer.sim_slot ?? 1) : (Number(state.settings?.ussd_execution_line_sim) === 2 ? 2 : 1));
     document.getElementById("eoRetryLimit").value = String(offer ? (offer.retry_limit ?? 2) : 2);
-    const tpl = offer ? offer.ussd_code : "*180*5*2*BF*1*1#";
+    const tpl = offer ? offer.ussd_code : "*180*1*1*BF#";
     document.getElementById("eoUssd").value = tpl;
-    document.getElementById("eoUssdPreview").textContent = expandUssdLocal(tpl, "0712345678");
+    document.getElementById("eoUssdPreview").textContent = normalizeUssdLocal(tpl);
     document.getElementById("editOfferModal").classList.remove("hidden");
   }
 
@@ -3144,12 +2672,14 @@
     if (toggleBtn) {
       const id = Number(toggleBtn.getAttribute("data-toggle-offer"));
       const active = toggleBtn.getAttribute("data-next-active") === "true";
+      state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? { ...o, active } : o)));
+      renderOffers();
+      renderQuickOfferSelect();
       try {
         await api(`/api/admin/offers/${id}/active`, { method: "PATCH", body: JSON.stringify({ active }) });
-        toast(active ? "Offer enabled." : "Offer paused.", "ok");
-        await loadOffers();
+        toast(active ? "Offer enabled & synced to D1." : "Offer paused & synced to D1.", "ok");
       } catch (err) {
-        toast(err.message, "error");
+        toast("Saved locally · D1 sync failed: " + err.message, "error");
       }
       return;
     }
@@ -3165,13 +2695,13 @@
       const id = Number(delBtn.getAttribute("data-delete-offer"));
       const name = delBtn.getAttribute("data-delete-name") || "this offer";
       document.getElementById("delOfferId").value = String(id);
-      document.getElementById("deleteOfferCopy").textContent = `Delete "${name}" from the catalog? You can restore the canonical 31-offer seed anytime using Reset 31 seed.`;
+      document.getElementById("deleteOfferCopy").textContent = `Delete "${name}" from Cloudflare D1? You can back up or restore offers anytime using Export JSON and Import JSON.`;
       document.getElementById("deleteOfferModal").classList.remove("hidden");
     }
   });
 
   document.getElementById("eoUssd").addEventListener("input", (e) => {
-    document.getElementById("eoUssdPreview").textContent = expandUssdLocal(e.target.value, "0712345678");
+    document.getElementById("eoUssdPreview").textContent = normalizeUssdLocal(e.target.value) || "Keep BF verbatim";
   });
 
   function closeModal() {
@@ -3183,32 +2713,65 @@
     e.preventDefault();
     const mode = document.getElementById("eoMode").value;
     const id = Number(document.getElementById("eoId").value);
+    const agentPrice = Number(document.getElementById("eoPrice").value);
+    const safaricomPrice = Number(document.getElementById("eoAgent").value);
+    const simVal = Number(document.getElementById("eoSim").value) === 2 ? 2 : 1;
     const payload = {
       name: document.getElementById("eoName").value.trim(),
-      price: Number(document.getElementById("eoPrice").value),
-      agent_kes: Number(document.getElementById("eoAgent").value),
+      agent_price: agentPrice,
+      safaricom_price: safaricomPrice,
+      price: agentPrice,
+      agent_kes: safaricomPrice,
+      bingwa_price_kes: agentPrice,
+      safaricom_price_kes: safaricomPrice,
       time_window: document.getElementById("eoWindow").value,
-      sim_slot: Number(document.getElementById("eoSim").value),
+      sim: simVal,
+      sim_slot: simVal,
       retry_limit: Number(document.getElementById("eoRetryLimit").value),
-      ussd_code: document.getElementById("eoUssd").value.trim()
+      ussd_code: normalizeUssdLocal(document.getElementById("eoUssd").value.trim())
     };
-    try {
-      if (mode === "create") {
-        payload.category = document.getElementById("eoCategory").value;
-        payload.validity = document.getElementById("eoValidity").value.trim() || "24 Hours";
-        const codeRaw = document.getElementById("eoCode").value.trim();
-        if (codeRaw) payload.code = codeRaw;
-        payload.active = true;
-        await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
-        toast("Offer added (normalized to BF).", "ok");
-      } else {
-        await api(`/api/admin/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-        toast("Offer updated (normalized to BF).", "ok");
-      }
+    if (mode === "create") {
+      payload.category = document.getElementById("eoCategory").value;
+      payload.validity = document.getElementById("eoValidity").value.trim() || "24 Hours";
+      const codeRaw = document.getElementById("eoCode").value.trim();
+      payload.code = (codeRaw || `BF_${payload.category.toUpperCase()}_${agentPrice}_${Date.now().toString(36)}`).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+      payload.active = true;
+      const nextId = Math.max(0, ...state.offers.map((o) => Number(o.id) || 0)) + 1;
+      const localOffer = normalizeOffer({ ...payload, id: nextId }, state.offers.length);
+      state.offers = saveOffersLocal([localOffer, ...state.offers]);
+      renderOffers();
+      renderQuickOfferSelect();
+      document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
       closeModal();
-      await loadOffers();
-    } catch (err) {
-      toast(err.message, "error");
+      try {
+        const res = await api("/api/admin/offers", { method: "POST", body: JSON.stringify(payload) });
+        if (res.offer) {
+          const synced = normalizeOffer(res.offer);
+          state.offers = saveOffersLocal(state.offers.map((o) => (o.id === localOffer.id ? synced : o)));
+          renderOffers();
+          renderQuickOfferSelect();
+        }
+        toast("Offer created & synced to Cloudflare D1.", "ok");
+      } catch (err) {
+        toast("Offer saved locally · D1 sync failed: " + err.message, "error");
+      }
+    } else {
+      state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? normalizeOffer({ ...o, ...payload, id }) : o)));
+      renderOffers();
+      renderQuickOfferSelect();
+      closeModal();
+      try {
+        const res = await api(`/api/admin/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        if (res.offer) {
+          const synced = normalizeOffer(res.offer);
+          state.offers = saveOffersLocal(state.offers.map((o) => (Number(o.id) === id ? synced : o)));
+          renderOffers();
+          renderQuickOfferSelect();
+        }
+        toast("Offer updated & synced to Cloudflare D1.", "ok");
+      } catch (err) {
+        toast("Offer saved locally · D1 sync failed: " + err.message, "error");
+      }
     }
   });
 
@@ -3227,18 +2790,30 @@
     e.preventDefault();
     const category = document.getElementById("trCategory").value;
     const target_sim = Number(document.getElementById("trTargetSim").value);
+    let localUpdated = 0;
+    state.offers = saveOffersLocal(state.offers.map((o) => {
+      if (category === "all" || o.category === category) {
+        localUpdated += 1;
+        return { ...o, sim_slot: target_sim };
+      }
+      return o;
+    }));
+    renderOffers();
+    renderQuickOfferSelect();
+    closeTransferModal();
     try {
       const res = await api("/api/admin/offers/transfer", {
         method: "POST",
         body: JSON.stringify({ category, target_sim })
       });
-      state.offers = res.offers || state.offers;
-      renderOffers();
-      renderQuickOfferSelect();
-      closeTransferModal();
-      toast(`Transferred ${res.updated} offer(s) to SIM ${target_sim}.`, "ok");
+      if (Array.isArray(res.offers) && res.offers.length) {
+        state.offers = saveOffersLocal(res.offers);
+        renderOffers();
+        renderQuickOfferSelect();
+      }
+      toast(`Transferred ${res.updated ?? localUpdated} offer(s) to SIM ${target_sim} & synced.`, "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast(`Updated locally (${localUpdated}) · D1 sync failed: ${err.message}`, "error");
     }
   });
 
@@ -3251,158 +2826,53 @@
   document.getElementById("confirmDeleteOfferBtn").addEventListener("click", async () => {
     const id = Number(document.getElementById("delOfferId").value);
     if (!id) return;
+    state.offers = saveOffersLocal(state.offers.filter((o) => Number(o.id) !== id));
+    renderOffers();
+    renderQuickOfferSelect();
+    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    closeDeleteModal();
     try {
       await api(`/api/admin/offers/${id}`, { method: "DELETE" });
-      closeDeleteModal();
-      toast("Offer deleted.", "ok");
-      await loadOffers();
+      toast("Offer deleted & synced to D1.", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast("Deleted locally · D1 sync failed: " + err.message, "error");
     }
   });
 
-  function toCleanExportOffers(list) {
-    return (Array.isArray(list) ? list : [])
-      .filter((o) => o && o.active !== false && o.active !== 0)
-      .map((o) => ({
-        category: String(o.category || "data").toUpperCase(),
-        name: String(o.name || ""),
-        agent_price_kes: Number(o.agent_price_kes ?? o.price ?? 0),
-        safaricom_price_kes: Number(o.safaricom_price_kes ?? o.agent_kes ?? 0),
-        ussd_template: String(o.ussd_template ?? o.ussd_code ?? "")
-      }));
-  }
+  // Export JSON
+  document.getElementById("exportOffersJsonBtn").addEventListener("click", () => {
+    const clean = state.offers.map(({ id, code, name, category, agent_price, safaricom_price, ussd_code, time_window, sim, validity, retry_limit, active }) => ({
+      id, code, name, category, agent_price, safaricom_price, ussd_code, time_window, sim, validity, retry_limit: retry_limit ?? 2, active
+    }));
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "scanfordzion-offers-d1.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast("Exported " + clean.length + " offers JSON.", "ok");
+  });
 
-  function validateClientOffersArray(rawInput) {
-    const list = Array.isArray(rawInput) ? rawInput : (rawInput && Array.isArray(rawInput.offers) ? rawInput.offers : null);
-    if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
-      throw new Error("Provide a JSON array containing 1 to 200 offers.");
-    }
-    const normalized = [];
-    for (let i = 0; i < list.length; i += 1) {
-      const row = list[i];
-      if (!row || typeof row !== "object") {
-        throw new Error(`Row ${i + 1}: offer must be a JSON object.`);
-      }
-      const category = String(row.category || "").trim().toUpperCase();
-      if (!["DATA", "TUNUKIWA", "SMS", "MINUTES"].includes(category)) {
-        throw new Error(`Row ${i + 1}: category must be DATA, TUNUKIWA, SMS, or MINUTES.`);
-      }
-      const name = String(row.name || "").trim();
-      if (!name || name.length > 120) {
-        throw new Error(`Row ${i + 1}: name is required.`);
-      }
-      const agentPrice = Number(row.agent_price_kes ?? row.price ?? row.bingwa_price_kes);
-      if (!Number.isFinite(agentPrice) || agentPrice <= 0 || agentPrice > 1000000) {
-        throw new Error(`Row ${i + 1}: agent_price_kes must be a positive number.`);
-      }
-      const safaricomPrice = Number(row.safaricom_price_kes ?? row.agent_kes ?? 0);
-      if (!Number.isFinite(safaricomPrice) || safaricomPrice < 0 || safaricomPrice > 1000000) {
-        throw new Error(`Row ${i + 1}: safaricom_price_kes must be zero or positive.`);
-      }
-      const ussdTemplate = String(row.ussd_template ?? row.ussd_code ?? "").trim().replaceAll("{PHONE}", "BF");
-      if (!ussdTemplate || !/^[*0-9#]+$/.test(ussdTemplate.replaceAll("BF", ""))) {
-        throw new Error(`Row ${i + 1}: ussd_template must contain only *, #, digits, and BF.`);
-      }
-      normalized.push({
-        category,
-        name,
-        agent_price_kes: agentPrice,
-        safaricom_price_kes: safaricomPrice,
-        ussd_template: ussdTemplate
-      });
-    }
-    return normalized;
-  }
-
-  async function handleExportOffersJson() {
-    let exportRows = [];
-    if (navigator.onLine) {
-      try {
-        const res = await api("/api/offers/export");
-        exportRows = Array.isArray(res) ? res : (Array.isArray(res?.offers) ? res.offers : []);
-      } catch (err) {
-        if (!isLikelyNetworkError(err)) {
-          toast("Export failed: " + err.message, "error");
-          return;
-        }
-        exportRows = toCleanExportOffers(state.offers);
-      }
-    } else {
-      exportRows = toCleanExportOffers(state.offers);
-    }
-
-    if (!exportRows.length) {
-      toast("No active offers to export yet.", "warn");
-      return;
-    }
-
-    const jsonText = JSON.stringify(exportRows, null, 2);
-    let copied = false;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(jsonText);
-        copied = true;
-      }
-    } catch { /* fallback below */ }
-    if (!copied && window.AndroidBridge && typeof window.AndroidBridge.copyToClipboard === "function") {
-      try { copied = Boolean(window.AndroidBridge.copyToClipboard(jsonText)); } catch { /* ignore */ }
-    }
-
-    try {
-      if (window.AndroidBridge && typeof window.AndroidBridge.shareOffersJson === "function") {
-        window.AndroidBridge.shareOffersJson(jsonText);
-      } else {
-        const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "scanfordzion-offers.json";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-      }
-    } catch {
-      // Clipboard copy already ran
-    }
-
-    toast(
-      copied
-        ? `Exported ${exportRows.length} offers (copied to clipboard & saved).`
-        : `Exported ${exportRows.length} offers JSON.`,
-      "ok"
-    );
-  }
-
+  // Import JSON modal
   function closeImportModal() {
     document.getElementById("importOffersModal").classList.add("hidden");
     document.getElementById("importBanner").classList.add("hidden");
   }
-
-  function openImportReplaceModal() {
-    document.getElementById("importBanner").classList.add("hidden");
+  document.getElementById("openImportModalBtn").addEventListener("click", () => {
     document.getElementById("importOffersModal").classList.remove("hidden");
-    const area = document.getElementById("importJsonArea");
-    if (!area.value.trim() && state.offers.length) {
-      area.value = JSON.stringify(toCleanExportOffers(state.offers), null, 2);
+    if (!document.getElementById("importJsonArea").value.trim() && state.offers.length) {
+      document.getElementById("importJsonArea").value = JSON.stringify(
+        state.offers.map(({ code, name, category, agent_price, safaricom_price, ussd_code, time_window, sim, validity, retry_limit, active }) => ({
+          code, name, category, agent_price, safaricom_price, ussd_code, time_window, sim, validity, retry_limit: retry_limit ?? 2, active
+        })),
+        null,
+        2
+      );
     }
-  }
-
-  function syncReplacedOffersLocally(offersList) {
-    if (window.AndroidBridge && typeof window.AndroidBridge.replaceLocalOffersJson === "function") {
-      try {
-        window.AndroidBridge.replaceLocalOffersJson(JSON.stringify(offersList));
-      } catch {
-        // non-fatal on web preview
-      }
-    }
-  }
-
-  document.getElementById("exportOffersJsonBtn").addEventListener("click", handleExportOffersJson);
-  document.getElementById("settingsExportOffersBtn")?.addEventListener("click", handleExportOffersJson);
-  document.getElementById("openImportModalBtn").addEventListener("click", openImportReplaceModal);
-  document.getElementById("settingsImportOffersBtn")?.addEventListener("click", openImportReplaceModal);
+  });
   document.getElementById("closeImportModalBtn").addEventListener("click", closeImportModal);
   document.getElementById("cancelImportModalBtn").addEventListener("click", closeImportModal);
   document.getElementById("importFileInput").addEventListener("change", async (e) => {
@@ -3413,11 +2883,6 @@
   document.getElementById("submitImportBtn").addEventListener("click", async () => {
     const banner = document.getElementById("importBanner");
     banner.classList.add("hidden");
-    if (!navigator.onLine) {
-      banner.textContent = "Connect to the internet to replace offers in Cloudflare D1 and keep your device in sync.";
-      banner.className = "banner banner-error";
-      return;
-    }
     let parsed;
     try {
       parsed = JSON.parse(document.getElementById("importJsonArea").value);
@@ -3426,82 +2891,31 @@
       banner.className = "banner banner-error";
       return;
     }
-    let validated;
-    try {
-      validated = validateClientOffersArray(parsed);
-    } catch (err) {
-      banner.textContent = err.message;
+    const list = Array.isArray(parsed) ? parsed : parsed?.offers;
+    if (!Array.isArray(list) || list.length === 0) {
+      banner.textContent = "Provide a JSON array with at least 1 offer.";
       banner.className = "banner banner-error";
       return;
     }
+    // Persist immediately to localStorage and update UI right away
+    state.offers = saveOffersLocal(list);
+    renderOffers();
+    renderQuickOfferSelect();
+    document.getElementById("kpiOfferCount").textContent = fmtNum(state.offers.length);
+    closeImportModal();
     try {
-      const res = await api("/api/offers/replace", {
+      const res = await api("/api/admin/offers/import", {
         method: "POST",
-        body: JSON.stringify(validated)
+        body: JSON.stringify({ offers: list })
       });
-      const updated = sanitizeOffersList(res.offers || []);
-      state.offers = updated;
-      syncReplacedOffersLocally(updated);
-      renderOffers();
-      renderQuickOfferSelect();
-      updateUssdPreview();
-      closeImportModal();
-      toast(`Replaced D1 & local cache with ${res.count ?? updated.length} offers.`, "ok");
-    } catch (err) {
-      banner.textContent = err.message;
-      banner.className = "banner banner-error";
-    }
-  });
-
-  document.getElementById("resetSeedBtn").addEventListener("click", async () => {
-    try {
-      const res = await api("/api/admin/offers/reset-seed", { method: "POST" });
-      const updated = sanitizeOffersList(res.offers || []);
-      state.offers = updated;
-      syncReplacedOffersLocally(updated);
-      renderOffers();
-      renderQuickOfferSelect();
-      updateUssdPreview();
-      toast("Replaced catalog with the exact 31 offers.", "ok");
-    } catch (err) {
-      toast(err.message, "error");
-    }
-  });
-
-  let resetHistoryArmed = false;
-  let resetHistoryTimer = null;
-  document.getElementById("resetHistoryBtn").addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    if (!resetHistoryArmed) {
-      resetHistoryArmed = true;
-      btn.textContent = "Confirm reset";
-      btn.classList.add("btn-danger");
-      btn.classList.remove("btn-secondary");
-      if (resetHistoryTimer) clearTimeout(resetHistoryTimer);
-      resetHistoryTimer = setTimeout(() => {
-        resetHistoryArmed = false;
-        btn.textContent = "Reset history";
-        btn.classList.remove("btn-danger");
-        btn.classList.add("btn-secondary");
-      }, 6000);
-      return;
-    }
-    resetHistoryArmed = false;
-    if (resetHistoryTimer) clearTimeout(resetHistoryTimer);
-    btn.textContent = "Reset history";
-    btn.classList.remove("btn-danger");
-    btn.classList.add("btn-secondary");
-    try {
-      await api("/api/admin/history/reset", { method: "POST" });
-      if (window.AndroidBridge && typeof window.AndroidBridge.clearLocalHistory === "function") {
-        window.AndroidBridge.clearLocalHistory();
+      if (Array.isArray(res.offers) && res.offers.length) {
+        state.offers = saveOffersLocal(res.offers);
+        renderOffers();
+        renderQuickOfferSelect();
       }
-      state.orders = [];
-      state.syncLogs = [];
-      await refreshAll();
-      toast("Dispatch history and counters reset to 0.", "ok");
+      toast(`Imported ${res.imported ?? list.length} offers & synced to D1.`, "ok");
     } catch (err) {
-      toast(err.message, "error");
+      toast(`Imported ${list.length} offers locally · D1 sync failed: ${err.message}`, "error");
     }
   });
 
@@ -3530,35 +2944,80 @@
 
   document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
     try {
+      const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
+      const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
       const payload = {
         sms_auto_parse_enabled: document.getElementById("setSmsParse").getAttribute("aria-checked") === "true",
         accessibility_fallback_enabled: document.getElementById("setAccessFallback").getAttribute("aria-checked") === "true",
         aggregator_route_b_enabled: document.getElementById("setRouteB").getAttribute("aria-checked") === "true",
-        ussd_execution_line_sim: Number(document.getElementById("setExecSim").value),
-        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + document.getElementById("setExecSim").value),
-        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · Agent Line " + document.getElementById("setExecSim").value),
+        dialing_msisdn: dialMsisdn,
+        preferred_sim_slot: execSim,
+        ussd_execution_line_sim: execSim,
+        ussd_execution_line_sub_id: document.getElementById("setExecSubId").value.trim() || ("sub-" + execSim),
+        ussd_execution_line_label: document.getElementById("setExecLabel").value.trim() || ("Safaricom KE · " + dialMsisdn + " (SIM " + execSim + ")"),
         active_sim_data: Number(document.getElementById("setSimData").value),
         active_sim_tunukiwa: Number(document.getElementById("setSimTunukiwa").value),
         wake_lock_seconds: Number(document.getElementById("setWakeLock").value),
         max_retries: Number(document.getElementById("setMaxRetries").value)
       };
+      if (window.AndroidBridge) {
+        if (typeof window.AndroidBridge.setDialingMsisdn === "function") window.AndroidBridge.setDialingMsisdn(dialMsisdn);
+        if (typeof window.AndroidBridge.setPreferredSimSlot === "function") window.AndroidBridge.setPreferredSimSlot(execSim);
+      }
       const data = await api("/api/admin/settings", { method: "PATCH", body: JSON.stringify(payload) });
       state.settings = data.settings;
       if (state.overview) state.overview.settings = data.settings;
       renderOverview();
       renderOffers();
-      toast("Settings & USSD Execution Line saved.", "ok");
+      toast(`Saved · ${dialMsisdn} (SIM ${execSim})`, "ok");
     } catch (err) {
-      toast(err.message, "error");
+      if (window.AndroidBridge) {
+        const execSim = Number(document.getElementById("setExecSim").value) === 2 ? 2 : 1;
+        const dialMsisdn = (document.getElementById("setDialingMsisdn")?.value || "0181678731").replace(/\D/g, "") || "0181678731";
+        state.settings = { ...(state.settings || {}), dialing_msisdn: dialMsisdn, preferred_sim_slot: execSim, ussd_execution_line_sim: execSim };
+        syncExecutionLineUi();
+        toast(`Saved locally on phone · ${dialMsisdn} (SIM ${execSim})`, "ok");
+      } else {
+        toast(err.message, "error");
+      }
     }
   });
 
+  function setDarajaBanner(msg, kind = "ok") {
+    const el = document.getElementById("darajaResultBanner");
+    if (!el) return;
+    if (!msg) { el.className = "banner hidden"; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.className = "banner " + (kind === "error" ? "banner-error" : "banner-ok");
+  }
+
   document.getElementById("checkDarajaBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("checkDarajaBtn");
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Testing OAuth…";
+    setDarajaBanner("");
+    const targetUrl = (resolveApiBaseUrl() || window.location.origin) + "/api/admin/daraja-check";
     try {
       const data = await api("/api/admin/daraja-check");
-      toast(data.message || "Daraja credentials OK.", "ok");
+      setDarajaOAuthLiveLocal(true);
+      if (state.overview) state.overview.daraja_oauth_live = true;
+      renderOverview();
+      const msg = "✓ Daraja C2B: OAuth Live — " + (data.message || `Token active (${data.environment || "live"}).`) + " · Endpoint: " + targetUrl;
+      setDarajaBanner(msg, "ok");
+      toast("Daraja C2B: OAuth Live", "ok");
     } catch (err) {
-      toast(err.message, "error");
+      if (String(err.message || "").includes("HTTP 400")) {
+        setDarajaOAuthLiveLocal(false);
+        if (state.overview) state.overview.daraja_oauth_live = false;
+        renderOverview();
+      }
+      const msg = "✕ Daraja OAuth failed — " + err.message + " · Endpoint: " + targetUrl;
+      setDarajaBanner(msg, "error");
+      toast("Daraja OAuth failed: " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   });
 
@@ -3569,7 +3028,196 @@
     renderSettings();
   });
 
-  restoreSessionAndBoot();
+  const EYE_OPEN_SVG = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>';
+  const EYE_OFF_SVG = '<path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>';
+
+  function parseCleanAirtimeFigure(raw) {
+    const text = String(raw || "");
+    const strict = text.match(/Airtime\s*Bal[:\s]*([0-9]+(?:\.[0-9]+)?)\s*KSH/i);
+    if (strict) return `KSh ${strict[1]}`;
+    const kshPrefix = text.match(/(?:KSh|KES|Ksh\.?)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+    if (kshPrefix) return `KSh ${kshPrefix[1]}`;
+    const kshSuffix = text.match(/([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:KSh|KES|Ksh\.?)/i);
+    if (kshSuffix) return `KSh ${kshSuffix[1]}`;
+    return "";
+  }
+
+  function renderAirtimeCard() {
+    const balEl = document.getElementById("homeAirtimeBalance");
+    const eyeIcon = document.getElementById("airtimeEyeIcon");
+    const usedEl = document.getElementById("homeAirtimeUsedToday");
+    const doneEl = document.getElementById("bfDoneCount");
+    const failEl = document.getElementById("bfFailedCount");
+    const pendEl = document.getElementById("bfPendingCount");
+
+    let localSummary = null;
+    if (window.AndroidBridge) {
+      try {
+        if (typeof window.AndroidBridge.getAirtimeBalance === "function") {
+          const liveRaw = window.AndroidBridge.getAirtimeBalance();
+          if (liveRaw) lastAirtimeRawText = liveRaw;
+        }
+        if (typeof window.AndroidBridge.getQueueSummaryJson === "function") {
+          localSummary = JSON.parse(window.AndroidBridge.getQueueSummaryJson() || "null");
+        }
+      } catch {}
+    }
+
+    if (balEl) {
+      if (airtimeMasked) {
+        balEl.textContent = "KSh ••••";
+      } else {
+        const cleanFig = parseCleanAirtimeFigure(lastAirtimeRawText);
+        balEl.textContent = cleanFig || "KSh 0.00";
+      }
+    }
+    if (eyeIcon) {
+      eyeIcon.innerHTML = airtimeMasked ? EYE_OFF_SVG : EYE_OPEN_SVG;
+    }
+
+    const sum = (state.overview && state.overview.summary) || {};
+    const doneCount = Math.max(Number(sum.fulfilled || 0), Number(localSummary?.fulfilled || 0));
+    const failCount = Math.max(Number(sum.failed || 0), Number(localSummary?.failed || 0));
+    const pendCount = Math.max(Number(sum.queued || 0) + Number(sum.manual_review || 0), Number(localSummary?.queued || 0));
+    // Strict app-only Airtime Used Today (EAT fulfilled safaricom_price_kes only; 0 when none)
+    const serverToday = Number(sum.airtime_used_today_kes || 0);
+    const localToday = Number(localSummary?.daily_airtime_used_kes || 0);
+    const usedTodayKes = Math.max(serverToday, localToday);
+
+    if (doneEl) doneEl.textContent = fmtNum(doneCount);
+    if (failEl) failEl.textContent = fmtNum(failCount);
+    if (pendEl) pendEl.textContent = fmtNum(pendCount);
+    if (usedEl) usedEl.textContent = "KSh " + fmtNum(Math.round(usedTodayKes));
+
+    // One-tap permission & Accessibility status indicators
+    const permBtn = document.getElementById("permStatusBtn");
+    const permText = document.getElementById("permStatusText");
+    const a11yBtn = document.getElementById("a11yStatusBtn");
+    const a11yText = document.getElementById("a11yStatusText");
+    const smsBtn = document.getElementById("resetSmsPathBtn");
+    const smsText = document.getElementById("smsListenerText");
+
+    if (window.AndroidBridge && typeof window.AndroidBridge.getPermissionsStatusJson === "function") {
+      try {
+        const ps = JSON.parse(window.AndroidBridge.getPermissionsStatusJson() || "{}");
+        if (permBtn && permText) {
+          permBtn.className = "bf-sys-btn " + (ps.all_granted ? "ok" : "warn");
+          permText.className = "bf-sys-state " + (ps.all_granted ? "ok" : "warn");
+          permText.textContent = ps.all_granted ? "Granted" : `Grant (${ps.missing_count || 1})`;
+        }
+        if (a11yBtn && a11yText) {
+          a11yBtn.className = "bf-sys-btn " + (ps.accessibility_enabled ? "ok" : "warn");
+          a11yText.className = "bf-sys-state " + (ps.accessibility_enabled ? "ok" : "warn");
+          a11yText.textContent = ps.accessibility_enabled ? "Active" : "Enable";
+        }
+        if (smsBtn && smsText) {
+          const recoveredAlert = Boolean(ps.recovery_reason);
+          const active = Boolean(ps.sms_listener_active) && !recoveredAlert;
+          smsBtn.className = "bf-sys-btn " + (active ? "ok" : "warn");
+          smsText.className = "bf-sys-state " + (active ? "ok" : "warn");
+          smsText.textContent = active ? "Active" : "Reset SMS";
+        }
+      } catch {}
+    } else {
+      if (permText) { permText.textContent = "APK"; permText.className = "bf-sys-state"; }
+      if (a11yText) { a11yText.textContent = "APK"; a11yText.className = "bf-sys-state"; }
+      if (smsText) { smsText.textContent = "APK"; smsText.className = "bf-sys-state"; }
+    }
+  }
+
+  window.onAirtimeBalanceUpdated = (text) => {
+    const cleanFig = parseCleanAirtimeFigure(text);
+    if (cleanFig) lastAirtimeRawText = cleanFig;
+    renderAirtimeCard();
+  };
+  window.onTestUssdResult = (msg) => {
+    if (msg) toast(String(msg).slice(0, 140), String(msg).includes("FAIL") ? "error" : "ok");
+  };
+  window.onRecoveryAlert = (reason) => {
+    renderAirtimeCard();
+    if (reason) toast(String(reason).slice(0, 140), "error");
+  };
+
+  async function probeWorkerHealth() {
+    try {
+      const base = resolveApiBaseUrl();
+      if (!base) return;
+      const res = await fetch(`${base}/health`, { mode: "cors" });
+      if (res.ok) {
+        lastHealthSnapshot = await res.json().catch(() => null);
+        updateOnlineIndicators();
+      }
+    } catch { /* offline or unreachable */ }
+  }
+
+  const _balTap = document.getElementById("airtimeBalanceTapArea");
+  if (_balTap) {
+    _balTap.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.refreshAirtimeBalance === "function") {
+        window.AndroidBridge.refreshAirtimeBalance();
+      }
+    });
+  }
+  const _maskBtn = document.getElementById("airtimeMaskBtn");
+  if (_maskBtn) {
+    _maskBtn.addEventListener("click", () => {
+      airtimeMasked = !airtimeMasked;
+      try { localStorage.setItem(AIRTIME_MASK_KEY, String(airtimeMasked)); } catch {}
+      renderAirtimeCard();
+    });
+  }
+  const _permBtn = document.getElementById("permStatusBtn");
+  if (_permBtn) {
+    _permBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.requestPermissions === "function") {
+        window.AndroidBridge.requestPermissions();
+        setTimeout(renderAirtimeCard, 1200);
+      } else if (window.AndroidBridge && typeof window.AndroidBridge.openAppSettings === "function") {
+        window.AndroidBridge.openAppSettings();
+      } else {
+        toast("Runtime SMS/Call permissions are managed in the Android APK.", "ok");
+      }
+    });
+  }
+  const _a11yBtn = document.getElementById("a11yStatusBtn");
+  if (_a11yBtn) {
+    _a11yBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.openAccessibilitySettings === "function") {
+        window.AndroidBridge.openAccessibilitySettings();
+      } else {
+        toast("Accessibility fallback settings open inside the Android APK.", "ok");
+      }
+    });
+  }
+  const _rstBtn = document.getElementById("resetSmsPathBtn");
+  if (_rstBtn) {
+    _rstBtn.addEventListener("click", () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.resetSmsListener === "function") {
+        window.AndroidBridge.resetSmsListener();
+        setTimeout(renderAirtimeCard, 600);
+      } else {
+        toast("SMS listener reset runs inside the Android APK.", "ok");
+      }
+    });
+  }
+
+  // Keep native RUNNING/Stop bar hidden on initial login screen
+  if (window.AndroidBridge && typeof window.AndroidBridge.setAuthenticated === "function") {
+    try { window.AndroidBridge.setAuthenticated(false, "login"); } catch {}
+  }
+
+  // Render cached offers immediately while D1 loads as master source of truth on sign-in / refresh
+  renderOffers();
+  renderQuickOfferSelect();
+  renderAirtimeCard();
+  renderHomeChart();
+  updateOnlineIndicators();
+  probeWorkerHealth();
+  if (window.AndroidBridge && typeof window.AndroidBridge.isAutomationRunning === "function") {
+    try { window.onAutomationStateChanged(window.AndroidBridge.isAutomationRunning()); } catch {}
+  }
+
+  checkBootstrap();
 })();
 </script>
 </body>

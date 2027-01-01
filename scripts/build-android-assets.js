@@ -76,9 +76,18 @@ const bridgeScript = `  const _qfSubmit = document.getElementById("qfSubmitBtn")
     _tb.className = "btn btn-secondary";
     _tb.textContent = "Test USSD on Selected SIM";
     _tb.addEventListener("click", () => {
-      const offerId = Number(document.getElementById("qfOffer").value || 1);
-      const phone = (document.getElementById("qfPhone").value || "0700000000").trim();
+      const offerId = Number(document.getElementById("qfOffer").value || -1);
+      const rawPhone = (document.getElementById("qfPhone").value || "").trim();
+      const phone = typeof normalizeKenyanPhone === "function" ? normalizeKenyanPhone(rawPhone) : "";
       const sim = Number(document.getElementById("qfExecSim").value || 1);
+      if (!phone) {
+        toast("Enter a valid customer MSISDN (2547..., 2541..., 07..., or 01...).", "error");
+        return;
+      }
+      if (offerId <= 0) {
+        toast("Select a synced D1 offer first.", "error");
+        return;
+      }
       if (window.AndroidBridge && typeof window.AndroidBridge.runTestUssd === "function") {
         window.AndroidBridge.runTestUssd(offerId, phone, sim);
       } else {
