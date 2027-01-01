@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
+import java.util.Calendar
+import java.util.TimeZone
 
 data class LocalOrder(
     val id: Long = 0,
@@ -19,7 +21,10 @@ data class LocalOrder(
     val channel: String,
     val syncState: String,
     val lastError: String? = null,
-    val executionLine: String? = null
+    val executionLine: String? = null,
+    val ussdResponse: String? = null,
+    val bingwaPriceKes: Double = amount,
+    val safaricomPriceKes: Double = 0.0
 )
 
 /**
@@ -28,7 +33,7 @@ data class LocalOrder(
  * - Persistent cached_offers table (additive, never wipes existing non-empty cache when incoming list is empty).
  */
 class OrderDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 3) {
+    SQLiteOpenHelper(context, "scanford_zion_orders.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -47,12 +52,16 @@ class OrderDatabaseHelper(context: Context) :
                 sync_state TEXT NOT NULL DEFAULT 'pending_sync',
                 last_error TEXT,
                 execution_line TEXT,
+                ussd_response TEXT,
+                bingwa_price_kes REAL NOT NULL DEFAULT 0,
+                safaricom_price_kes REAL NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_sync_state ON local_orders(sync_state)")
         createV3Tables(db)
+        createV4Tables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -66,6 +75,21 @@ class OrderDatabaseHelper(context: Context) :
         }
         if (oldVersion < 3) {
             createV3Tables(db)
+        }
+        if (oldVersion < 4) {
+            val alters = listOf(
+                "ALTER TABLE local_orders ADD COLUMN ussd_response TEXT",
+                "ALTER TABLE local_orders ADD COLUMN bingwa_price_kes REAL NOT NULL DEFAULT 0",
+                "ALTER TABLE local_orders ADD COLUMN safaricom_price_kes REAL NOT NULL DEFAULT 0"
+            )
+            for (stmt in alters) {
+                try {
+                    db.execSQL(stmt)
+                } catch (_: Exception) {
+                    // Column may already exist on upgraded dev builds.
+                }
+            }
+            createV4Tables(db)
         }
     }
 
@@ -85,6 +109,23 @@ class OrderDatabaseHelper(context: Context) :
                 id INTEGER PRIMARY KEY,
                 json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createV4Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS test_ussd_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                offer_id INTEGER NOT NULL,
+                offer_name TEXT NOT NULL,
+                sim_slot INTEGER NOT NULL DEFAULT 1,
+                dialed_code TEXT NOT NULL,
+                response_text TEXT,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -127,6 +168,9 @@ class OrderDatabaseHelper(context: Context) :
             put("sync_state", order.syncState)
             put("last_error", order.lastError)
             put("execution_line", order.executionLine)
+            put("ussd_response", order.ussdResponse?.take(600))
+            put("bingwa_price_kes", order.bingwaPriceKes)
+            put("safaricom_price_kes", order.safaricomPriceKes)
             put("created_at", System.currentTimeMillis())
         }
         return writableDatabase.insertWithOnConflict(
@@ -242,6 +286,9 @@ class OrderDatabaseHelper(context: Context) :
             put("sync_state", "synced")
             put("last_error", order.lastError)
             put("execution_line", order.executionLine)
+            put("ussd_response", order.ussdResponse?.take(600))
+            put("bingwa_price_kes", order.bingwaPriceKes)
+            put("safaricom_price_kes", order.safaricomPriceKes)
             put("created_at", System.currentTimeMillis())
         }
         val row = writableDatabase.insertWithOnConflict(
@@ -264,36 +311,94 @@ class OrderDatabaseHelper(context: Context) :
     }
 
     /** Returns the oldest locally queued order (FIFO) across SMS, C2B, and Quick Dial sources. */
-    fun getNextQueuedOrder(): LocalOrder? {
+    fun getNextQueuedOrder(): LocalOrder? = getQueuedOrders(1).firstOrNull()
+
+    /** Returns queued orders (FIFO) awaiting SIM 1 USSD dispatch. */
+    fun getQueuedOrders(limit: Int = 10): List<LocalOrder> {
+        val list = mutableListOf<LocalOrder>()
         val cursor = readableDatabase.rawQuery(
             """
             SELECT id, trans_id, customer_phone, customer_name, amount, offer_name,
-                   ussd_code, sim_slot, status, channel, sync_state, last_error, execution_line
+                   ussd_code, sim_slot, status, channel, sync_state, last_error,
+                   execution_line, ussd_response, bingwa_price_kes, safaricom_price_kes
             FROM local_orders
             WHERE status = 'queued'
             ORDER BY created_at ASC
-            LIMIT 1
+            LIMIT ?
             """.trimIndent(),
-            null
+            arrayOf(limit.coerceAtLeast(1).toString())
         )
         cursor.use { c ->
-            if (!c.moveToFirst()) return null
-            return LocalOrder(
-                id = c.getLong(0),
-                transId = c.getString(1),
-                customerPhone = c.getString(2),
-                customerName = c.getString(3),
-                amount = c.getDouble(4),
-                offerName = c.getString(5),
-                ussdCode = c.getString(6),
-                simSlot = c.getInt(7),
-                status = c.getString(8),
-                channel = c.getString(9),
-                syncState = c.getString(10),
-                lastError = c.getString(11),
-                executionLine = c.getString(12)
-            )
+            while (c.moveToNext()) {
+                val amount = c.getDouble(4)
+                val bingwa = c.getDouble(14)
+                list.add(
+                    LocalOrder(
+                        id = c.getLong(0),
+                        transId = c.getString(1),
+                        customerPhone = c.getString(2),
+                        customerName = c.getString(3),
+                        amount = amount,
+                        offerName = c.getString(5),
+                        ussdCode = c.getString(6),
+                        simSlot = c.getInt(7),
+                        status = c.getString(8),
+                        channel = c.getString(9),
+                        syncState = c.getString(10),
+                        lastError = c.getString(11),
+                        executionLine = c.getString(12),
+                        ussdResponse = c.getString(13),
+                        bingwaPriceKes = if (bingwa > 0.0) bingwa else amount,
+                        safaricomPriceKes = c.getDouble(15)
+                    )
+                )
+            }
         }
+        return list
+    }
+
+    /** Computes today's (EAT / Africa/Nairobi) airtime used strictly from fulfilled local orders. */
+    fun getDailyAirtimeUsedKes(): Double {
+        val eat = TimeZone.getTimeZone("Africa/Nairobi")
+        val cal = Calendar.getInstance(eat).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startOfDayMs = cal.timeInMillis
+        val cursor = readableDatabase.rawQuery(
+            """
+            SELECT COALESCE(SUM(safaricom_price_kes), 0.0)
+            FROM local_orders
+            WHERE status = 'fulfilled' AND created_at >= ?
+            """.trimIndent(),
+            arrayOf(startOfDayMs.toString())
+        )
+        cursor.use { c ->
+            return if (c.moveToFirst()) c.getDouble(0) else 0.0
+        }
+    }
+
+    /** Persists a diagnostic log entry for manual / Quick BF Test USSD runs. */
+    fun recordTestUssdLog(
+        offerId: Int,
+        offerName: String,
+        simSlot: Int,
+        dialedCode: String,
+        responseText: String,
+        status: String
+    ) {
+        val values = ContentValues().apply {
+            put("offer_id", offerId)
+            put("offer_name", offerName.take(120))
+            put("sim_slot", simSlot.coerceIn(1, 2))
+            put("dialed_code", dialedCode.take(64))
+            put("response_text", responseText.take(600))
+            put("status", status.take(32))
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insert("test_ussd_logs", null, values)
     }
 
     fun updateStatus(
@@ -301,7 +406,8 @@ class OrderDatabaseHelper(context: Context) :
         status: String,
         channel: String,
         lastError: String? = null,
-        executionLine: String? = null
+        executionLine: String? = null,
+        ussdResponse: String? = null
     ) {
         val values = ContentValues().apply {
             put("status", status)
@@ -309,6 +415,9 @@ class OrderDatabaseHelper(context: Context) :
             put("last_error", lastError)
             if (!executionLine.isNullOrBlank()) {
                 put("execution_line", executionLine)
+            }
+            if (ussdResponse != null) {
+                put("ussd_response", ussdResponse.take(600))
             }
             put("sync_state", "pending_sync")
         }
@@ -350,7 +459,8 @@ class OrderDatabaseHelper(context: Context) :
         val cursor = readableDatabase.rawQuery(
             """
             SELECT id, trans_id, customer_phone, customer_name, amount, offer_name,
-                   ussd_code, sim_slot, status, channel, sync_state, last_error, execution_line
+                   ussd_code, sim_slot, status, channel, sync_state, last_error,
+                   execution_line, ussd_response, bingwa_price_kes, safaricom_price_kes
             FROM local_orders
             WHERE sync_state IN ('pending_sync', 'local_only')
             ORDER BY created_at ASC
@@ -360,13 +470,15 @@ class OrderDatabaseHelper(context: Context) :
         )
         cursor.use { c ->
             while (c.moveToNext()) {
+                val amount = c.getDouble(4)
+                val bingwa = c.getDouble(14)
                 list.add(
                     LocalOrder(
                         id = c.getLong(0),
                         transId = c.getString(1),
                         customerPhone = c.getString(2),
                         customerName = c.getString(3),
-                        amount = c.getDouble(4),
+                        amount = amount,
                         offerName = c.getString(5),
                         ussdCode = c.getString(6),
                         simSlot = c.getInt(7),
@@ -374,7 +486,10 @@ class OrderDatabaseHelper(context: Context) :
                         channel = c.getString(9),
                         syncState = c.getString(10),
                         lastError = c.getString(11),
-                        executionLine = c.getString(12)
+                        executionLine = c.getString(12),
+                        ussdResponse = c.getString(13),
+                        bingwaPriceKes = if (bingwa > 0.0) bingwa else amount,
+                        safaricomPriceKes = c.getDouble(15)
                     )
                 )
             }
