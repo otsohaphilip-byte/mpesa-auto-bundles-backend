@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -514,6 +516,55 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 Log.w(TAG, "getCachedOffersJson error: ${t.message}")
                 "[]"
+            }
+        }
+
+        @JavascriptInterface
+        fun replaceLocalOffersJson(offersJson: String?): Boolean {
+            return try {
+                val raw = offersJson.orEmpty().trim()
+                if (raw.isEmpty() || raw == "[]") return false
+                db.replaceCachedOffers(raw, allowEmpty = false)
+                AutomationState.notifyUi(applicationContext)
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "replaceLocalOffersJson error: ${t.message}")
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun copyToClipboard(text: String?): Boolean {
+            return try {
+                val value = text.orEmpty()
+                if (value.isEmpty()) return false
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+                cm.setPrimaryClip(ClipData.newPlainText("Scanford Zion Offers JSON", value))
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "copyToClipboard error: ${t.message}")
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun shareOffersJson(text: String?): Boolean {
+            return try {
+                val value = text.orEmpty()
+                if (value.isEmpty()) return false
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_SUBJECT, "Scanford Zion Offers Catalog (JSON)")
+                    putExtra(Intent.EXTRA_TEXT, value)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Export Offers (JSON)").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(chooser)
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "shareOffersJson error: ${t.message}")
+                false
             }
         }
 

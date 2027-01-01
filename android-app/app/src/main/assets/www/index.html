@@ -956,8 +956,8 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" id="openAddOfferBtn">+ Add Offer</button>
             <button type="button" class="btn btn-secondary btn-sm" id="openTransferModalBtn">Transfer SIM</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export JSON</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="openImportModalBtn">Import JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="exportOffersJsonBtn">Export Offers (JSON)</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="openImportModalBtn">Import / Replace Offers (JSON)</button>
             <button type="button" class="btn btn-secondary btn-sm" id="resetSeedBtn">Reset 31 seed</button>
           </div>
         </div>
@@ -1199,6 +1199,17 @@
             <div style="margin-top:16px; display:flex; justify-content:flex-end;">
               <button type="button" class="btn btn-primary" id="saveSettingsBtn">Save settings</button>
             </div>
+
+            <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
+              <div class="setting-title" style="margin-bottom:4px;">Offers Catalog Sync (D1 + Device SQLite)</div>
+              <div class="setting-desc" style="margin-bottom:10px;">
+                Export the active offers as JSON or paste/upload a JSON array to atomically replace both Cloudflare D1 and local device cache verbatim.
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" id="settingsExportOffersBtn">Export Offers (JSON)</button>
+                <button type="button" class="btn btn-primary btn-sm" id="settingsImportOffersBtn">Import / Replace Offers (JSON)</button>
+              </div>
+            </div>
           </div>
 
           <div class="glass panel">
@@ -1421,28 +1432,28 @@
   </div>
 </div>
 
-<!-- Offers JSON Import Modal -->
+<!-- Offers JSON Import / Replace Modal -->
 <div id="importOffersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importOffersTitle">
   <div class="modal glass">
     <div class="modal-head">
-      <h3 id="importOffersTitle">Import Offers JSON</h3>
+      <h3 id="importOffersTitle">Import / Replace Offers (JSON)</h3>
       <button type="button" class="btn btn-secondary btn-sm" id="closeImportModalBtn">Close</button>
     </div>
     <p class="page-sub" style="margin-bottom:10px;">
-      Paste a JSON array (up to 200 offers) or upload a <span class="mono">.json</span> file. Any <span class="mono">{PHONE}</span> placeholders are automatically normalized to <span class="mono">BF</span>.
+      Paste a JSON array (up to 200 offers) or pick a <span class="mono">.json</span> file. Replacing wipes all existing rows in Cloudflare D1 and local SQLite cache, keeping every <span class="mono">*</span>, <span class="mono">#</span>, <span class="mono">BF</span>, and decimal point verbatim.
     </p>
     <div class="field" style="margin-bottom:10px;">
       <label for="importFileInput">Load JSON file (optional)</label>
       <input id="importFileInput" class="input" type="file" accept=".json,application/json">
     </div>
     <div class="field">
-      <label for="importJsonArea">Offers JSON payload</label>
-      <textarea id="importJsonArea" class="textarea" placeholder='[{"code":"DATA_1GB_1HR","name":"1GB - 1Hr","category":"data","price":19,"agent_kes":20,"ussd_code":"*180*5*2*BF*1*1#","time_window":"all_day","sim_slot":1,"validity":"1 Hour","active":true}]'></textarea>
+      <label for="importJsonArea">Offers JSON array</label>
+      <textarea id="importJsonArea" class="textarea" placeholder='[{"category":"DATA","name":"1.5GB_3hrs","agent_price_kes":52,"safaricom_price_kes":50,"ussd_template":"*180*5*2*BF*7*1#"}]'></textarea>
     </div>
     <div id="importBanner" class="banner hidden" style="margin-top:10px;"></div>
     <div class="modal-foot">
       <button type="button" class="btn btn-secondary" id="cancelImportModalBtn">Cancel</button>
-      <button type="button" class="btn btn-primary" id="submitImportBtn">Validate & Import</button>
+      <button type="button" class="btn btn-primary" id="submitImportBtn">Validate & Replace Catalog</button>
     </div>
   </div>
 </div>
@@ -1525,9 +1536,9 @@
       }
       return null;
     };
-    const ussd = pickStr("ussd_code", "ussd_template", "ussd");
+    const ussd = pickStr("ussd_template", "ussd_code", "ussd");
     if (!ussd) return null;
-    const price = pickNum("price", "bingwa_price_kes", "agent");
+    const price = pickNum("agent_price_kes", "price", "bingwa_price_kes", "agent");
     if (price === null || price <= 0) return null;
     const safaricom = Math.max(0, pickNum("safaricom_price_kes", "agent_kes", "safaricom") ?? 0);
     const category = pickStr("category").toLowerCase() || "data";
@@ -1544,10 +1555,12 @@
       name,
       category,
       price,
+      agent_price_kes: price,
       bingwa_price_kes: price,
       agent_kes: safaricom,
       safaricom_price_kes: safaricom,
       ussd_code: ussd,
+      ussd_template: ussd,
       time_window: pickStr("time_window") || "all_day",
       sim_slot: Number(raw.sim_slot) === 2 ? 2 : 1,
       validity: pickStr("validity"),
@@ -3248,40 +3261,148 @@
     }
   });
 
-  // Export JSON
-  document.getElementById("exportOffersJsonBtn").addEventListener("click", () => {
-    const clean = state.offers.map(({ id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active }) => ({
-      id, code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit: retry_limit ?? 2, active
-    }));
-    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "scanfordzion-31-offers.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    toast("Exported " + clean.length + " offers JSON.", "ok");
-  });
+  function toCleanExportOffers(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter((o) => o && o.active !== false && o.active !== 0)
+      .map((o) => ({
+        category: String(o.category || "data").toUpperCase(),
+        name: String(o.name || ""),
+        agent_price_kes: Number(o.agent_price_kes ?? o.price ?? 0),
+        safaricom_price_kes: Number(o.safaricom_price_kes ?? o.agent_kes ?? 0),
+        ussd_template: String(o.ussd_template ?? o.ussd_code ?? "")
+      }));
+  }
 
-  // Import JSON modal
+  function validateClientOffersArray(rawInput) {
+    const list = Array.isArray(rawInput) ? rawInput : (rawInput && Array.isArray(rawInput.offers) ? rawInput.offers : null);
+    if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
+      throw new Error("Provide a JSON array containing 1 to 200 offers.");
+    }
+    const normalized = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i];
+      if (!row || typeof row !== "object") {
+        throw new Error(`Row ${i + 1}: offer must be a JSON object.`);
+      }
+      const category = String(row.category || "").trim().toUpperCase();
+      if (!["DATA", "TUNUKIWA", "SMS", "MINUTES"].includes(category)) {
+        throw new Error(`Row ${i + 1}: category must be DATA, TUNUKIWA, SMS, or MINUTES.`);
+      }
+      const name = String(row.name || "").trim();
+      if (!name || name.length > 120) {
+        throw new Error(`Row ${i + 1}: name is required.`);
+      }
+      const agentPrice = Number(row.agent_price_kes ?? row.price ?? row.bingwa_price_kes);
+      if (!Number.isFinite(agentPrice) || agentPrice <= 0 || agentPrice > 1000000) {
+        throw new Error(`Row ${i + 1}: agent_price_kes must be a positive number.`);
+      }
+      const safaricomPrice = Number(row.safaricom_price_kes ?? row.agent_kes ?? 0);
+      if (!Number.isFinite(safaricomPrice) || safaricomPrice < 0 || safaricomPrice > 1000000) {
+        throw new Error(`Row ${i + 1}: safaricom_price_kes must be zero or positive.`);
+      }
+      const ussdTemplate = String(row.ussd_template ?? row.ussd_code ?? "").trim().replaceAll("{PHONE}", "BF");
+      if (!ussdTemplate || !/^[*0-9#]+$/.test(ussdTemplate.replaceAll("BF", ""))) {
+        throw new Error(`Row ${i + 1}: ussd_template must contain only *, #, digits, and BF.`);
+      }
+      normalized.push({
+        category,
+        name,
+        agent_price_kes: agentPrice,
+        safaricom_price_kes: safaricomPrice,
+        ussd_template: ussdTemplate
+      });
+    }
+    return normalized;
+  }
+
+  async function handleExportOffersJson() {
+    let exportRows = [];
+    if (navigator.onLine) {
+      try {
+        const res = await api("/api/offers/export");
+        exportRows = Array.isArray(res) ? res : (Array.isArray(res?.offers) ? res.offers : []);
+      } catch (err) {
+        if (!isLikelyNetworkError(err)) {
+          toast("Export failed: " + err.message, "error");
+          return;
+        }
+        exportRows = toCleanExportOffers(state.offers);
+      }
+    } else {
+      exportRows = toCleanExportOffers(state.offers);
+    }
+
+    if (!exportRows.length) {
+      toast("No active offers to export yet.", "warn");
+      return;
+    }
+
+    const jsonText = JSON.stringify(exportRows, null, 2);
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(jsonText);
+        copied = true;
+      }
+    } catch { /* fallback below */ }
+    if (!copied && window.AndroidBridge && typeof window.AndroidBridge.copyToClipboard === "function") {
+      try { copied = Boolean(window.AndroidBridge.copyToClipboard(jsonText)); } catch { /* ignore */ }
+    }
+
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.shareOffersJson === "function") {
+        window.AndroidBridge.shareOffersJson(jsonText);
+      } else {
+        const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "scanfordzion-offers.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      // Clipboard copy already ran
+    }
+
+    toast(
+      copied
+        ? `Exported ${exportRows.length} offers (copied to clipboard & saved).`
+        : `Exported ${exportRows.length} offers JSON.`,
+      "ok"
+    );
+  }
+
   function closeImportModal() {
     document.getElementById("importOffersModal").classList.add("hidden");
     document.getElementById("importBanner").classList.add("hidden");
   }
-  document.getElementById("openImportModalBtn").addEventListener("click", () => {
+
+  function openImportReplaceModal() {
+    document.getElementById("importBanner").classList.add("hidden");
     document.getElementById("importOffersModal").classList.remove("hidden");
-    if (!document.getElementById("importJsonArea").value.trim() && state.offers.length) {
-      document.getElementById("importJsonArea").value = JSON.stringify(
-        state.offers.map(({ code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active }) => ({
-          code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit: retry_limit ?? 2, active
-        })),
-        null,
-        2
-      );
+    const area = document.getElementById("importJsonArea");
+    if (!area.value.trim() && state.offers.length) {
+      area.value = JSON.stringify(toCleanExportOffers(state.offers), null, 2);
     }
-  });
+  }
+
+  function syncReplacedOffersLocally(offersList) {
+    if (window.AndroidBridge && typeof window.AndroidBridge.replaceLocalOffersJson === "function") {
+      try {
+        window.AndroidBridge.replaceLocalOffersJson(JSON.stringify(offersList));
+      } catch {
+        // non-fatal on web preview
+      }
+    }
+  }
+
+  document.getElementById("exportOffersJsonBtn").addEventListener("click", handleExportOffersJson);
+  document.getElementById("settingsExportOffersBtn")?.addEventListener("click", handleExportOffersJson);
+  document.getElementById("openImportModalBtn").addEventListener("click", openImportReplaceModal);
+  document.getElementById("settingsImportOffersBtn")?.addEventListener("click", openImportReplaceModal);
   document.getElementById("closeImportModalBtn").addEventListener("click", closeImportModal);
   document.getElementById("cancelImportModalBtn").addEventListener("click", closeImportModal);
   document.getElementById("importFileInput").addEventListener("change", async (e) => {
@@ -3292,6 +3413,11 @@
   document.getElementById("submitImportBtn").addEventListener("click", async () => {
     const banner = document.getElementById("importBanner");
     banner.classList.add("hidden");
+    if (!navigator.onLine) {
+      banner.textContent = "Connect to the internet to replace offers in Cloudflare D1 and keep your device in sync.";
+      banner.className = "banner banner-error";
+      return;
+    }
     let parsed;
     try {
       parsed = JSON.parse(document.getElementById("importJsonArea").value);
@@ -3300,16 +3426,27 @@
       banner.className = "banner banner-error";
       return;
     }
+    let validated;
     try {
-      const res = await api("/api/admin/offers/import", {
+      validated = validateClientOffersArray(parsed);
+    } catch (err) {
+      banner.textContent = err.message;
+      banner.className = "banner banner-error";
+      return;
+    }
+    try {
+      const res = await api("/api/offers/replace", {
         method: "POST",
-        body: JSON.stringify({ offers: Array.isArray(parsed) ? parsed : parsed.offers })
+        body: JSON.stringify(validated)
       });
-      state.offers = res.offers || state.offers;
+      const updated = sanitizeOffersList(res.offers || []);
+      state.offers = updated;
+      syncReplacedOffersLocally(updated);
       renderOffers();
       renderQuickOfferSelect();
+      updateUssdPreview();
       closeImportModal();
-      toast(`Imported ${res.imported} offers (BF template normalized).`, "ok");
+      toast(`Replaced D1 & local cache with ${res.count ?? updated.length} offers.`, "ok");
     } catch (err) {
       banner.textContent = err.message;
       banner.className = "banner banner-error";
@@ -3319,9 +3456,12 @@
   document.getElementById("resetSeedBtn").addEventListener("click", async () => {
     try {
       const res = await api("/api/admin/offers/reset-seed", { method: "POST" });
-      state.offers = res.offers || [];
+      const updated = sanitizeOffersList(res.offers || []);
+      state.offers = updated;
+      syncReplacedOffersLocally(updated);
       renderOffers();
       renderQuickOfferSelect();
+      updateUssdPreview();
       toast("Replaced catalog with the exact 31 offers.", "ok");
     } catch (err) {
       toast(err.message, "error");

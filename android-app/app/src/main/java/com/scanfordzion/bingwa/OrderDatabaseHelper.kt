@@ -532,9 +532,9 @@ class OrderDatabaseHelper(context: Context) :
     /** Validates and normalizes an incoming offer JSON object while preserving `*`, `#`, and `BF` verbatim. */
     private fun sanitizeOfferObject(obj: JSONObject, fallbackId: Int): JSONObject? {
         return try {
-            val ussd = safeOptString(obj, "ussd_code", "ussd_template", "ussd")
+            val ussd = safeOptString(obj, "ussd_template", "ussd_code", "ussd")
             if (ussd.isEmpty()) return null
-            val price = safeOptDouble(obj, "price", "bingwa_price_kes", "agent") ?: return null
+            val price = safeOptDouble(obj, "agent_price_kes", "price", "bingwa_price_kes", "agent") ?: return null
             if (price <= 0.0) return null
             val safaricom = (safeOptDouble(obj, "safaricom_price_kes", "agent_kes", "safaricom") ?: 0.0)
                 .coerceAtLeast(0.0)
@@ -559,10 +559,12 @@ class OrderDatabaseHelper(context: Context) :
                 put("name", name)
                 put("category", category)
                 put("price", price)
+                put("agent_price_kes", price)
                 put("bingwa_price_kes", price)
                 put("agent_kes", safaricom)
                 put("safaricom_price_kes", safaricom)
                 put("ussd_code", ussd) // Preserve every *, #, and BF verbatim
+                put("ussd_template", ussd)
                 put("time_window", timeWindow)
                 put("sim_slot", simSlot)
                 put("validity", validity)
@@ -578,9 +580,9 @@ class OrderDatabaseHelper(context: Context) :
             val obj = sanitizeOfferObject(JSONObject(raw), 0) ?: return null
             val active = obj.optInt("active", 1) == 1
             if (!includeInactive && !active) return null
-            val ussd = safeOptString(obj, "ussd_code", "ussd_template", "ussd")
+            val ussd = safeOptString(obj, "ussd_template", "ussd_code", "ussd")
             if (ussd.isEmpty()) return null
-            val price = safeOptDouble(obj, "price", "bingwa_price_kes", "agent") ?: return null
+            val price = safeOptDouble(obj, "agent_price_kes", "price", "bingwa_price_kes", "agent") ?: return null
             if (price <= 0.0) return null
             val safaricom = (safeOptDouble(obj, "safaricom_price_kes", "agent_kes", "safaricom") ?: 0.0)
                 .coerceAtLeast(0.0)

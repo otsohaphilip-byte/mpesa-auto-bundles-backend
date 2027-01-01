@@ -147,17 +147,56 @@ function getEatWeekMonSun() {
   }));
 }
 
+function formatOfferExportRow(row) {
+  return {
+    category: String(row.category || "data").toUpperCase(),
+    name: String(row.name || ""),
+    agent_price_kes: Number(row.price),
+    safaricom_price_kes: Number(row.agent_kes || 0),
+    ussd_template: String(row.ussd_code || "")
+  };
+}
+
+function decorateOfferRow(row) {
+  const price = Number(row.price);
+  const safaricom = Number(row.agent_kes || 0);
+  const ussd = String(row.ussd_code || "");
+  return {
+    ...row,
+    price,
+    agent_kes: safaricom,
+    ussd_code: ussd,
+    agent_price_kes: price,
+    bingwa_price_kes: price,
+    safaricom_price_kes: safaricom,
+    ussd_template: ussd,
+    active: row.active === 1 || row.active === true
+  };
+}
+
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const price = Number(raw?.price);
-  const agentKes = Number(raw?.agent_kes ?? 0);
+  const rawPrice = raw?.agent_price_kes ?? raw?.price ?? raw?.bingwa_price_kes ?? raw?.agent;
+  const rawSafaricom = raw?.safaricom_price_kes ?? raw?.agent_kes ?? raw?.safaricom ?? 0;
+  const price = Number(rawPrice);
+  const agentKes = Number(rawSafaricom);
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
-  const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
-  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*5*2*BF*1*1#");
-  const active = raw?.active === undefined ? true : Boolean(raw.active);
-  const code = String(raw?.code || `BF_${category.toUpperCase()}_${price}_${fallbackIndex}`)
+  const validity = String(raw?.validity || "").trim().slice(0, 80);
+  const rawTemplate = raw?.ussd_template ?? raw?.ussd_code ?? raw?.ussd;
+  if (rawTemplate === undefined || rawTemplate === null || !String(rawTemplate).trim()) {
+    throw new Error(`Row ${fallbackIndex}: ussd_template is required.`);
+  }
+  const ussdCode = normalizeUssdTemplate(rawTemplate);
+  const active = raw?.active === undefined ? true : (raw.active === true || raw.active === 1 || String(raw.active).toLowerCase() === "true" || String(raw.active) === "1");
+  const slug = name
+    .toUpperCase()
+    .replace(/\./g, "_")
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40) || String(Math.round(price));
+  const code = String(raw?.code || `${category.toUpperCase()}_${slug}_${fallbackIndex}`)
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_]/g, "_")
@@ -165,19 +204,19 @@ function validateOfferInput(raw, fallbackIndex = 1) {
 
   if (!name || name.length > 120) throw new Error(`Row ${fallbackIndex}: offer name is required.`);
   if (!["data", "tunukiwa", "sms", "minutes"].includes(category)) {
-    throw new Error(`Row ${fallbackIndex}: category must be data, tunukiwa, sms, or minutes.`);
+    throw new Error(`Row ${fallbackIndex}: category must be DATA, TUNUKIWA, SMS, or MINUTES.`);
   }
   if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: price must be a positive number.`);
+    throw new Error(`Row ${fallbackIndex}: agent_price_kes must be a positive number.`);
   }
   if (!Number.isFinite(agentKes) || agentKes < 0 || agentKes > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: agent_kes must be zero or positive.`);
+    throw new Error(`Row ${fallbackIndex}: safaricom_price_kes must be zero or positive.`);
   }
   if (!["12am-7pm", "7pm-11pm", "all_day"].includes(timeWindow)) {
     throw new Error(`Row ${fallbackIndex}: time_window must be 12am-7pm, 7pm-11pm, or all_day.`);
   }
   if (!/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
-    throw new Error(`Row ${fallbackIndex}: ussd_code contains unsupported characters.`);
+    throw new Error(`Row ${fallbackIndex}: ussd_template contains unsupported characters.`);
   }
 
   return {
@@ -543,10 +582,45 @@ app.post("/api/device/sync", authenticate, requireDeviceOrAdmin, (req, res) => {
 // Protected offers
 app.get("/api/offers", authenticate, (req, res) => {
   const { category, window: win } = req.query;
-  const offers = store.offers.filter(
-    (o) => (!category || category === "all" || o.category === category) && (!win || win === "all" || o.time_window === win)
-  );
+  const offers = store.offers
+    .filter((o) => (!category || category === "all" || o.category === category) && (!win || win === "all" || o.time_window === win))
+    .map(decorateOfferRow);
   res.json({ status: "OK", offers });
+});
+
+app.get("/api/offers/export", authenticate, (_req, res) => {
+  const active = store.offers.filter((o) => o.active !== false && o.active !== 0).map(formatOfferExportRow);
+  res.json(active);
+});
+
+app.post("/api/offers/replace", authenticate, requireAdmin, (req, res) => {
+  const list = Array.isArray(req.body) ? req.body : req.body?.offers;
+  if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
+    return sendError(res, 400, "Provide a JSON array containing 1 to 200 offers.");
+  }
+  const validated = [];
+  const seenCodes = new Set();
+  for (let i = 0; i < list.length; i += 1) {
+    let item;
+    try {
+      item = validateOfferInput(list[i], i + 1);
+    } catch (err) {
+      return sendError(res, 400, err.message);
+    }
+    let uniqueCode = item.code;
+    let suffix = 2;
+    while (seenCodes.has(uniqueCode)) {
+      uniqueCode = `${item.code.slice(0, 56)}_${suffix}`;
+      suffix += 1;
+    }
+    seenCodes.add(uniqueCode);
+    validated.push({ ...item, code: uniqueCode });
+  }
+  store.nextOfferId = 1;
+  store.offers = validated.map((item) => ({ id: store.nextOfferId++, ...item }));
+  const offers = store.offers.map(decorateOfferRow);
+  logSync(null, "admin-console", "admin_action", "synced", `Replaced offers catalog verbatim with ${offers.length} offers`);
+  res.json({ status: "OK", count: offers.length, imported: offers.length, offers });
 });
 
 app.get("/api/admin/me", authenticate, requireAdmin, (req, res) => {

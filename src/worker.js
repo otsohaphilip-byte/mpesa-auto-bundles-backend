@@ -303,17 +303,56 @@ function expandUssd(template, msisdn) {
     .replace(/\bBF\b/g, local);
 }
 
+function formatOfferExportRow(row) {
+  return {
+    category: String(row.category || "data").toUpperCase(),
+    name: String(row.name || ""),
+    agent_price_kes: Number(row.price),
+    safaricom_price_kes: Number(row.agent_kes || 0),
+    ussd_template: String(row.ussd_code || "")
+  };
+}
+
+function decorateOfferRow(row) {
+  const price = Number(row.price);
+  const safaricom = Number(row.agent_kes || 0);
+  const ussd = String(row.ussd_code || "");
+  return {
+    ...row,
+    price,
+    agent_kes: safaricom,
+    ussd_code: ussd,
+    agent_price_kes: price,
+    bingwa_price_kes: price,
+    safaricom_price_kes: safaricom,
+    ussd_template: ussd,
+    active: row.active === 1 || row.active === true
+  };
+}
+
 function validateOfferInput(raw, fallbackIndex = 1) {
   const name = String(raw?.name || "").trim();
   const category = String(raw?.category || "").trim().toLowerCase();
-  const price = Number(raw?.price);
-  const agentKes = Number(raw?.agent_kes ?? 0);
+  const rawPrice = raw?.agent_price_kes ?? raw?.price ?? raw?.bingwa_price_kes ?? raw?.agent;
+  const rawSafaricom = raw?.safaricom_price_kes ?? raw?.agent_kes ?? raw?.safaricom ?? 0;
+  const price = Number(rawPrice);
+  const agentKes = Number(rawSafaricom);
   const timeWindow = String(raw?.time_window || "all_day").trim();
   const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
-  const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
-  const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*5*2*BF*1*1#");
-  const active = raw?.active === undefined ? true : Boolean(raw.active);
-  const code = String(raw?.code || `BF_${category.toUpperCase()}_${price}_${fallbackIndex}`)
+  const validity = String(raw?.validity || "").trim().slice(0, 80);
+  const rawTemplate = raw?.ussd_template ?? raw?.ussd_code ?? raw?.ussd;
+  if (rawTemplate === undefined || rawTemplate === null || !String(rawTemplate).trim()) {
+    throw new Error(`Row ${fallbackIndex}: ussd_template is required.`);
+  }
+  const ussdCode = normalizeUssdTemplate(rawTemplate);
+  const active = raw?.active === undefined ? true : (raw.active === true || raw.active === 1 || String(raw.active).toLowerCase() === "true" || String(raw.active) === "1");
+  const slug = name
+    .toUpperCase()
+    .replace(/\./g, "_")
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40) || String(Math.round(price));
+  const code = String(raw?.code || `${category.toUpperCase()}_${slug}_${fallbackIndex}`)
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_]/g, "_")
@@ -321,19 +360,19 @@ function validateOfferInput(raw, fallbackIndex = 1) {
 
   if (!name || name.length > 120) throw new Error(`Row ${fallbackIndex}: offer name is required.`);
   if (!["data", "tunukiwa", "sms", "minutes"].includes(category)) {
-    throw new Error(`Row ${fallbackIndex}: category must be data, tunukiwa, sms, or minutes.`);
+    throw new Error(`Row ${fallbackIndex}: category must be DATA, TUNUKIWA, SMS, or MINUTES.`);
   }
   if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: price must be a positive number.`);
+    throw new Error(`Row ${fallbackIndex}: agent_price_kes must be a positive number.`);
   }
   if (!Number.isFinite(agentKes) || agentKes < 0 || agentKes > 1000000) {
-    throw new Error(`Row ${fallbackIndex}: agent_kes must be zero or positive.`);
+    throw new Error(`Row ${fallbackIndex}: safaricom_price_kes must be zero or positive.`);
   }
   if (!["12am-7pm", "7pm-11pm", "all_day"].includes(timeWindow)) {
     throw new Error(`Row ${fallbackIndex}: time_window must be 12am-7pm, 7pm-11pm, or all_day.`);
   }
   if (!/^[*0-9#]+$/.test(ussdCode.replaceAll("BF", ""))) {
-    throw new Error(`Row ${fallbackIndex}: ussd_code contains unsupported characters.`);
+    throw new Error(`Row ${fallbackIndex}: ussd_template contains unsupported characters.`);
   }
 
   return {
@@ -1110,12 +1149,7 @@ async function handleApi(request, env, url) {
       env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC, id ASC").all(),
       getSetting(env, "history_reset_epoch")
     ]);
-    const offers = (results || []).map((row) => ({
-      ...row,
-      bingwa_price_kes: Number(row.price),
-      safaricom_price_kes: Number(row.agent_kes || 0),
-      active: row.active === 1 || row.active === true
-    }));
+    const offers = (results || []).map(decorateOfferRow);
     return jsonResponse(request, env, { status: "OK", offers, d1_connected: true, history_reset_epoch: resetEpoch || null });
   }
 
@@ -1287,13 +1321,92 @@ async function handleApi(request, env, url) {
     }
     const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC, id ASC`).bind(...params).all();
-    const offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
+    const offers = (results || []).map(decorateOfferRow);
     return jsonResponse(request, env, { status: "OK", offers, d1_connected: true });
+  }
+
+  // Export active offers as a clean JSON array (device & admin)
+  if (path === "/api/offers/export" && method === "GET") {
+    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
+    if (!hasD1(env)) return jsonResponse(request, env, []);
+    const { results } = await env.DB.prepare(
+      "SELECT category, name, price, agent_kes, ussd_code FROM offers WHERE active = 1 ORDER BY id ASC"
+    ).all();
+    return jsonResponse(request, env, (results || []).map(formatOfferExportRow));
   }
 
   // Admin-only routes
   if (!isAdmin) {
     return sendError(request, env, 403, "Administrator access required.");
+  }
+
+  // Atomically wipe & replace D1 offers catalog verbatim
+  if (path === "/api/offers/replace" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    let body;
+    try {
+      body = await readJson(request);
+    } catch (err) {
+      return sendError(request, env, 400, err.message || "Invalid JSON payload.");
+    }
+    const list = Array.isArray(body) ? body : body?.offers;
+    if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
+      return sendError(request, env, 400, "Provide a JSON array containing 1 to 200 offers.");
+    }
+    const validated = [];
+    const seenCodes = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      let item;
+      try {
+        item = validateOfferInput(list[i], i + 1);
+      } catch (err) {
+        return sendError(request, env, 400, err.message);
+      }
+      let uniqueCode = item.code;
+      let suffix = 2;
+      while (seenCodes.has(uniqueCode)) {
+        uniqueCode = `${item.code.slice(0, 56)}_${suffix}`;
+        suffix += 1;
+      }
+      seenCodes.add(uniqueCode);
+      validated.push({ ...item, code: uniqueCode });
+    }
+
+    const statements = [
+      env.DB.prepare("DELETE FROM offers"),
+      ...validated.map((item) =>
+        env.DB.prepare(
+          `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))`
+        ).bind(
+          item.code,
+          item.name,
+          item.category,
+          item.price,
+          item.agent_kes,
+          item.ussd_code,
+          item.time_window,
+          item.sim_slot,
+          item.validity,
+          item.active ? 1 : 0
+        )
+      )
+    ];
+    await env.DB.batch(statements);
+    await logSyncEvent(env, {
+      deviceId: "admin-console",
+      direction: "admin_action",
+      syncState: "synced",
+      message: `Replaced D1 offers catalog verbatim with ${validated.length} offers`
+    });
+    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY id ASC").all();
+    const offers = (results || []).map(decorateOfferRow);
+    return jsonResponse(request, env, {
+      status: "OK",
+      count: offers.length,
+      imported: offers.length,
+      offers
+    });
   }
 
   if (path === "/api/admin/me" && method === "GET") {
