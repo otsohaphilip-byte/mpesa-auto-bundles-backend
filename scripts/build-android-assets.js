@@ -67,7 +67,7 @@ if (!html.includes('id="airtimeBalanceCard"') && !html.includes('id="androidAirt
 }
 
 // Inject per-offer "Test USSD" trigger on Quick BF card wired to AndroidBridge
-const endAnchor = `  checkBootstrap();`;
+const endAnchor = html.includes(`  restoreSessionAndBoot();`) ? `  restoreSessionAndBoot();` : `  checkBootstrap();`;
 const bridgeScript = `  const _qfSubmit = document.getElementById("qfSubmitBtn");
   if (_qfSubmit && _qfSubmit.parentElement && !document.getElementById("qfTestUssdBtn")) {
     const _tb = document.createElement("button");
@@ -89,7 +89,7 @@ const bridgeScript = `  const _qfSubmit = document.getElementById("qfSubmitBtn")
   }
   ${endAnchor}`;
 if (!html.includes(endAnchor)) {
-  throw new Error("Could not find checkBootstrap() anchor in admin.html.");
+  throw new Error("Could not find startup boot anchor in admin.html.");
 }
 html = html.replace(endAnchor, bridgeScript);
 

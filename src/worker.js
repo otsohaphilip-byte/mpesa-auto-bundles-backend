@@ -4,7 +4,11 @@
 
 import { BINGWA_OFFERS, DEFAULT_SETTINGS } from "./offers-data.js";
 
-let _ephemeralSecretKey = null;
+const EPHEMERAL_SECRET_KEY = (() => {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes));
+})();
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -34,26 +38,8 @@ function getMpesaShortcode(env) {
   return getEnvString(env, "MPESA_SHORTCODE") || DEFAULT_SETTINGS.mpesa_shortcode;
 }
 
-const DARAJA_BASE_URL_PROD = "https://api.safaricom.co.ke";
-const DARAJA_OAUTH_URL = "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials";
-const SINGLE_SIM_SLOT = 1;
-const SINGLE_SIM_SUB_ID = "sub-1";
-const SINGLE_SIM_LABEL = "SIM 1 (0181678731)";
-
-function getDarajaBaseUrl() {
-  return DARAJA_BASE_URL_PROD;
-}
-
-function getDarajaOAuthUrl() {
-  return DARAJA_OAUTH_URL;
-}
-
-function cleanErrorMessage(msg, fallback = "OAuth check failed") {
-  const raw = String(msg || fallback);
-  return raw
-    .replace(/\[[^\]]*\]\([^)]*\)/g, DARAJA_OAUTH_URL)
-    .replace(/Invalid URL:[^\n]*/gi, `OAuth failed against ${DARAJA_OAUTH_URL}`)
-    .slice(0, 200);
+function getDarajaBaseUrl(env) {
+  return (getEnvString(env, "DARAJA_BASE_URL") || "https://sandbox.safaricom.co.ke").replace(/\/+$/, "");
 }
 
 function getDarajaConsumerKey(env) {
@@ -85,48 +71,7 @@ function getDeviceSyncToken(env) {
 }
 
 const SESSION_COOKIE_NAME = "sze_session";
-const SESSION_TTL_SECONDS = 604800; // 7 days so background polls never expire active sessions prematurely
-
-function parseCookies(request) {
-  const raw = request.headers.get("Cookie") || "";
-  const out = {};
-  if (!raw) return out;
-  for (const part of raw.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (key) {
-      try {
-        out[key] = decodeURIComponent(val);
-      } catch {
-        out[key] = val;
-      }
-    }
-  }
-  return out;
-}
-
-function buildSessionCookieHeader(request, token, maxAgeSeconds = SESSION_TTL_SECONDS) {
-  let isHttps = false;
-  try {
-    isHttps = new URL(request.url).protocol === "https:";
-  } catch {
-    isHttps = false;
-  }
-  const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token || "")}`,
-    "Path=/",
-    "HttpOnly",
-    `Max-Age=${maxAgeSeconds}`
-  ];
-  if (isHttps) {
-    parts.push("Secure", "SameSite=None", "Partitioned");
-  } else {
-    parts.push("SameSite=Lax");
-  }
-  return parts.join("; ");
-}
+const ADMIN_SESSION_TTL_SECONDS = 604800; // 7 days
 
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
@@ -142,6 +87,27 @@ function getCorsHeaders(request, env) {
     headers["Access-Control-Allow-Credentials"] = "true";
   }
   return headers;
+}
+
+function parseCookies(request) {
+  const raw = request.headers.get("Cookie") || "";
+  const out = {};
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function buildSessionCookie(token, maxAgeSeconds = ADMIN_SESSION_TTL_SECONDS) {
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
+}
+
+function buildClearSessionCookie() {
+  return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
 }
 
 function jsonResponse(request, env, payload, status = 200, extraHeaders = {}) {
@@ -191,15 +157,8 @@ function timingSafeEqual(a, b) {
 }
 
 function getSigningSecret(env) {
-  // Always prefer configured Wrangler secret; generate ephemeral fallback lazily inside request scope.
-  const configured = getEnvString(env, "JWT_SECRET");
-  if (configured) return configured;
-  if (!_ephemeralSecretKey) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    _ephemeralSecretKey = btoa(String.fromCharCode(...bytes));
-  }
-  return _ephemeralSecretKey;
+  // Always prefer configured Wrangler secret; ephemeral random key only prevents boot crash in unconfigured dev.
+  return getEnvString(env, "JWT_SECRET") || EPHEMERAL_SECRET_KEY;
 }
 
 async function importHmacKey(secret) {
@@ -212,7 +171,7 @@ async function importHmacKey(secret) {
   );
 }
 
-async function signJwt(payload, env, ttlSeconds = SESSION_TTL_SECONDS) {
+async function signJwt(payload, env, ttlSeconds = ADMIN_SESSION_TTL_SECONDS) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(TEXT_ENCODER.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
   const body = base64UrlEncode(
@@ -295,28 +254,31 @@ function normalizePhone(phone) {
 function formatLocalPhone(msisdn) {
   const digits = String(msisdn || "").replace(/\D/g, "");
   if (digits.startsWith("254") && digits.length === 12) {
-    return "0" + digits.slice(3);
+    const rest = digits.slice(3);
+    if (/^[17]\d{8}$/.test(rest)) return "0" + rest;
   }
+  if (/^[17]\d{8}$/.test(digits)) return "0" + digits;
   return digits;
 }
 
-function getEatDateKey(dateInput = new Date()) {
-  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
-  if (Number.isNaN(dt.getTime())) return "";
-  const eatMs = dt.getTime() + 3 * 3600000;
-  return new Date(eatMs).toISOString().slice(0, 10);
+function getEatDateKey(rawInput = null) {
+  const d = rawInput
+    ? new Date(String(rawInput).includes("T") ? rawInput : String(rawInput).replace(" ", "T") + "Z")
+    : new Date();
+  if (Number.isNaN(d.getTime())) return null;
+  const eat = new Date(d.getTime() + 3 * 3600000);
+  return eat.toISOString().slice(0, 10);
 }
 
-function getCurrentEatWeekMonSun() {
-  // Africa/Nairobi is UTC+3 (no DST). Return exact Mon..Sun of current EAT week.
-  const eatNow = new Date(Date.now() + 3 * 3600000);
-  const dow = eatNow.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+function getEatWeekMonSun() {
+  const nowEat = new Date(Date.now() + 3 * 3600000);
+  const dow = nowEat.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
   const offsetFromMon = (dow + 6) % 7;
-  const monMs = eatNow.getTime() - offsetFromMon * 86400000;
+  const monUtcMs = Date.UTC(nowEat.getUTCFullYear(), nowEat.getUTCMonth(), nowEat.getUTCDate() - offsetFromMon);
   const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return labels.map((label, idx) => {
-    const dayKey = new Date(monMs + idx * 86400000).toISOString().slice(0, 10);
-    return { day: dayKey, label, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 };
+    const dayKey = new Date(monUtcMs + idx * 86400000).toISOString().slice(0, 10);
+    return { day: dayKey, label, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 };
   });
 }
 
@@ -343,7 +305,7 @@ function validateOfferInput(raw, fallbackIndex = 1) {
   const price = Number(raw?.price);
   const agentKes = Number(raw?.agent_kes ?? 0);
   const timeWindow = String(raw?.time_window || "all_day").trim();
-  const simSlot = SINGLE_SIM_SLOT;
+  const simSlot = Number(raw?.sim_slot) === 2 ? 2 : 1;
   const validity = String(raw?.validity || "24 Hours").trim().slice(0, 80);
   const ussdCode = normalizeUssdTemplate(raw?.ussd_code || "*180*1*1*BF#");
   const active = raw?.active === undefined ? true : Boolean(raw.active);
@@ -393,309 +355,275 @@ async function readJson(request) {
   return JSON.parse(text);
 }
 
-function isSafeCookieOrigin(request, env) {
-  const method = request.method;
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
-  if (request.headers.get("X-Requested-With") === "ScanfordZion") return true;
-  const origin = request.headers.get("Origin") || "";
-  if (!origin) return false;
+function isSameOriginOrAllowed(request, env) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return request.headers.get("X-Requested-With") === "fetch";
+  const allowedOrigin = getAllowedOrigin(env);
   try {
     const reqOrigin = new URL(request.url).origin;
-    if (origin === reqOrigin) return true;
+    return origin === reqOrigin || (Boolean(allowedOrigin) && origin === allowedOrigin);
   } catch {
-    // ignore
+    return false;
   }
-  const allowed = getAllowedOrigin(env);
-  return Boolean(allowed && origin === allowed);
 }
 
 async function authenticateRequest(request, env) {
   const auth = request.headers.get("Authorization") || "";
   if (auth.startsWith("Bearer ")) {
     const token = auth.slice(7).trim();
-    if (!token) return null;
-    const deviceSyncToken = getDeviceSyncToken(env);
-    if (deviceSyncToken && timingSafeEqual(token, deviceSyncToken)) {
-      return { role: "device", deviceId: request.headers.get("X-Device-Id") || "redmi-14c" };
+    if (token) {
+      const deviceSyncToken = getDeviceSyncToken(env);
+      if (deviceSyncToken && timingSafeEqual(token, deviceSyncToken)) {
+        return { role: "device", deviceId: request.headers.get("X-Device-Id") || "redmi-14c" };
+      }
+      const claims = await verifyJwt(token, env);
+      if (claims) return claims;
     }
-    return verifyJwt(token, env);
   }
 
+  // Cookie fallback keeps sessions alive across WebView reloads and transient header drops.
   const cookies = parseCookies(request);
   const cookieToken = cookies[SESSION_COOKIE_NAME];
-  if (!cookieToken) return null;
-  if (!isSafeCookieOrigin(request, env)) return null;
-  return verifyJwt(cookieToken, env);
+  if (cookieToken) {
+    const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
+    if (isMutating && !isSameOriginOrAllowed(request, env)) {
+      return null;
+    }
+    return verifyJwt(cookieToken, env);
+  }
+
+  return null;
+}
+
+function parseAirtimeBalanceKes(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 0 && raw <= 10000000 ? Number(raw.toFixed(2)) : null;
+  }
+  const text = String(raw).trim();
+  if (!text) return null;
+  const dateStripped = (s) =>
+    s.replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, " ")
+      .replace(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const lines = text.replace(/\r/g, "\n").split("\n").map(dateStripped).filter(Boolean);
+  const labeled = [
+    /airtime(?:\s+(?:bal(?:ance)?|credit))?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ksh\.?|kes\.?|\/-)?/i,
+    /(?:main|prepaid|account)\s+bal(?:ance)?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i,
+    /\bbal(?:ance)?\s*(?:is|[:=\-])?\s*(?:ksh\.?|kes\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i
+  ];
+  const fallback = [
+    /(?:ksh\.?|kes\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i,
+    /([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ksh\.?|kes\.?|\/-)/i,
+    /^([0-9][0-9,]*(?:\.[0-9]{1,2})?)$/
+  ];
+  const ignoreLine = /\b(okoa|m-?pesa|bonga|bundle|data|minutes|sms|expiry|valid|expires|loan|debt)\b/i;
+  const mentionAirtime = /\b(airtime|main\s+bal|prepaid\s+bal|balance)\b/i;
+  const parseToken = (tok) => {
+    const n = Number(String(tok || "").replace(/,/g, "").trim());
+    return Number.isFinite(n) && n >= 0 && n <= 10000000 ? Number(n.toFixed(2)) : null;
+  };
+  for (const line of lines) {
+    if (!mentionAirtime.test(line)) continue;
+    if (ignoreLine.test(line) && !/\bairtime\b/i.test(line)) continue;
+    for (const re of labeled) {
+      const m = line.match(re);
+      if (m) {
+        const val = parseToken(m[1]);
+        if (val !== null) return val;
+      }
+    }
+  }
+  const safeFlat = lines
+    .filter((l) => !(ignoreLine.test(l) && !/\bairtime\b/i.test(l)))
+    .join(" ");
+  for (const re of labeled) {
+    const m = safeFlat.match(re);
+    if (m) {
+      const val = parseToken(m[1]);
+      if (val !== null) return val;
+    }
+  }
+  for (const line of lines) {
+    if (ignoreLine.test(line) && !/\bairtime\b/i.test(line)) continue;
+    for (const re of fallback) {
+      const m = line.match(re);
+      if (m) {
+        const val = parseToken(m[1]);
+        if (val !== null) return val;
+      }
+    }
+  }
+  return null;
 }
 
 function hasD1(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
 }
 
-let _schemaEnsured = false;
-let _darajaCache = { checkedAt: 0, baseUrl: "", ok: false, status: "unconfigured", message: "Not checked yet" };
+let schemaInitPromise = null;
 
-async function checkD1Live(env) {
-  if (!hasD1(env)) {
-    return {
-      ok: false,
-      d1: false,
-      binding: "DB",
-      error: "D1 binding 'DB' is missing from Worker env. Check wrangler.toml [[d1_databases]] binding = \"DB\"."
-    };
-  }
-  try {
-    const row = await env.DB.prepare("SELECT 1 AS ok").first();
-    if (row && Number(row.ok) === 1) {
-      return { ok: true, d1: true, binding: "DB", error: null };
-    }
-    return { ok: false, d1: false, binding: "DB", error: "D1 SELECT 1 returned unexpected result." };
-  } catch (err) {
-    return {
-      ok: false,
-      d1: false,
-      binding: "DB",
-      error: String(err && err.message ? err.message : err).slice(0, 300)
-    };
-  }
-}
-
-/**
- * Ensures required tables exist using CREATE TABLE IF NOT EXISTS ONLY.
- * NEVER drops, deletes, resets, or re-seeds existing offers in D1.
- */
-async function ensureD1Schema(env) {
-  if (_schemaEnsured || !hasD1(env)) return;
-  const statements = [
-    `CREATE TABLE IF NOT EXISTS admin_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS offers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      code TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL CHECK (category IN ('data', 'tunukiwa', 'sms', 'minutes')),
-      price REAL NOT NULL CHECK (price > 0),
-      agent_kes REAL NOT NULL CHECK (agent_kes >= 0),
-      ussd_code TEXT NOT NULL,
-      time_window TEXT NOT NULL DEFAULT 'all_day' CHECK (time_window IN ('12am-7pm', '7pm-11pm', 'all_day')),
-      sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
-      validity TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      approval_status TEXT NOT NULL DEFAULT 'approved',
-      reseller_id INTEGER,
-      retry_limit INTEGER NOT NULL DEFAULT 2,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_reference TEXT NOT NULL UNIQUE,
-      trans_id TEXT UNIQUE,
-      offer_id INTEGER,
-      offer_name TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'data',
-      customer_phone TEXT NOT NULL,
-      customer_name TEXT,
-      amount REAL NOT NULL CHECK (amount > 0),
-      agent_kes REAL NOT NULL DEFAULT 0,
-      sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
-      ussd_code TEXT,
-      status TEXT NOT NULL DEFAULT 'queued',
-      channel TEXT NOT NULL DEFAULT 'ussd_single_shot',
-      sync_state TEXT NOT NULL DEFAULT 'synced',
-      retry_count INTEGER NOT NULL DEFAULT 0,
-      last_error TEXT,
-      source_device TEXT,
-      execution_line TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS dedup_transids (
-      trans_id TEXT PRIMARY KEY,
-      source TEXT NOT NULL DEFAULT 'unknown',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS c2b_confirmations (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      trans_id TEXT NOT NULL UNIQUE,
-      transaction_type TEXT,
-      trans_time TEXT,
-      amount REAL NOT NULL,
-      business_short_code TEXT,
-      bill_ref_number TEXT,
-      msisdn TEXT NOT NULL,
-      first_name TEXT,
-      middle_name TEXT,
-      last_name TEXT,
-      raw_payload TEXT NOT NULL,
-      received_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS sync_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      trans_id TEXT,
-      device_id TEXT NOT NULL,
-      direction TEXT NOT NULL,
-      sync_state TEXT NOT NULL,
-      execution_line TEXT,
-      message TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS resellers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      phone TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`,
-    `CREATE TABLE IF NOT EXISTS reseller_credentials (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      reseller_id INTEGER NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    )`
-  ];
-  for (const sql of statements) {
-    await env.DB.prepare(sql).run();
-  }
-  // Safe additive column checks for pre-existing tables (ignored if already present)
-  const alters = [
-    "ALTER TABLE orders ADD COLUMN execution_line TEXT",
-    "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT",
-    "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2"
-  ];
-  for (const sql of alters) {
-    try {
-      await env.DB.prepare(sql).run();
-    } catch {
-      // column already exists
-    }
-  }
-  // Enforce single-SIM lock (SIM 1, sub-1, 0181678731) without deleting or resetting any offers/orders
-  try {
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('active_sim_data', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
-      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('active_sim_tunukiwa', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
-      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_sim', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
-      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_sub_id', 'sub-1') ON CONFLICT(key) DO UPDATE SET value = 'sub-1'"),
-      env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('ussd_execution_line_label', 'SIM 1 (0181678731)') ON CONFLICT(key) DO UPDATE SET value = 'SIM 1 (0181678731)'"),
-      env.DB.prepare("UPDATE offers SET sim_slot = 1 WHERE sim_slot != 1")
-    ]);
-  } catch {
-    // Non-fatal if table state is read-only
-  }
-  await seedOffersIfEmpty(env);
-  _schemaEnsured = true;
-}
-
-/**
- * Safe non-destructive seed: ONLY inserts the 31 canonical Bingwa Sokoni offers
- * when the `offers` table is completely empty (COUNT(*) === 0).
- * Never deletes, resets, or overwrites existing offers in D1.
- */
-async function seedOffersIfEmpty(env) {
-  if (!hasD1(env)) return 0;
-  const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
-  const existingCount = Number(oc?.cnt ?? 0);
-  if (existingCount > 0) return existingCount;
-
-  const statements = BINGWA_OFFERS.map((item) =>
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
-    ).bind(
-      item.code,
-      item.name,
-      item.category,
-      item.price,
-      item.agent_kes,
-      normalizeUssdTemplate(item.ussd_code),
-      item.time_window,
-      SINGLE_SIM_SLOT,
-      item.validity,
-      item.active ? 1 : 0
-    )
-  );
-  await env.DB.batch(statements);
-  const after = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
-  return Number(after?.cnt ?? 0);
-}
-
-function csvEscapeCell(value) {
-  const str = String(value ?? "");
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replaceAll('"', '""')}"`;
-  }
-  return str;
-}
-
-function parseCsvRows(csvText) {
-  const rows = [];
-  let row = [];
-  let cell = "";
-  let inQuotes = false;
-  const text = String(csvText || "");
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          cell += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cell += ch;
+async function ensureSchema(env) {
+  if (!hasD1(env)) return false;
+  if (!schemaInitPromise) {
+    schemaInitPromise = (async () => {
+      // Pure idempotent DDL only — NEVER inserts, updates, deletes, or overwrites rows in `offers`.
+      const ddl = [
+        `CREATE TABLE IF NOT EXISTS admin_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS resellers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          phone TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS reseller_credentials (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          reseller_id INTEGER NOT NULL UNIQUE REFERENCES resellers(id) ON DELETE CASCADE,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS offers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL CHECK (category IN ('data', 'tunukiwa', 'sms', 'minutes')),
+          price REAL NOT NULL CHECK (price > 0),
+          agent_kes REAL NOT NULL CHECK (agent_kes >= 0),
+          ussd_code TEXT NOT NULL,
+          time_window TEXT NOT NULL DEFAULT 'all_day' CHECK (time_window IN ('12am-7pm', '7pm-11pm', 'all_day')),
+          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+          validity TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+          reseller_id INTEGER REFERENCES resellers(id) ON DELETE SET NULL,
+          retry_limit INTEGER NOT NULL DEFAULT 2,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_active_price_window
+          ON offers(price, time_window)
+          WHERE active = 1 AND approval_status = 'approved'`,
+        `CREATE TABLE IF NOT EXISTS c2b_confirmations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          trans_id TEXT NOT NULL UNIQUE,
+          transaction_type TEXT,
+          trans_time TEXT,
+          amount REAL NOT NULL,
+          business_short_code TEXT,
+          bill_ref_number TEXT,
+          msisdn TEXT NOT NULL,
+          first_name TEXT,
+          middle_name TEXT,
+          last_name TEXT,
+          raw_payload TEXT NOT NULL,
+          received_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE TABLE IF NOT EXISTS orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_reference TEXT NOT NULL UNIQUE,
+          trans_id TEXT UNIQUE,
+          offer_id INTEGER REFERENCES offers(id) ON DELETE SET NULL,
+          offer_name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'data',
+          customer_phone TEXT NOT NULL,
+          customer_name TEXT,
+          amount REAL NOT NULL CHECK (amount > 0),
+          agent_kes REAL NOT NULL DEFAULT 0,
+          sim_slot INTEGER NOT NULL DEFAULT 1 CHECK (sim_slot IN (1, 2)),
+          ussd_code TEXT,
+          status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'dialing', 'fulfilled', 'failed', 'manual_review')),
+          channel TEXT NOT NULL DEFAULT 'ussd_single_shot' CHECK (channel IN ('ussd_single_shot', 'accessibility_fallback', 'aggregator_route_b', 'manual')),
+          sync_state TEXT NOT NULL DEFAULT 'synced' CHECK (sync_state IN ('local_only', 'pending_sync', 'synced', 'conflict')),
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          source_device TEXT,
+          execution_line TEXT,
+          ussd_response TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_msisdn ON orders(customer_phone)`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS sync_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          trans_id TEXT,
+          device_id TEXT NOT NULL,
+          direction TEXT NOT NULL CHECK (direction IN ('device_to_d1', 'd1_to_device', 'daraja_c2b', 'admin_action')),
+          sync_state TEXT NOT NULL CHECK (sync_state IN ('synced', 'duplicate_ignored', 'failed', 'pending_sync')),
+          message TEXT,
+          execution_line TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_sync_logs_trans_id ON sync_logs(trans_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_sync_logs_created_at ON sync_logs(created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS dedup_keys (
+          trans_id TEXT PRIMARY KEY,
+          source TEXT NOT NULL DEFAULT 'unknown',
+          amount REAL,
+          customer_phone TEXT,
+          first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+          last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+          hit_count INTEGER NOT NULL DEFAULT 1
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_dedup_keys_first_seen ON dedup_keys(first_seen_at DESC)`
+      ];
+      for (const stmt of ddl) {
+        await env.DB.prepare(stmt).run();
       }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(cell.trim());
-      cell = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i += 1;
-      row.push(cell.trim());
-      if (row.some((c) => c !== "")) rows.push(row);
-      row = [];
-      cell = "";
-    } else {
-      cell += ch;
-    }
-  }
-  row.push(cell.trim());
-  if (row.some((c) => c !== "")) rows.push(row);
-  if (rows.length < 2) return [];
-
-  const headers = rows[0].map((h) => h.toLowerCase().trim());
-  return rows.slice(1).map((cols) => {
-    const obj = {};
-    headers.forEach((h, idx) => {
-      if (h) obj[h] = cols[idx] ?? "";
+      const additiveAlters = [
+        "ALTER TABLE orders ADD COLUMN execution_line TEXT",
+        "ALTER TABLE orders ADD COLUMN ussd_response TEXT",
+        "ALTER TABLE sync_logs ADD COLUMN execution_line TEXT",
+        "ALTER TABLE offers ADD COLUMN retry_limit INTEGER NOT NULL DEFAULT 2"
+      ];
+      for (const alter of additiveAlters) {
+        try {
+          await env.DB.prepare(alter).run();
+        } catch {
+          // Column already exists
+        }
+      }
+      return true;
+    })().catch((err) => {
+      schemaInitPromise = null;
+      throw err;
     });
-    if (obj.active !== undefined && obj.active !== "") {
-      const norm = String(obj.active).toLowerCase();
-      obj.active = norm === "1" || norm === "true" || norm === "yes";
-    }
-    if (obj.price !== undefined && obj.price !== "") obj.price = Number(obj.price);
-    if (obj.agent_kes !== undefined && obj.agent_kes !== "") obj.agent_kes = Number(obj.agent_kes);
-    if (obj.sim_slot !== undefined && obj.sim_slot !== "") obj.sim_slot = Number(obj.sim_slot);
-    if (obj.retry_limit !== undefined && obj.retry_limit !== "") obj.retry_limit = Number(obj.retry_limit);
-    return obj;
-  });
+  }
+  return schemaInitPromise;
 }
 
-async function claimTransId(env, transId, source) {
-  const tid = String(transId || "").trim().toUpperCase();
-  if (!tid) return false;
-  const res = await env.DB.prepare(
-    "INSERT OR IGNORE INTO dedup_transids (trans_id, source) VALUES (?, ?)"
-  )
-    .bind(tid, String(source || "unknown").slice(0, 40))
-    .run();
-  return Boolean(res.meta?.changes);
+async function checkD1Connection(env) {
+  if (!hasD1(env)) return false;
+  try {
+    await ensureSchema(env);
+    const ping = await env.DB.prepare("SELECT 1 AS ok").first();
+    return Boolean(ping && Number(ping.ok) === 1);
+  } catch {
+    return false;
+  }
+}
+
+async function recordDedupKey(env, { transId, source, amount = null, customerPhone = null }) {
+  if (!hasD1(env) || !transId) return true;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO dedup_keys (trans_id, source, amount, customer_phone, first_seen_at, last_seen_at, hit_count)
+       VALUES (?, ?, ?, ?, datetime('now'), datetime('now'), 1)
+       ON CONFLICT(trans_id) DO UPDATE SET last_seen_at = datetime('now'), hit_count = hit_count + 1`
+    )
+      .bind(String(transId).trim().toUpperCase(), String(source || "unknown"), amount, customerPhone)
+      .run();
+  } catch {
+    // Non-fatal; orders.trans_id UNIQUE enforces idempotency regardless.
+  }
+  return true;
 }
 
 async function getSetting(env, key) {
@@ -712,10 +640,12 @@ async function setSetting(env, key, value) {
     .run();
 }
 
-function formatExecutionLine(settings, _overrideSim = null) {
-  const subId = String(settings?.ussd_execution_line_sub_id || SINGLE_SIM_SUB_ID).trim() || SINGLE_SIM_SUB_ID;
-  const label = String(settings?.ussd_execution_line_label || SINGLE_SIM_LABEL).trim() || SINGLE_SIM_LABEL;
-  return `SIM ${SINGLE_SIM_SLOT} · ${subId} · ${label}`.slice(0, 120);
+function formatExecutionLine(settings, overrideSim = null) {
+  const sim = Number(overrideSim) === 2 ? 2 : Number(overrideSim) === 1 ? 1 : Number(settings?.ussd_execution_line_sim || 1);
+  const subId = String(settings?.ussd_execution_line_sub_id || `sub-${sim}`).trim();
+  const defaultLabel = sim === 1 ? "0181678731 · Safaricom KE" : `Agent Line ${sim}`;
+  const label = String(settings?.ussd_execution_line_label || defaultLabel).trim();
+  return `SIM ${sim} · ${subId} · ${label}`.slice(0, 120);
 }
 
 async function loadSettingsMap(env) {
@@ -723,12 +653,7 @@ async function loadSettingsMap(env) {
     ...DEFAULT_SETTINGS,
     enterprise_name: getEnterpriseName(env),
     mpesa_till: getMpesaTill(env),
-    mpesa_shortcode: getMpesaShortcode(env),
-    active_sim_data: SINGLE_SIM_SLOT,
-    active_sim_tunukiwa: SINGLE_SIM_SLOT,
-    ussd_execution_line_sim: SINGLE_SIM_SLOT,
-    ussd_execution_line_sub_id: SINGLE_SIM_SUB_ID,
-    ussd_execution_line_label: SINGLE_SIM_LABEL
+    mpesa_shortcode: getMpesaShortcode(env)
   };
   if (!hasD1(env)) return out;
   const { results } = await env.DB.prepare("SELECT key, value FROM admin_settings").all();
@@ -736,22 +661,12 @@ async function loadSettingsMap(env) {
     if (row.key === "admin_password_hash" || row.key === "admin_phone_override") continue;
     if (["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"].includes(row.key)) {
       out[row.key] = row.value === "true";
-    } else if (["wake_lock_seconds", "max_retries"].includes(row.key)) {
+    } else if (["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"].includes(row.key)) {
       out[row.key] = Number(row.value);
-    } else if (row.key === "airtime_balance_kes") {
-      const parsedBal = Number(row.value);
-      out.airtime_balance_kes = Number.isFinite(parsedBal) && parsedBal >= 0 ? parsedBal : null;
-    } else if (!["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "ussd_execution_line_sub_id"].includes(row.key)) {
+    } else {
       out[row.key] = row.value;
     }
   }
-  if (out.airtime_balance_kes === undefined) out.airtime_balance_kes = null;
-  if (out.airtime_last_checked_at === undefined) out.airtime_last_checked_at = null;
-  out.active_sim_data = SINGLE_SIM_SLOT;
-  out.active_sim_tunukiwa = SINGLE_SIM_SLOT;
-  out.ussd_execution_line_sim = SINGLE_SIM_SLOT;
-  out.ussd_execution_line_sub_id = SINGLE_SIM_SUB_ID;
-  out.ussd_execution_line_label = SINGLE_SIM_LABEL;
   return out;
 }
 
@@ -779,67 +694,16 @@ async function getDarajaAccessToken(env) {
     throw new Error("Daraja credentials are not configured in Worker secrets.");
   }
   const credentials = btoa(`${key}:${secret}`);
-  const response = await fetch(DARAJA_OAUTH_URL, {
+  const baseUrl = getDarajaBaseUrl(env);
+  const response = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
     method: "GET",
     headers: { Authorization: `Basic ${credentials}` }
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
-    const errMsg = cleanErrorMessage(data.errorMessage || data.error || `Daraja OAuth HTTP ${response.status}`);
-    throw new Error(`Unable to obtain Daraja access token: ${errMsg}`);
+    throw new Error("Unable to obtain Daraja access token.");
   }
   return data.access_token;
-}
-
-async function checkDarajaLive(env, forceRefresh = false) {
-  const baseUrl = getDarajaBaseUrl(env);
-  const oauthUrl = getDarajaOAuthUrl(env);
-  if (!isDarajaConfigured(env)) {
-    return {
-      configured: false,
-      baseUrl,
-      oauthUrl,
-      ok: false,
-      status: "unconfigured",
-      message: "CONSUMER_KEY / CONSUMER_SECRET not set in Worker secrets"
-    };
-  }
-  const now = Date.now();
-  if (
-    !forceRefresh &&
-    _darajaCache.checkedAt &&
-    _darajaCache.baseUrl === baseUrl &&
-    now - _darajaCache.checkedAt < 5 * 60 * 1000
-  ) {
-    return {
-      configured: true,
-      baseUrl,
-      oauthUrl,
-      ok: _darajaCache.ok,
-      status: _darajaCache.status,
-      message: _darajaCache.message
-    };
-  }
-  try {
-    await getDarajaAccessToken(env);
-    _darajaCache = { checkedAt: now, baseUrl, ok: true, status: "connected", message: "OAuth Active" };
-  } catch (err) {
-    _darajaCache = {
-      checkedAt: now,
-      baseUrl,
-      ok: false,
-      status: "error",
-      message: cleanErrorMessage(err && err.message ? err.message : "OAuth check failed")
-    };
-  }
-  return {
-    configured: true,
-    baseUrl,
-    oauthUrl,
-    ok: _darajaCache.ok,
-    status: _darajaCache.status,
-    message: _darajaCache.message
-  };
 }
 
 async function matchOfferByAmount(env, amount) {
@@ -870,86 +734,61 @@ async function handleApi(request, env, url) {
     return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
   }
 
-  // Live D1 health & status (always executes SELECT 1 against env.DB)
-  if ((path === "/health" || path === "/api/status" || path === "/api/health") && method === "GET") {
-    const dbCheck = await checkD1Live(env);
-    let schemaError = null;
+  if (hasD1(env)) {
+    try {
+      await ensureSchema(env);
+    } catch {
+      // Allow /health and bootstrap-status to report d1_connected: false gracefully.
+    }
+  }
+
+  // Health
+  if (path === "/health" && method === "GET") {
+    const dbBound = hasD1(env);
+    const d1Connected = await checkD1Connection(env);
     let masterEnabled = true;
-    let offerCount = null;
-    let airtimeBalanceKes = null;
-    let airtimeLastCheckedAt = null;
-    if (dbCheck.d1) {
+    if (d1Connected) {
       try {
-        await ensureD1Schema(env);
         const val = await getSetting(env, "master_enabled");
         if (val !== null) masterEnabled = val === "true";
-        const balRaw = await getSetting(env, "airtime_balance_kes");
-        if (balRaw !== null) {
-          const parsedBal = Number(balRaw);
-          if (Number.isFinite(parsedBal) && parsedBal >= 0) airtimeBalanceKes = parsedBal;
-        }
-        airtimeLastCheckedAt = await getSetting(env, "airtime_last_checked_at");
-        const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
-        offerCount = Number(oc?.cnt ?? 0);
-      } catch (err) {
-        schemaError = String(err && err.message ? err.message : err).slice(0, 300);
+      } catch {
+        // fallback to default
       }
     }
-    const daraja = await checkDarajaLive(env, url.searchParams.get("refresh") === "1");
-    const ok = dbCheck.d1 && !schemaError;
     return jsonResponse(request, env, {
-      ok,
-      status: ok ? "OK" : "ERROR",
-      d1: dbCheck.d1,
-      d1_bound: dbCheck.d1,
-      d1_connected: ok,
-      binding: "DB",
-      database: "scanfordzion_db",
-      ...(dbCheck.error || schemaError ? { error: dbCheck.error || schemaError } : {}),
+      status: "OK",
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env),
-      dialing_line: "0181678731",
-      offer_count: offerCount,
+      d1_bound: dbBound,
+      d1_connected: d1Connected,
       master_enabled: masterEnabled,
-      airtime_balance_kes: airtimeBalanceKes,
-      airtime_last_checked_at: airtimeLastCheckedAt,
       active_window: getCurrentEatWindow(),
-      daraja_configured: daraja.configured,
-      daraja_base_url: daraja.baseUrl,
-      daraja_ok: daraja.ok,
-      daraja_status: daraja.status,
-      daraja_message: daraja.message,
+      daraja_configured: isDarajaConfigured(env),
       passkey_configured: Boolean(getMpesaPasskey(env)),
       jwt_configured: Boolean(getEnvString(env, "JWT_SECRET"))
     });
   }
 
-  // Ensure D1 schema exists once D1 is bound (CREATE TABLE IF NOT EXISTS only; never touches existing offers).
-  if (hasD1(env)) {
-    try {
-      await ensureD1Schema(env);
-    } catch {
-      // Specific route handlers surface the concrete SQL error.
-    }
-  }
-
   // Bootstrap status (allows preview first-run claim when ADMIN_PASSWORD secret is unset)
   if (path === "/api/admin/bootstrap-status" && method === "GET") {
     const envConfigured = Boolean(getAdminPhone(env) && getAdminPassword(env));
+    const dbBound = hasD1(env);
+    const d1Connected = await checkD1Connection(env);
     let claimed = false;
-    if (hasD1(env)) {
+    if (d1Connected) {
       try {
         claimed = Boolean(await getSetting(env, "admin_password_hash"));
       } catch {
-        // schema may not be migrated yet
+        // fallback to unclaimed
       }
     }
     return jsonResponse(request, env, {
       status: "OK",
       env_configured: envConfigured,
-      needs_bootstrap: !envConfigured && !claimed && hasD1(env),
-      d1_bound: hasD1(env),
+      needs_bootstrap: !envConfigured && !claimed && d1Connected,
+      d1_bound: dbBound,
+      d1_connected: d1Connected,
       enterprise: getEnterpriseName(env),
       till: getMpesaTill(env),
       shortcode: getMpesaShortcode(env)
@@ -998,7 +837,7 @@ async function handleApi(request, env, url) {
       env,
       { status: "OK", role: "admin", phone: normalizedPhone, token },
       201,
-      { "Set-Cookie": buildSessionCookieHeader(request, token) }
+      { "Set-Cookie": buildSessionCookie(token) }
     );
   }
 
@@ -1058,18 +897,12 @@ async function handleApi(request, env, url) {
       env,
       { status: "OK", token, role: "admin", phone: resolvedPhone },
       200,
-      { "Set-Cookie": buildSessionCookieHeader(request, token) }
+      { "Set-Cookie": buildSessionCookie(token) }
     );
   }
 
   if (path === "/api/admin/logout" && method === "POST") {
-    return jsonResponse(
-      request,
-      env,
-      { status: "OK", logged_out: true },
-      200,
-      { "Set-Cookie": buildSessionCookieHeader(request, "", 0) }
-    );
+    return jsonResponse(request, env, { status: "OK" }, 200, { "Set-Cookie": buildClearSessionCookie() });
   }
 
   // Public Daraja C2B Validation & Confirmation
@@ -1104,8 +937,7 @@ async function handleApi(request, env, url) {
         // Keep raw masked MSISDN if Safaricom sends hashed MSISDN
       }
 
-      // Dual C2B + SMS TransID deduplication via dedup_transids + c2b_confirmations
-      const claimed = await claimTransId(env, transId, "daraja_c2b");
+      // Idempotent insert by unique trans_id
       const insertC2b = await env.DB.prepare(
         `INSERT OR IGNORE INTO c2b_confirmations
          (trans_id, transaction_type, trans_time, amount, business_short_code, bill_ref_number, msisdn, first_name, middle_name, last_name, raw_payload)
@@ -1126,7 +958,8 @@ async function handleApi(request, env, url) {
         )
         .run();
 
-      if (!claimed || !insertC2b.meta?.changes) {
+      await recordDedupKey(env, { transId, source: "daraja_c2b", amount, customerPhone: msisdn });
+      if (!insertC2b.meta?.changes) {
         await logSyncEvent(env, {
           transId,
           deviceId: "safaricom-daraja",
@@ -1145,7 +978,7 @@ async function handleApi(request, env, url) {
       const ussdExpanded = matched && /^254[17]\d{8}$/.test(msisdn) ? expandUssd(matched.ussd_code, msisdn) : null;
 
       const settings = await loadSettingsMap(env);
-      const execLine = formatExecutionLine(settings, SINGLE_SIM_SLOT);
+      const execLine = formatExecutionLine(settings, matched ? matched.sim_slot : settings.ussd_execution_line_sim);
 
       await env.DB.prepare(
         `INSERT OR IGNORE INTO orders
@@ -1162,7 +995,7 @@ async function handleApi(request, env, url) {
           customerName,
           amount,
           matched ? matched.agent_kes : 0,
-          SINGLE_SIM_SLOT,
+          matched ? matched.sim_slot : 1,
           ussdExpanded,
           status,
           execLine
@@ -1298,65 +1131,18 @@ async function handleApi(request, env, url) {
           ? item.channel
           : "ussd_single_shot";
 
-        const itemSim = SINGLE_SIM_SLOT;
+        const itemSim = Number(item.sim_slot || (matched ? matched.sim_slot : 1)) === 2 ? 2 : 1;
         const settingsMap = await loadSettingsMap(env);
         const execLine = String(item.execution_line || formatExecutionLine(settingsMap, itemSim)).slice(0, 120);
-
-        const claimed = await claimTransId(env, transId, `sms:${deviceId}`);
-        if (!claimed) {
-          // Allow existing queued/dialing orders to advance status instead of dropping progression as a duplicate
-          const existing = await env.DB.prepare("SELECT id, status, sync_state FROM orders WHERE trans_id = ? LIMIT 1")
-            .bind(transId)
-            .first();
-          if (
-            existing &&
-            ["queued", "dialing"].includes(existing.status) &&
-            ["dialing", "fulfilled", "failed", "manual_review"].includes(validStatus) &&
-            validStatus !== existing.status
-          ) {
-            await env.DB.prepare(
-              `UPDATE orders
-               SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, last_error = ?,
-                   sync_state = 'synced', source_device = ?, updated_at = datetime('now')
-               WHERE id = ?`
-            )
-              .bind(
-                validStatus,
-                validChannel,
-                itemSim,
-                execLine,
-                item.last_error ? String(item.last_error).slice(0, 300) : null,
-                deviceId,
-                existing.id
-              )
-              .run();
-            synced += 1;
-            await logSyncEvent(env, {
-              transId,
-              deviceId,
-              direction: "device_to_d1",
-              syncState: "synced",
-              executionLine: execLine,
-              message: `Order ${transId} transitioned ${existing.status} -> ${validStatus} via ${execLine}${item.last_error ? ` (${String(item.last_error).slice(0, 120)})` : ""}`
-            });
-            continue;
-          }
-          duplicates += 1;
-          await logSyncEvent(env, {
-            transId,
-            deviceId,
-            direction: "device_to_d1",
-            syncState: "duplicate_ignored",
-            executionLine: execLine,
-            message: `Duplicate TransID ${transId} blocked by dedup_transids (C2B/SMS)`
-          });
-          continue;
-        }
+        const ussdResponse = item.ussd_response ? String(item.ussd_response).slice(0, 600) : null;
+        const lastError = validStatus === "fulfilled"
+          ? null
+          : (item.last_error ? String(item.last_error).slice(0, 300) : null);
 
         const res = await env.DB.prepare(
           `INSERT OR IGNORE INTO orders
-           (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`
+           (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, last_error, source_device, execution_line, ussd_response)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?, ?)`
         )
           .bind(
             `DEV-${transId}`,
@@ -1372,12 +1158,14 @@ async function handleApi(request, env, url) {
             item.ussd_code || (matched ? expandUssd(matched.ussd_code, msisdn) : null),
             validStatus,
             validChannel,
-            item.last_error ? String(item.last_error).slice(0, 300) : null,
+            lastError,
             deviceId,
-            execLine
+            execLine,
+            ussdResponse
           )
           .run();
 
+        await recordDedupKey(env, { transId, source: deviceId || "android_sms", amount, customerPhone: msisdn });
         if (res.meta?.changes) {
           synced += 1;
           await logSyncEvent(env, {
@@ -1386,115 +1174,63 @@ async function handleApi(request, env, url) {
             direction: "device_to_d1",
             syncState: "synced",
             executionLine: execLine,
-            message: `Synced offline SMS order ${transId} via ${execLine}`
+            message: `Synced ${transId} [SIM ${itemSim} · ${validStatus}]${ussdResponse ? `: ${ussdResponse.slice(0, 120)}` : ""}`
           });
         } else {
-          duplicates += 1;
-          await logSyncEvent(env, {
-            transId,
-            deviceId,
-            direction: "device_to_d1",
-            syncState: "duplicate_ignored",
-            executionLine: execLine,
-            message: `Duplicate TransID ${transId} skipped`
-          });
+          // Existing order (e.g. C2B queued -> device fulfilled/failed): update dispatch telemetry without double-delivering or regressing fulfilled status.
+          const existing = await env.DB.prepare("SELECT id, status FROM orders WHERE trans_id = ? LIMIT 1").bind(transId).first();
+          if (existing && (existing.status !== "fulfilled" || validStatus === "fulfilled") && ["dialing", "fulfilled", "failed", "manual_review"].includes(validStatus)) {
+            await env.DB.prepare(
+              `UPDATE orders
+               SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, ussd_response = COALESCE(?, ussd_response), last_error = ?, sync_state = 'synced', updated_at = datetime('now')
+               WHERE id = ?`
+            )
+              .bind(validStatus, validChannel, itemSim, execLine, ussdResponse, lastError, existing.id)
+              .run();
+            synced += 1;
+            await logSyncEvent(env, {
+              transId,
+              deviceId,
+              direction: "device_to_d1",
+              syncState: "synced",
+              executionLine: execLine,
+              message: `Updated ${transId} [SIM ${itemSim} · ${validStatus}]${ussdResponse ? `: ${ussdResponse.slice(0, 120)}` : ""}`
+            });
+          } else {
+            duplicates += 1;
+            await logSyncEvent(env, {
+              transId,
+              deviceId,
+              direction: "device_to_d1",
+              syncState: "duplicate_ignored",
+              executionLine: execLine,
+              message: `Duplicate TransID ${transId} skipped`
+            });
+          }
         }
       } catch {
         failed += 1;
       }
     }
 
-    return jsonResponse(request, env, { status: "OK", synced, duplicates, failed, device_id: deviceId });
-  }
-
-  // Explicit Queue-to-SIM-1 status transition endpoint (Queued -> Dispatching/dialing -> Fulfilled/Failed)
-  if (path === "/api/device/orders/status" && method === "POST") {
-    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
-    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const body = await readJson(request);
-    const transId = String(body.trans_id || "").trim().toUpperCase();
-    const orderId = body.order_id !== undefined && body.order_id !== null ? Number(body.order_id) : null;
-    const nextStatus = String(body.status || "").trim().toLowerCase();
-    if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
-      return sendError(request, env, 400, "Invalid order status.");
-    }
-    const existing = transId
-      ? await env.DB.prepare("SELECT * FROM orders WHERE trans_id = ? LIMIT 1").bind(transId).first()
-      : (orderId ? await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(orderId).first() : null);
-    if (!existing) return sendError(request, env, 404, "Order not found.");
-
-    const allowedTransitions = {
-      queued: ["queued", "dialing", "fulfilled", "failed", "manual_review"],
-      dialing: ["dialing", "fulfilled", "failed", "manual_review", "queued"],
-      failed: ["failed", "queued", "dialing", "fulfilled"],
-      manual_review: ["manual_review", "queued", "dialing", "fulfilled", "failed"],
-      fulfilled: ["fulfilled"]
-    };
-    if (!(allowedTransitions[existing.status] || []).includes(nextStatus)) {
-      return jsonResponse(request, env, { status: "OK", order: existing, unchanged: true });
+    // Persist hardened airtime balance snapshot only when a valid numeric balance was parsed.
+    let syncedBalanceKes = null;
+    if (body.airtime_balance !== undefined && body.airtime_balance !== null && String(body.airtime_balance).trim() !== "") {
+      const parsedBal = parseAirtimeBalanceKes(body.airtime_balance);
+      if (parsedBal !== null) {
+        syncedBalanceKes = parsedBal;
+        await setSetting(env, "airtime_balance_kes", parsedBal.toFixed(2));
+        await setSetting(env, "airtime_balance_updated_at", new Date().toISOString());
+      }
     }
 
-    const validChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(body.channel)
-      ? body.channel
-      : (existing.channel || "ussd_single_shot");
-    const settingsMap = await loadSettingsMap(env);
-    const execLine = String(body.execution_line || existing.execution_line || formatExecutionLine(settingsMap, SINGLE_SIM_SLOT)).slice(0, 120);
-    const deviceId = String(body.device_id || user.deviceId || "redmi-14c").slice(0, 80);
-    const lastError = nextStatus === "fulfilled"
-      ? null
-      : (body.last_error !== undefined && body.last_error !== null ? String(body.last_error).slice(0, 300) : existing.last_error);
-
-    await env.DB.prepare(
-      `UPDATE orders
-       SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, last_error = ?,
-           sync_state = 'synced', source_device = ?, updated_at = datetime('now')
-       WHERE id = ?`
-    )
-      .bind(nextStatus, validChannel, SINGLE_SIM_SLOT, execLine, lastError, deviceId, existing.id)
-      .run();
-
-    const responseText = body.response_text ? String(body.response_text).trim().slice(0, 220) : "";
-    const detailSuffix = lastError ? ` (${lastError.slice(0, 120)})` : (responseText ? ` (${responseText.slice(0, 120)})` : "");
-
-    await logSyncEvent(env, {
-      transId: existing.trans_id,
-      deviceId,
-      direction: "device_to_d1",
-      syncState: "synced",
-      executionLine: execLine,
-      message: `Dispatch ${existing.trans_id}: ${existing.status} -> ${nextStatus} via ${execLine}${detailSuffix}`
-    });
-
-    const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(existing.id).first();
-    return jsonResponse(request, env, { status: "OK", order: updated });
-  }
-
-  // Persist live *144# / SMS airtime balance snapshot to D1
-  if (path === "/api/device/airtime" && method === "POST") {
-    if (!isDeviceOrAdmin) return sendError(request, env, 403, "Device or admin access required.");
-    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const body = await readJson(request);
-    const bal = Number(body.balance_kes);
-    if (!Number.isFinite(bal) || bal < 0 || bal > 10000000) {
-      return sendError(request, env, 400, "Provide a valid non-negative balance_kes.");
-    }
-    const checkedAt = body.checked_at ? String(body.checked_at).slice(0, 64) : new Date().toISOString();
-    const source = String(body.source || "ussd_144").slice(0, 40);
-    await setSetting(env, "airtime_balance_kes", bal.toFixed(2));
-    await setSetting(env, "airtime_last_checked_at", checkedAt);
-    await setSetting(env, "airtime_last_source", source);
-    await logSyncEvent(env, {
-      deviceId: String(body.device_id || user.deviceId || "redmi-14c").slice(0, 80),
-      direction: "device_to_d1",
-      syncState: "synced",
-      executionLine: formatExecutionLine(null, SINGLE_SIM_SLOT),
-      message: `Airtime balance updated: KSh ${bal.toFixed(2)} (${source})`
-    });
     return jsonResponse(request, env, {
       status: "OK",
-      airtime_balance_kes: Number(bal.toFixed(2)),
-      airtime_last_checked_at: checkedAt,
-      source
+      synced,
+      duplicates,
+      failed,
+      device_id: deviceId,
+      airtime_balance_kes: syncedBalanceKes
     });
   }
 
@@ -1508,35 +1244,31 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", reseller });
   }
 
-  // Offers (available to admin & reseller — reads directly from D1, NEVER wipes/re-seeds)
+  // Offers (available to admin & reseller)
   if (path === "/api/offers" && method === "GET") {
     const category = url.searchParams.get("category");
     const windowFilter = url.searchParams.get("window");
-    const dbCheck = await checkD1Live(env);
-    if (!dbCheck.d1) {
-      return jsonResponse(request, env, {
-        ok: false,
-        status: "ERROR",
-        d1: false,
-        binding: "DB",
-        error: dbCheck.error,
-        offers: []
-      }, 503);
+    let offers = [];
+    if (hasD1(env)) {
+      const clauses = [];
+      const params = [];
+      if (category && category !== "all") {
+        clauses.push("category = ?");
+        params.push(category);
+      }
+      if (windowFilter && windowFilter !== "all") {
+        clauses.push("time_window = ?");
+        params.push(windowFilter);
+      }
+      const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+      const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC`).bind(...params).all();
+      offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
+    } else {
+      offers = BINGWA_OFFERS.filter(
+        (o) => (!category || category === "all" || o.category === category) && (!windowFilter || windowFilter === "all" || o.time_window === windowFilter)
+      );
     }
-    const clauses = [];
-    const params = [];
-    if (category && category !== "all") {
-      clauses.push("category = ?");
-      params.push(category);
-    }
-    if (windowFilter && windowFilter !== "all") {
-      clauses.push("time_window = ?");
-      params.push(windowFilter);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-    const { results } = await env.DB.prepare(`SELECT * FROM offers ${whereSql} ORDER BY category ASC, price ASC`).bind(...params).all();
-    const offers = (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }));
-    return jsonResponse(request, env, { ok: true, status: "OK", d1: true, binding: "DB", count: offers.length, offers });
+    return jsonResponse(request, env, { status: "OK", offers });
   }
 
   // Admin-only routes
@@ -1564,7 +1296,8 @@ async function handleApi(request, env, url) {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
     const allowedBool = ["master_enabled", "accessibility_fallback_enabled", "aggregator_route_b_enabled", "sms_auto_parse_enabled"];
-    const allowedNum = ["wake_lock_seconds", "max_retries"];
+    const allowedNum = ["active_sim_data", "active_sim_tunukiwa", "ussd_execution_line_sim", "wake_lock_seconds", "max_retries"];
+    const allowedStr = ["ussd_execution_line_sub_id", "ussd_execution_line_label"];
 
     for (const key of allowedBool) {
       if (typeof body[key] === "boolean") {
@@ -1576,57 +1309,43 @@ async function handleApi(request, env, url) {
         await setSetting(env, key, Number(body[key]));
       }
     }
-    if (body.airtime_balance_kes !== undefined && body.airtime_balance_kes !== null) {
-      const bal = Number(body.airtime_balance_kes);
-      if (Number.isFinite(bal) && bal >= 0 && bal <= 10000000) {
-        await setSetting(env, "airtime_balance_kes", bal.toFixed(2));
-        await setSetting(env, "airtime_last_checked_at", new Date().toISOString());
+    for (const key of allowedStr) {
+      if (typeof body[key] === "string" && body[key].trim()) {
+        await setSetting(env, key, body[key].trim().slice(0, 80));
       }
     }
-    // Single-SIM lock: always persist SIM 1 (sub-1, 0181678731) to D1
-    await setSetting(env, "active_sim_data", SINGLE_SIM_SLOT);
-    await setSetting(env, "active_sim_tunukiwa", SINGLE_SIM_SLOT);
-    await setSetting(env, "ussd_execution_line_sim", SINGLE_SIM_SLOT);
-    await setSetting(env, "ussd_execution_line_sub_id", SINGLE_SIM_SUB_ID);
-    await setSetting(env, "ussd_execution_line_label", SINGLE_SIM_LABEL);
-
     const settings = await loadSettingsMap(env);
     await logSyncEvent(env, {
       deviceId: "admin-console",
       direction: "admin_action",
       syncState: "synced",
       executionLine: formatExecutionLine(settings),
-      message: `Updated settings (SIM 1 locked): ${Object.keys(body).join(", ")}`
+      message: `Updated settings: ${Object.keys(body).join(", ")}`
     });
     return jsonResponse(request, env, { status: "OK", settings });
   }
 
   if (path === "/api/admin/daraja-check" && method === "GET") {
-    const daraja = await checkDarajaLive(env, true);
-    return jsonResponse(request, env, {
-      ok: daraja.ok,
-      status: daraja.ok ? "OK" : "ERROR",
-      configured: daraja.configured,
-      daraja_configured: daraja.configured,
-      daraja_base_url: daraja.baseUrl,
-      oauth_url: daraja.oauthUrl,
-      daraja_ok: daraja.ok,
-      daraja_status: daraja.status,
-      daraja_message: daraja.message,
-      message: daraja.message
-    }, daraja.ok ? 200 : 400);
+    try {
+      await getDarajaAccessToken(env);
+      return jsonResponse(request, env, { status: "OK", message: "Daraja credentials are working." });
+    } catch (err) {
+      return sendError(request, env, 400, err.message);
+    }
   }
 
   if (path === "/api/admin/overview" && method === "GET") {
-    const dbCheck = await checkD1Live(env);
     const settings = await loadSettingsMap(env);
     let summary = {
       total_orders: 0,
       fulfilled: 0,
+      done_count: 0,
       queued: 0,
       dialing: 0,
       failed: 0,
+      failed_count: 0,
       manual_review: 0,
+      pending_count: 0,
       revenue_kes: 0,
       agent_cost_kes: 0,
       profit_kes: 0,
@@ -1635,85 +1354,92 @@ async function handleApi(request, env, url) {
       local_pending: 0
     };
     let recentOrders = [];
-    let offerCount = 0;
-    let dbError = dbCheck.error || null;
-    if (dbCheck.d1) {
-      try {
-        const agg = await env.DB.prepare(
-          `SELECT
-             COUNT(*) AS total_orders,
-             SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
-             SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
-             SUM(CASE WHEN status = 'dialing' THEN 1 ELSE 0 END) AS dialing,
-             SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
-             SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
-             SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
-             SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
-             SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,
-             SUM(CASE WHEN sync_state IN ('local_only', 'pending_sync') THEN 1 ELSE 0 END) AS local_pending
-           FROM orders`
-        ).first();
-        const todayEat = getEatDateKey();
-        const todayRow = await env.DB.prepare(
-          `SELECT COALESCE(SUM(agent_kes), 0) AS used_today
-           FROM orders
-           WHERE status = 'fulfilled'
-             AND date(datetime(created_at, '+3 hours')) = ?`
-        )
-          .bind(todayEat)
-          .first();
-        if (agg) {
-          const rev = Number(agg.revenue_kes || 0);
-          const cost = Number(agg.agent_cost_kes || 0);
-          summary = {
-            total_orders: Number(agg.total_orders || 0),
-            fulfilled: Number(agg.fulfilled || 0),
-            queued: Number(agg.queued || 0),
-            dialing: Number(agg.dialing || 0),
-            failed: Number(agg.failed || 0),
-            manual_review: Number(agg.manual_review || 0),
-            revenue_kes: rev,
-            agent_cost_kes: cost,
-            profit_kes: Math.max(0, rev - cost),
-            airtime_used_today_kes: Number(todayRow?.used_today || 0),
-            synced_count: Number(agg.synced_count || 0),
-            local_pending: Number(agg.local_pending || 0)
-          };
-        }
-        const { results } = await env.DB.prepare("SELECT * FROM orders ORDER BY created_at DESC LIMIT 8").all();
-        recentOrders = results || [];
-        const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
-        if (oc) offerCount = Number(oc.cnt || 0);
-      } catch (err) {
-        dbError = String(err && err.message ? err.message : err).slice(0, 300);
+    let offerCount = BINGWA_OFFERS.length;
+    if (hasD1(env)) {
+      const todayEat = getEatDateKey();
+      const agg = await env.DB.prepare(
+        `SELECT
+           COUNT(*) AS total_orders,
+           SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
+           SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
+           SUM(CASE WHEN status = 'dialing' THEN 1 ELSE 0 END) AS dialing,
+           SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+           SUM(CASE WHEN status = 'manual_review' THEN 1 ELSE 0 END) AS manual_review,
+           SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
+           SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_cost_kes,
+           SUM(CASE WHEN status = 'fulfilled' AND substr(datetime(created_at, '+3 hours'), 1, 10) = ? THEN agent_kes ELSE 0 END) AS airtime_used_today_kes,
+           SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced_count,
+           SUM(CASE WHEN sync_state IN ('local_only', 'pending_sync') THEN 1 ELSE 0 END) AS local_pending
+         FROM orders`
+      )
+        .bind(todayEat)
+        .first();
+      if (agg) {
+        const rev = Number(agg.revenue_kes || 0);
+        const cost = Number(agg.agent_kes || 0);
+        const done = Number(agg.fulfilled || 0);
+        const failed = Number(agg.failed || 0);
+        const queued = Number(agg.queued || 0);
+        const dialing = Number(agg.dialing || 0);
+        const manualReview = Number(agg.manual_review || 0);
+        summary = {
+          total_orders: Number(agg.total_orders || 0),
+          fulfilled: done,
+          done_count: done,
+          queued,
+          dialing,
+          failed,
+          failed_count: failed,
+          manual_review: manualReview,
+          pending_count: queued + dialing + manualReview,
+          revenue_kes: rev,
+          agent_cost_kes: cost,
+          profit_kes: Math.max(0, rev - cost),
+          airtime_used_today_kes: Number(agg.airtime_used_today_kes || 0),
+          synced_count: Number(agg.synced_count || 0),
+          local_pending: Number(agg.local_pending || 0)
+        };
       }
+      const { results } = await env.DB.prepare("SELECT * FROM orders ORDER BY created_at DESC LIMIT 8").all();
+      recentOrders = results || [];
+      const oc = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first();
+      if (oc) offerCount = Number(oc.cnt || 0);
     }
-    const daraja = await checkDarajaLive(env, url.searchParams.get("refresh") === "1");
-    const ok = dbCheck.d1 && !dbError;
+    const d1Connected = await checkD1Connection(env);
+    const parsedSavedBal = parseAirtimeBalanceKes(settings.airtime_balance_kes);
     return jsonResponse(request, env, {
-      ok,
-      status: ok ? "OK" : "ERROR",
-      d1: dbCheck.d1,
-      d1_bound: dbCheck.d1,
-      d1_connected: ok,
-      binding: "DB",
-      database: "scanfordzion_db",
-      ...(dbError ? { error: dbError } : {}),
+      status: "OK",
       enterprise: settings.enterprise_name,
       till: settings.mpesa_till,
       shortcode: settings.mpesa_shortcode,
-      dialing_line: settings.dialing_line_phone || "0181678731",
       active_window: getCurrentEatWindow(),
-      daraja_configured: daraja.configured,
-      daraja_base_url: daraja.baseUrl,
-      daraja_ok: daraja.ok,
-      daraja_status: daraja.status,
-      daraja_message: daraja.message,
+      d1_bound: hasD1(env),
+      d1_connected: d1Connected,
+      daraja_configured: isDarajaConfigured(env),
       passkey_configured: Boolean(getMpesaPasskey(env)),
       offer_count: offerCount,
+      airtime_balance_kes: parsedSavedBal,
+      airtime_balance_updated_at: settings.airtime_balance_updated_at || null,
       settings,
       summary,
       recent_orders: recentOrders
+    });
+  }
+
+  if (path === "/api/admin/balance" && method === "POST") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const body = await readJson(request);
+    const parsedBal = parseAirtimeBalanceKes(body.airtime_balance ?? body.balance ?? body.raw_response);
+    if (parsedBal === null) {
+      return sendError(request, env, 400, "Could not parse a valid airtime balance amount.");
+    }
+    const updatedAt = new Date().toISOString();
+    await setSetting(env, "airtime_balance_kes", parsedBal.toFixed(2));
+    await setSetting(env, "airtime_balance_updated_at", updatedAt);
+    return jsonResponse(request, env, {
+      status: "OK",
+      airtime_balance_kes: parsedBal,
+      airtime_balance_updated_at: updatedAt
     });
   }
 
@@ -1758,13 +1484,13 @@ async function handleApi(request, env, url) {
     const transId = String(body.trans_id || `QBF${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase();
     const expanded = expandUssd(offer.ussd_code, msisdn);
     const settings = await loadSettingsMap(env);
-    const execSim = SINGLE_SIM_SLOT;
+    const execSim = Number(body.execution_sim || settings.ussd_execution_line_sim || offer.sim_slot) === 2 ? 2 : 1;
     const execLine = String(body.execution_line || formatExecutionLine(settings, execSim)).slice(0, 120);
-    await claimTransId(env, transId, "admin_quick_bf");
+    const initialStatus = ["queued", "dialing"].includes(body.initial_status) ? body.initial_status : "queued";
     const res = await env.DB.prepare(
       `INSERT INTO orders
        (order_reference, trans_id, offer_id, offer_name, category, customer_phone, customer_name, amount, agent_kes, sim_slot, ussd_code, status, channel, sync_state, source_device, execution_line)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'ussd_single_shot', 'synced', 'admin_quick_bf', ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ussd_single_shot', 'synced', 'admin_quick_bf', ?)`
     )
       .bind(
         `SZE-${transId}`,
@@ -1778,6 +1504,7 @@ async function handleApi(request, env, url) {
         offer.agent_kes,
         execSim,
         expanded,
+        initialStatus,
         execLine
       )
       .run();
@@ -1791,6 +1518,47 @@ async function handleApi(request, env, url) {
     });
     const created = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(res.meta?.last_row_id).first();
     return jsonResponse(request, env, { status: "OK", order: created, ussd: expanded, execution_line: execLine }, 201);
+  }
+
+  const statusMatch = path.match(/^\/api\/orders\/(\d+)\/status$/);
+  if (statusMatch && method === "PATCH") {
+    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
+    const id = Number(statusMatch[1]);
+    const body = await readJson(request);
+    const nextStatus = String(body.status || "").trim();
+    if (!["queued", "dialing", "fulfilled", "failed", "manual_review"].includes(nextStatus)) {
+      return sendError(request, env, 400, "Invalid order status.");
+    }
+    const existing = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(id).first();
+    if (!existing) return sendError(request, env, 404, "Order not found.");
+    const nextChannel = ["ussd_single_shot", "accessibility_fallback", "aggregator_route_b", "manual"].includes(body.channel)
+      ? body.channel
+      : existing.channel;
+    const nextExecLine = typeof body.execution_line === "string" && body.execution_line.trim()
+      ? body.execution_line.trim().slice(0, 120)
+      : existing.execution_line;
+    const nextSim = Number(body.sim_slot) === 2 ? 2 : Number(body.sim_slot) === 1 ? 1 : Number(existing.sim_slot || 1);
+    const nextUssdResponse = typeof body.ussd_response === "string" && body.ussd_response.trim()
+      ? body.ussd_response.trim().slice(0, 600)
+      : existing.ussd_response;
+    const nextErr = nextStatus === "fulfilled"
+      ? null
+      : (body.last_error !== undefined ? (body.last_error ? String(body.last_error).slice(0, 300) : null) : existing.last_error);
+    await env.DB.prepare(
+      "UPDATE orders SET status = ?, channel = ?, sim_slot = ?, execution_line = ?, ussd_response = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?"
+    )
+      .bind(nextStatus, nextChannel, nextSim, nextExecLine, nextUssdResponse, nextErr, id)
+      .run();
+    await logSyncEvent(env, {
+      transId: existing.trans_id,
+      deviceId: String(body.device_id || "admin-console").slice(0, 80),
+      direction: "admin_action",
+      syncState: "synced",
+      executionLine: nextExecLine,
+      message: `Dispatch ${existing.trans_id} [SIM ${nextSim}] -> ${nextStatus} (${nextChannel})${nextUssdResponse ? ` | ${nextUssdResponse.slice(0, 120)}` : ""}${nextErr ? `: ${nextErr}` : ""}`
+    });
+    const updated = await env.DB.prepare("SELECT * FROM orders WHERE id = ? LIMIT 1").bind(id).first();
+    return jsonResponse(request, env, { status: "OK", order: updated });
   }
 
   const retryMatch = path.match(/^\/api\/orders\/(\d+)\/retry$/);
@@ -1815,83 +1583,12 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", order: updated });
   }
 
-  if ((path === "/api/admin/offers/export" || path === "/api/offers/export") && method === "GET") {
-    if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const format = (url.searchParams.get("format") || "json").toLowerCase();
-    const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
-    const offers = (results || []).map((row) => ({
-      id: row.id,
-      code: row.code,
-      name: row.name,
-      category: row.category,
-      price: Number(row.price),
-      agent_kes: Number(row.agent_kes),
-      ussd_code: row.ussd_code,
-      time_window: row.time_window,
-      sim_slot: Number(row.sim_slot || 1),
-      validity: row.validity,
-      retry_limit: Number(row.retry_limit ?? 2),
-      active: row.active === 1 || row.active === true
-    }));
-
-    if (format === "csv") {
-      const headers = ["code", "name", "category", "price", "agent_kes", "ussd_code", "time_window", "sim_slot", "validity", "retry_limit", "active"];
-      const lines = [
-        headers.join(","),
-        ...offers.map((o) => headers.map((h) => csvEscapeCell(o[h])).join(","))
-      ];
-      return new Response(lines.join("\n"), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": 'attachment; filename="scanfordzion-offers.csv"',
-          ...getCorsHeaders(request, env)
-        }
-      });
-    }
-
-    return new Response(
-      JSON.stringify({
-        status: "OK",
-        enterprise: getEnterpriseName(env),
-        till: getMpesaTill(env),
-        shortcode: getMpesaShortcode(env),
-        count: offers.length,
-        offers
-      }, null, 2),
-      {
-        status: 200,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Disposition": 'attachment; filename="scanfordzion-offers.json"',
-          ...getCorsHeaders(request, env)
-        }
-      }
-    );
-  }
-
   if (path === "/api/admin/offers/import" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
-    const contentType = (request.headers.get("content-type") || "").toLowerCase();
-    let list;
-    let importFormat = "json";
-
-    if (contentType.includes("text/csv")) {
-      const rawCsv = await request.text();
-      list = parseCsvRows(rawCsv);
-      importFormat = "csv";
-    } else {
-      const body = await readJson(request);
-      if (body && typeof body.csv === "string" && body.csv.trim()) {
-        list = parseCsvRows(body.csv);
-        importFormat = "csv";
-      } else {
-        list = Array.isArray(body) ? body : body.offers;
-      }
-    }
-
+    const body = await readJson(request);
+    const list = Array.isArray(body) ? body : body.offers;
     if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
-      return sendError(request, env, 400, "Provide 1 to 200 offers as JSON array or CSV.");
+      return sendError(request, env, 400, "Provide a JSON array containing 1 to 200 offers.");
     }
     const validated = [];
     const activeKeys = new Set();
@@ -1909,16 +1606,13 @@ async function handleApi(request, env, url) {
         }
         activeKeys.add(key);
       }
-      validated.push({
-        ...item,
-        retry_limit: Math.max(0, Math.min(5, Number(list[i]?.retry_limit ?? 2) || 2))
-      });
+      validated.push(item);
     }
 
     const statements = validated.map((item) =>
       env.DB.prepare(
-        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, retry_limit, active, approval_status, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
+        `INSERT INTO offers (code, name, category, price, agent_kes, ussd_code, time_window, sim_slot, validity, active, approval_status, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', datetime('now'))
          ON CONFLICT(code) DO UPDATE SET
            name = excluded.name,
            category = excluded.category,
@@ -1928,7 +1622,6 @@ async function handleApi(request, env, url) {
            time_window = excluded.time_window,
            sim_slot = excluded.sim_slot,
            validity = excluded.validity,
-           retry_limit = excluded.retry_limit,
            active = excluded.active,
            updated_at = datetime('now')`
       ).bind(
@@ -1941,7 +1634,6 @@ async function handleApi(request, env, url) {
         item.time_window,
         item.sim_slot,
         item.validity,
-        item.retry_limit,
         item.active ? 1 : 0
       )
     );
@@ -1950,12 +1642,11 @@ async function handleApi(request, env, url) {
       deviceId: "admin-console",
       direction: "admin_action",
       syncState: "synced",
-      message: `Imported ${validated.length} offers via ${importFormat.toUpperCase()} (BF template normalized)`
+      message: `Imported ${validated.length} offers (BF template normalized)`
     });
     const { results } = await env.DB.prepare("SELECT * FROM offers ORDER BY category ASC, price ASC").all();
     return jsonResponse(request, env, {
       status: "OK",
-      format: importFormat,
       imported: validated.length,
       offers: (results || []).map((row) => ({ ...row, active: row.active === 1 || row.active === true }))
     });
@@ -2026,7 +1717,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/admin/offers/transfer" && method === "POST") {
     if (!hasD1(env)) return sendError(request, env, 503, "D1 database not bound.");
     const body = await readJson(request);
-    const targetSim = SINGLE_SIM_SLOT;
+    const targetSim = Number(body.target_sim) === 2 ? 2 : 1;
     const category = String(body.category || "all").toLowerCase();
     const res = category !== "all" && ["data", "tunukiwa", "sms", "minutes"].includes(category)
       ? await env.DB.prepare("UPDATE offers SET sim_slot = ?, updated_at = datetime('now') WHERE category = ?").bind(targetSim, category).run()
@@ -2068,7 +1759,7 @@ async function handleApi(request, env, url) {
     const newPrice = body.price !== undefined ? Number(body.price) : existing.price;
     const newAgent = body.agent_kes !== undefined ? Number(body.agent_kes) : existing.agent_kes;
     const newWindow = ["12am-7pm", "7pm-11pm", "all_day"].includes(body.time_window) ? body.time_window : existing.time_window;
-    const newSim = SINGLE_SIM_SLOT;
+    const newSim = Number(body.sim_slot) === 2 ? 2 : Number(body.sim_slot) === 1 ? 1 : existing.sim_slot;
     const newActive = typeof body.active === "boolean" ? (body.active ? 1 : 0) : existing.active;
     const newUssd = typeof body.ussd_code === "string" && body.ussd_code.trim() ? normalizeUssdTemplate(body.ussd_code) : existing.ussd_code;
     const newRetry = body.retry_limit !== undefined ? Math.max(0, Math.min(5, Number(body.retry_limit) || 0)) : Number(existing.retry_limit ?? 2);
@@ -2105,34 +1796,33 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, env, { status: "OK", offer: { ...updated, active: updated.active === 1 } });
   }
 
-  // Stats & Clients (always includes Mon-Sun EAT + hourly + 7-day buckets + airtime_used_today_kes)
+  // Stats & Clients (strictly EAT Mon-Sun + today's 2h buckets from real orders)
   if (path === "/api/admin/stats" && method === "GET") {
-    const emptyMonSun = getCurrentEatWeekMonSun();
+    const emptyWeeklyEat = getEatWeekMonSun();
     const emptyDaily7 = [];
     for (let i = 6; i >= 0; i -= 1) {
-      const dayKey = getEatDateKey(new Date(Date.now() - i * 86400000));
-      emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+      const dt = new Date(Date.now() + 3 * 3600000 - i * 86400000);
+      const dayKey = dt.toISOString().slice(0, 10);
+      emptyDaily7.push({ day: dayKey, label: dayKey.slice(5), orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
     }
     const emptyHourly = [];
     for (let h = 0; h < 24; h += 2) {
-      emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, profit_kes: 0 });
+      emptyHourly.push({ bucket: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0, fulfilled: 0, revenue_kes: 0, agent_kes: 0, profit_kes: 0 });
     }
     if (!hasD1(env)) {
       return jsonResponse(request, env, {
-        ok: false,
         status: "OK",
-        d1: false,
-        binding: "DB",
+        today_eat: getEatDateKey(),
+        airtime_used_today_kes: 0,
         by_category: [],
         daily: [],
         daily_7: emptyDaily7,
-        weekly_mon_sun: emptyMonSun,
-        hourly: emptyHourly,
-        airtime_used_today_kes: 0
+        weekly_eat: emptyWeeklyEat,
+        hourly: emptyHourly
       });
     }
 
-    const eatToday = getEatDateKey(new Date());
+    const todayEat = getEatDateKey();
     const { results: byCategory } = await env.DB.prepare(
       `SELECT category,
               COUNT(*) AS orders,
@@ -2142,26 +1832,29 @@ async function handleApi(request, env, url) {
        FROM orders GROUP BY category ORDER BY revenue_kes DESC`
     ).all();
     const { results: daily } = await env.DB.prepare(
-      `SELECT date(created_at, '+3 hours') AS day,
+      `SELECT substr(datetime(created_at, '+3 hours'), 1, 10) AS day,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders GROUP BY day ORDER BY day DESC LIMIT 21`
+       FROM orders GROUP BY day ORDER BY day DESC LIMIT 14`
     ).all();
     const { results: hourlyRows } = await env.DB.prepare(
-      `SELECT CAST(strftime('%H', datetime(created_at, '+3 hours')) AS INTEGER) AS eat_hour,
+      `SELECT CAST(substr(datetime(created_at, '+3 hours'), 12, 2) AS INTEGER) AS eat_hour,
               COUNT(*) AS orders,
               SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END) AS fulfilled,
               SUM(CASE WHEN status = 'fulfilled' THEN amount ELSE 0 END) AS revenue_kes,
+              SUM(CASE WHEN status = 'fulfilled' THEN agent_kes ELSE 0 END) AS agent_kes,
               SUM(CASE WHEN status = 'fulfilled' THEN (amount - agent_kes) ELSE 0 END) AS profit_kes
-       FROM orders WHERE date(created_at, '+3 hours') = ?
+       FROM orders WHERE substr(datetime(created_at, '+3 hours'), 1, 10) = ?
        GROUP BY eat_hour`
-    ).bind(eatToday).all();
+    )
+      .bind(todayEat)
+      .all();
 
     const dayMap = new Map((daily || []).map((r) => [r.day, r]));
-    const weeklyMonSun = emptyMonSun.map((slot) => {
+    const weeklyEat = emptyWeeklyEat.map((slot) => {
       const hit = dayMap.get(slot.day);
       return hit
         ? {
@@ -2170,6 +1863,7 @@ async function handleApi(request, env, url) {
             orders: Number(hit.orders || 0),
             fulfilled: Number(hit.fulfilled || 0),
             revenue_kes: Number(hit.revenue_kes || 0),
+            agent_kes: Number(hit.agent_kes || 0),
             profit_kes: Number(hit.profit_kes || 0)
           }
         : slot;
@@ -2183,33 +1877,32 @@ async function handleApi(request, env, url) {
             orders: Number(hit.orders || 0),
             fulfilled: Number(hit.fulfilled || 0),
             revenue_kes: Number(hit.revenue_kes || 0),
+            agent_kes: Number(hit.agent_kes || 0),
             profit_kes: Number(hit.profit_kes || 0)
           }
         : slot;
     });
+    let airtimeUsedToday = 0;
     for (const r of hourlyRows || []) {
+      airtimeUsedToday += Number(r.agent_kes || 0);
       const idx = Math.floor(Number(r.eat_hour || 0) / 2);
       if (emptyHourly[idx]) {
         emptyHourly[idx].orders += Number(r.orders || 0);
         emptyHourly[idx].fulfilled += Number(r.fulfilled || 0);
         emptyHourly[idx].revenue_kes += Number(r.revenue_kes || 0);
+        emptyHourly[idx].agent_kes += Number(r.agent_kes || 0);
         emptyHourly[idx].profit_kes += Number(r.profit_kes || 0);
       }
     }
-    const todayHit = dayMap.get(eatToday);
-    const airtimeUsedToday = todayHit ? Number(todayHit.agent_kes || 0) : 0;
-
     return jsonResponse(request, env, {
-      ok: true,
       status: "OK",
-      d1: true,
-      binding: "DB",
+      today_eat: todayEat,
+      airtime_used_today_kes: airtimeUsedToday,
       by_category: byCategory || [],
       daily: (daily || []).reverse(),
       daily_7: daily7,
-      weekly_mon_sun: weeklyMonSun,
-      hourly: emptyHourly,
-      airtime_used_today_kes: airtimeUsedToday
+      weekly_eat: weeklyEat,
+      hourly: emptyHourly
     });
   }
 
@@ -2265,22 +1958,8 @@ export default {
       try {
         return await handleApi(request, env, url);
       } catch (err) {
-        const msg = String(err && err.message ? err.message : "Internal worker error.").slice(0, 240);
-        return jsonResponse(request, env, { ok: false, status: "ERROR", message: msg }, 500);
+        return sendError(request, env, 500, "Internal worker error.");
       }
-    }
-
-    if (!env || !env.ASSETS || typeof env.ASSETS.fetch !== "function") {
-      return jsonResponse(
-        request,
-        env,
-        {
-          ok: false,
-          status: "ERROR",
-          message: "Static assets binding ASSETS is not configured. Check wrangler.jsonc / wrangler.toml [assets]."
-        },
-        503
-      );
     }
 
     if (url.pathname === "/logo.png" || url.pathname === "/app-logo.png") {
@@ -2295,16 +1974,9 @@ export default {
       });
     }
 
-    if (url.pathname === "/" || url.pathname === "/admin" || url.pathname === "/admin.html" || url.pathname === "/index.html") {
+    if (url.pathname === "/" || url.pathname === "/admin" || url.pathname === "/admin.html") {
       const htmlUrl = new URL("/admin.html", url.origin);
-      const htmlRes = await env.ASSETS.fetch(new Request(htmlUrl.toString(), request));
-      return new Response(htmlRes.body, {
-        status: htmlRes.status,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store, must-revalidate"
-        }
-      });
+      return env.ASSETS.fetch(new Request(htmlUrl.toString(), request));
     }
 
     return env.ASSETS.fetch(request);
